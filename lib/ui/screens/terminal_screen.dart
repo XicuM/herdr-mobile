@@ -1804,7 +1804,10 @@ class _TerminalScreenState extends State<TerminalScreen> {
             Expanded(
               // Connected to its bridge, which can't show it (e.g. a machine it reaches over SSH is down), or
               // herdr couldn't restore the pane, which then has no terminal.
-              child: unavailable != null
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: unavailable != null
                   ? Center(
                       child: Padding(
                         padding: const EdgeInsets.all(24),
@@ -1959,23 +1962,14 @@ class _TerminalScreenState extends State<TerminalScreen> {
                           ),
                       ],
                     ),
-            ),
-            // Two places to type: the message box, or the terminal itself with the control keys in the
-            // box's place. The box leads with the control keys' button, which brings the keys without
-            // the keyboard; the keys lead with the box's button back, and end with the keyboard's,
-            // which shows or hides it. A keyboard that is up stays up across the swap.
-            if (!client.hideMessageTerminal)
-              Container(
-                // The undo snackbar sits above the message bar, as Gmail's sits above its composer.
-                key: _messageBar,
-                color: background,
-                padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // Recent messages stay above the pill, which doubles as their search box.
+                  ),
+                    // Recent messages float over the terminal's foot, so opening them never resizes it.
                     if (_showingHistory && !client.keyBar)
-                      ValueListenableBuilder<TextEditingValue>(
+                      Positioned(
+                        left: 4,
+                        right: 4,
+                        bottom: 0,
+                        child: ValueListenableBuilder<TextEditingValue>(
                         valueListenable: _message,
                         builder: (context, val, _) {
                           final messages = _filterHistory(_contextualItems(_history, 'message_history'), val.text);
@@ -2072,7 +2066,24 @@ class _TerminalScreenState extends State<TerminalScreen> {
                             ),
                           );
                         },
+                      )
                       ),
+                ],
+              ),
+            ),
+            // Two places to type: the message box, or the terminal itself with the control keys in the
+            // box's place. The box leads with the control keys' button, which brings the keys without
+            // the keyboard; the keys lead with the box's button back, and end with the keyboard's,
+            // which shows or hides it. A keyboard that is up stays up across the swap.
+            if (!client.hideMessageTerminal)
+              Container(
+                // The undo snackbar sits above the message bar, as Gmail's sits above its composer.
+                key: _messageBar,
+                color: background,
+                padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
                     Row(
                       children: [
                     Theme(
