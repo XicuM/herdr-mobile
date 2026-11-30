@@ -2421,6 +2421,29 @@ void main() {
         'params': {'type': 'labels', 'terminal': 't1', 'data': {'labels': {'herdr.seen': '0'}}},
       });
       expect(client.snapshotOf(root)!.agentOf('t1')!.status, 'idle');
+      // A background shell it started still running, after its turn or waited on within it, is monitoring.
+      client.handleNotificationForTesting(root, {
+        'method': 'event',
+        'params': {'type': 'status', 'terminal': 't1', 'data': {
+          'status': {'app': 'claude-code', 'state': 'done'},
+          'records': {'b1': {'app': 'claude-code', 'state': 'working', 'title': 'gh run watch'}},
+          'reported': true,
+        }},
+      });
+      expect(client.snapshotOf(root)!.agentOf('t1')!.status, 'monitoring');
+      client.handleNotificationForTesting(root, {
+        'method': 'event',
+        'params': {'type': 'status', 'terminal': 't1', 'data': {
+          'status': {'app': 'claude-code', 'state': 'working', 'msg': '1 shell still running'},
+          'reported': true,
+        }},
+      });
+      expect(client.snapshotOf(root)!.agentOf('t1')!.status, 'monitoring');
+      client.handleNotificationForTesting(root, {
+        'method': 'event',
+        'params': {'type': 'status', 'terminal': 't1', 'data': {'status': {'app': 'claude-code', 'state': 'done'}, 'reported': true}},
+      });
+      expect(client.snapshotOf(root)!.agentOf('t1')!.status, 'idle');
       expect(client.changedAt('t1', root)!.isAfter(DateTime.fromMillisecondsSinceEpoch(1000)), isTrue);
       client.handleNotificationForTesting(root, {
         'method': 'event',

@@ -56,6 +56,10 @@ class _Conn {
   /// Subscription usage by agent (`claude`, `opencode`…) as the herdr-usage mod keeps it in the Herdr app's
   /// `shared.json` on this machine; roots only, the same account everywhere.
   Map usage = const {};
+
+  /// The agents the Herdr app's new-tab menu offers, by machine there (`""` for this one, else its name),
+  /// as its `new-menu` mod last found them in `shared.json`; roots only.
+  Map known = const {};
 }
 
 /// Every saved machine keeps its own connection, so several can be connected at once; each can be
@@ -567,6 +571,7 @@ class HerdrClientService extends ChangeNotifier {
     final agents = [for (final m in on.where(isConnected)) ...?snapshotOf(m)?.agents];
     final blocked = agents.where((a) => a.status == 'blocked').length;
     final working = agents.where((a) => a.status == 'working').length;
+    final monitoring = agents.where((a) => a.status == 'monitoring').length;
     _native('status', {
       'title': !on.any(isConnected)
           ? 'Reconnecting…'
@@ -574,9 +579,11 @@ class HerdrClientService extends ChangeNotifier {
               ? '$blocked ${blocked == 1 ? 'agent needs' : 'agents need'} you'
               : working > 0
                   ? '$working ${working == 1 ? 'agent' : 'agents'} working'
-                  : agents.isEmpty
-                      ? 'No agents running'
-                      : 'All agents idle',
+                  : monitoring > 0
+                      ? '$monitoring ${monitoring == 1 ? 'agent' : 'agents'} monitoring'
+                      : agents.isEmpty
+                          ? 'No agents running'
+                          : 'All agents idle',
       'text': [
         for (final m in on) '${nameOf(m)}: ${isConnected(m) ? summaryOf(m) : errorOf(m) ?? 'reconnecting…'}'
       ].join('\n'),
@@ -778,6 +785,7 @@ class HerdrClientService extends ChangeNotifier {
               t['status_ms'] = DateTime.now().millisecondsSinceEpoch;
             }
             t['status'] = data['status'];
+            t['records'] = data['records'];
             t['reported'] = data['reported'];
           case 'turn' when t != null:
             t['turn'] = data['turn'];
@@ -890,13 +898,15 @@ class HerdrClientService extends ChangeNotifier {
     _apply(m, SessionSnapshot(workspaces: workspaces, tabs: tabs, panes: panes, agents: agents));
   }
 
-  /// Rereads [root]'s usage from the herdr-usage mod, if it has one there.
+  /// Rereads [root]'s usage from the herdr-usage mod, if it has one there, and the agents its new-tab menu offers.
   Future<void> _fetchUsage(String root) async {
     final link = _conns[root]?.link;
     if (link == null) return;
     try {
       final res = await link.call('file.read', {'path': '.config/herdr-app/shared.json'}) as Map;
-      final usage = (jsonDecode(res['text']) as Map)['herdr-usage.v1'];
+      final shared = jsonDecode(res['text']) as Map;
+      if (shared['new-menu.agents'] case final Map known) _conns[root]!.known = known;
+      final usage = shared['herdr-usage.v1'];
       if (usage is! Map) return;
       _conns[root]!.usage = usage;
       for (final m in [root, ..._machines.where((x) => parentOf(x) == root)]) {
@@ -908,8 +918,18 @@ class HerdrClientService extends ChangeNotifier {
   /// A terminal's status in the app's words: herdr-core's own, with `error` as needing you, and `idle`
   /// after a turn not yet viewed (its `herdr.seen` label, which Herdr keeps) as `done`, as Herdr shows it.
   /// A program that reports `done` itself (Claude Code does) is `idle` again once that turn is viewed.
+  /// `monitoring` is Herdr's word, as its agents menu says it: an agent done with its turn while a
+  /// background shell it started still runs (its own 7501 record, working), or one waiting on it
+  /// mid-turn ("1 shell still running").
   static String _statusOf(Map t) {
     final state = (t['status'] as Map?)?['state'];
+    final records = (t['records'] as Map?)?.values ?? const [];
+    if ((state == 'idle' || state == 'done') && records.any((r) => r is Map && r['state'] == 'working')) {
+      return 'monitoring';
+    }
+    if (state == 'working' && '${(t['status'] as Map)['msg']}'.toLowerCase().contains('still running')) {
+      return 'monitoring';
+    }
     if ((state == 'idle' || state == 'done') && t['turn'] is int) {
       final seen = int.tryParse('${(t['labels'] as Map?)?['herdr.seen']}');
       if (seen != null) return t['turn'] > seen ? 'done' : 'idle';
@@ -1616,8 +1636,21 @@ class HerdrClientService extends ChangeNotifier {
     return e.toString();
   }
 
-  Future<void> createTab(String workspaceId) async =>
-      _openCreated(machine, await _app('create tab', 'tab.new', {'space': workspaceId, 'focus': false}));
+  /// The installed agents a new tab on [m] can start, in the Herdr app's order: `{key, name, run}`.
+  List<Map> agentsOn(String m) {
+    final root = parentOf(m);
+    final list = _conns[root ?? m]?.known[root == null ? '' : m.substring(m.lastIndexOf('/') + 1)];
+    return [for (final a in (list as List?) ?? const []) if (a is Map && a['installed'] == true && a['run'] is List) a];
+  }
+
+  /// A new tab in [workspaceId], running [agent] (one of [agentsOn]) or else a shell.
+  Future<void> createTab(String workspaceId, [Map? agent]) async => _openCreated(
+      machine,
+      await _app('create tab', 'tab.new', {
+        'space': workspaceId,
+        'focus': false,
+        if (agent != null) ...{'name': agent['name'], 'argv': agent['run']},
+      }));
 
   /// Shows the terminal a `tab.new` or `space.new` on [m] made, unless another machine is on screen now.
   void _openCreated(String m, Object? res) {
