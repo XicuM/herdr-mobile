@@ -66,8 +66,11 @@ class HcLink {
   Future<String?> get done => _done.future;
 
   /// Dials [target] (`user@host` or `user@host:port`), checks its host key with [verifyHostKey] (a
-  /// hex fingerprint), logs in with [key] (or none, as Tailscale SSH takes), and says hello.
-  static Future<HcLink> open(String target, PhoneKey? key, FutureOr<bool> Function(String fingerprint) verifyHostKey) async {
+  /// hex fingerprint), logs in with [key] (or none, as Tailscale SSH takes), and says hello. [onBanner] gets
+  /// what the server says while logging in: Tailscale SSH's check mode holds the login there until the
+  /// link it sends is approved in a browser.
+  static Future<HcLink> open(String target, PhoneKey? key, FutureOr<bool> Function(String fingerprint) verifyHostKey,
+      {void Function(String text)? onBanner}) async {
     final at = target.lastIndexOf('@');
     final hostPort = target.substring(at + 1);
     final colon = hostPort.lastIndexOf(':');
@@ -80,6 +83,7 @@ class HcLink {
       identities: key == null ? null : [key.pair],
       onVerifyHostKey: (_, fp) => verifyHostKey(fp.map((b) => b.toRadixString(16).padLeft(2, '0')).join(':')),
       keepAliveInterval: const Duration(seconds: 20),
+      onUserauthBanner: onBanner,
     );
     final SSHSession session;
     try {

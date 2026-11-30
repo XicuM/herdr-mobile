@@ -42,6 +42,9 @@ class _Conn {
   /// Why the last attempt to connect failed, in words the user can act on, until one succeeds.
   String? failure;
 
+  /// The link Tailscale SSH sent to approve this phone (its check mode), while it holds the login for it.
+  String? approve;
+
   /// The highest `turn` seen per terminal, so going back and forth never alerts twice.
   final completions = <String, int>{};
 
@@ -302,6 +305,9 @@ class HerdrClientService extends ChangeNotifier {
   /// Why [m] can't be shown: why its connection failed (e.g. the key isn't authorized there), or, once
   /// connected, why its line from the machine that reaches it is down; null once it can.
   String? errorOf(String m) => isConnected(m) ? _conns[m]?.error : _conns[m]?.failure;
+
+  /// The link to approve this phone in Tailscale while [m]'s Tailscale SSH holds the login for it, else null.
+  String? approvalOf(String m) => _conns[m]?.approve;
 
   /// The line for a machine's `~/.ssh/authorized_keys` that lets this phone in.
   String get publicKey => (_key ??= _loadKey()).publicLine;
@@ -612,11 +618,23 @@ class HerdrClientService extends ChangeNotifier {
     try {
       // Without a timeout, an attempt made while the network is down can hang and never retry; one that
       // answers after it is closed.
-      final opening = HcLink.open(m, _key ??= _loadKey(), (fp) => _trust(m, fp));
-      link = await opening.timeout(const Duration(seconds: 30), onTimeout: () {
+      final opening = HcLink.open(m, _key ??= _loadKey(), (fp) => _trust(m, fp), onBanner: (text) {
+        final url = RegExp(r'https://\S+').firstMatch(text)?[0];
+        if (url == null || c.attempt != attempt) return;
+        c
+          ..approve = url
+          ..failure = "Tailscale wants this phone approved: tap Approve on the machine's page";
+        notifyListeners();
+      });
+      // A login held for approval gets 10 minutes for it.
+      HcLink giveUp() {
         opening.then((l) => l.dispose()).ignore();
         throw TimeoutException('connect', const Duration(seconds: 30));
-      });
+      }
+
+      link = await opening.timeout(const Duration(seconds: 30),
+          onTimeout: () => c.approve == null ? giveUp() : opening.timeout(const Duration(minutes: 10), onTimeout: giveUp));
+      c.approve = null;
       if (c.attempt != attempt) return link.dispose(); // closed or redialed meanwhile
       c.link = link;
       final first = await link.subscribe((n) => _onNotification(m, n));
@@ -635,7 +653,9 @@ class HerdrClientService extends ChangeNotifier {
     } catch (e) {
       link?.dispose();
       if (c.attempt != attempt) return;
-      c.failure = _words(m, e);
+      final held = c.approve != null;
+      c.approve = null;
+      c.failure = held && e is TimeoutException ? "This phone wasn't approved in Tailscale in time" : _words(m, e);
       debugPrint('Could not connect to $m: $e');
       _dropped(m, c, link, null);
     }
@@ -887,11 +907,12 @@ class HerdrClientService extends ChangeNotifier {
 
   /// A terminal's status in the app's words: herdr-core's own, with `error` as needing you, and `idle`
   /// after a turn not yet viewed (its `herdr.seen` label, which Herdr keeps) as `done`, as Herdr shows it.
+  /// A program that reports `done` itself (Claude Code does) is `idle` again once that turn is viewed.
   static String _statusOf(Map t) {
     final state = (t['status'] as Map?)?['state'];
-    if (state == 'idle' && t['turn'] is int) {
+    if ((state == 'idle' || state == 'done') && t['turn'] is int) {
       final seen = int.tryParse('${(t['labels'] as Map?)?['herdr.seen']}');
-      if (seen != null && t['turn'] > seen) return 'done';
+      if (seen != null) return t['turn'] > seen ? 'done' : 'idle';
     }
     return state == null ? 'unknown' : (state == 'error' ? 'blocked' : '$state');
   }

@@ -159,6 +159,10 @@ Widget machineStatusCard(HerdrClientService client, String m, ThemeData theme) =
                   style: theme.textTheme.bodyMedium
                       ?.copyWith(color: client.errorOf(m) != null ? theme.colorScheme.error : null)),
             ),
+            if (client.approvalOf(m) case final url?) ...[
+              const SizedBox(width: 8),
+              FilledButton(onPressed: () => client.openUrl(url), child: const Text('Approve')),
+            ],
             const SizedBox(width: 8),
             Switch(
               value: !client.isOff(m),
