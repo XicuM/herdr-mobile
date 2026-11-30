@@ -1,6 +1,16 @@
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
+    '2.1.0',
+    [
+      'The new-tab button offers the agents installed on that computer, as Herdr does.',
+      'With Tailscale SSH asking to approve this phone, its machine\'s page has an Approve button.',
+      'Agents show Monitoring… again while a background shell they started runs, and Idle once you\'ve seen their finished turn.',
+      'Recent messages float over the terminal instead of shrinking it.',
+      'New agent logos, and Codex has its own.',
+    ]
+  ),
+  (
     '2.0.0',
     [
       'Herdr Mobile now talks to herdr-core, the runtime under the Herdr desktop app, over SSH: no herdr-bridge, no token. Add each computer again by its SSH target (user@host), and put this phone\'s key (on the machine\'s page) in its ~/.ssh/authorized_keys, or use Tailscale SSH.',
