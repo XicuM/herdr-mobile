@@ -1068,6 +1068,31 @@ class _TerminalScreenState extends State<TerminalScreen> {
     return tab.displayName;
   }
 
+  /// The new-tab button's menu, as the Herdr app's: a terminal, then each agent installed on the machine.
+  /// Opens under [button].
+  Future<void> _newTab(BuildContext button, String workspaceId) async {
+    final client = widget.client;
+    final agents = client.agentsOn(client.machine);
+    if (agents.isEmpty) return client.createTab(workspaceId);
+    final box = button.findRenderObject() as RenderBox;
+    final at = box.localToGlobal(box.size.bottomRight(Offset.zero));
+    final picked = await showMenu<Map>(
+      context: context,
+      position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
+      items: [
+        const PopupMenuItem(value: {}, child: ListTile(leading: Icon(Icons.terminal), title: Text('Terminal'))),
+        const PopupMenuDivider(),
+        for (final a in agents)
+          PopupMenuItem(
+            value: a,
+            child: ListTile(leading: AgentAvatar(name: '${a['key']}', radius: 14), title: Text('${a['name']}')),
+          ),
+      ],
+    );
+    if (!mounted || picked == null) return;
+    await client.createTab(workspaceId, picked.isEmpty ? null : picked);
+  }
+
   /// A tab's menu, from a hold or a right-click ([HoldMenu]): open it (or clear it, when it is), move it, or close it.
   Future<void> _showTabMenu(Offset at, TabModel tab, List<TabModel> tabs, int index) async {
     final client = widget.client;
@@ -1780,13 +1805,15 @@ class _TerminalScreenState extends State<TerminalScreen> {
                             ],
                           ),
                         ),
-                        IconButton(
-                          tooltip: 'New tab',
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints.tightFor(width: 40, height: 34),
-                          iconSize: 18,
-                          icon: const Icon(Icons.add),
-                          onPressed: () => client.createTab(tabs[i].workspaceId),
+                        Builder(
+                          builder: (button) => IconButton(
+                            tooltip: 'New tab',
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints.tightFor(width: 40, height: 34),
+                            iconSize: 18,
+                            icon: const Icon(Icons.add),
+                            onPressed: () => _newTab(button, tabs[i].workspaceId),
+                          ),
                         ),
                       ],
                     ),
