@@ -5,30 +5,30 @@ import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import '../../models/agent_status.dart';
 
-/// Name fragments herdr reports → the agent's logo in `assets/logos/` and its brand tint (null follows the
-/// scheme, so black marks show in dark mode too). The first match wins.
+/// Name fragments herdr reports → the agent's logo in `assets/logos/` (the Herdr app's own icons). The
+/// first match wins.
 const _logos = [
-  (['antigravity', 'agy'], 'antigravity.svg', null),
-  (['claude', 'anthropic'], 'claude.svg', Color(0xFFD97757)),
-  (['gemini'], 'gemini.svg', Color(0xFF4285F4)),
-  (['codex', 'openai', 'gpt'], 'openai.svg', Color(0xFF10A37F)),
-  (['grok'], 'grok.svg', null),
-  (['cursor'], 'cursor.svg', null),
-  (['copilot'], 'copilot.svg', null),
-  (['opencode'], 'opencode.svg', null),
+  (['antigravity', 'agy'], 'antigravity.svg'),
+  (['claude', 'anthropic'], 'claude.svg'),
+  (['gemini'], 'gemini.svg'),
+  (['codex', 'openai', 'gpt'], 'codex.svg'),
+  (['grok'], 'grok.svg'),
+  (['cursor'], 'cursor.svg'),
+  (['copilot', 'github'], 'copilot.svg'),
+  (['opencode'], 'opencode.svg'),
   // Last: `amp` is short enough to turn up inside other names.
-  (['amp'], 'amp.svg', null),
+  (['amp'], 'amp.svg'),
 ];
 
-/// Logos whose own colours show, whatever the scheme.
-const _ownColours = {'cursor.svg', 'antigravity.svg'};
+/// Logos whose own colours show, whatever the scheme: the app's `tint: false` programs.
+const _ownColours = {'claude.svg', 'codex.svg', 'amp.svg', 'antigravity.svg'};
 
 final _iconCache = <String, Uint8List>{};
 final _iconPathCache = <String, String>{};
 
 /// Pre-warms notification icons in the background.
 Future<void> warmAgentIcons() async {
-  for (final (_, file, _) in _logos) {
+  for (final (_, file) in _logos) {
     try {
       await _renderIcon(file);
     } catch (_) {}
@@ -40,7 +40,7 @@ Uint8List? agentIconBytes(String name) {
   final lower = name.toLowerCase();
   final logo = _logos.where((l) => l.$1.any(lower.contains)).firstOrNull;
   if (logo == null) return null;
-  final (_, file, _) = logo;
+  final (_, file) = logo;
   if (!_iconCache.containsKey(file)) {
     _renderIcon(file).ignore();
     return null;
@@ -53,7 +53,7 @@ String? agentIconPath(String name) {
   final lower = name.toLowerCase();
   final logo = _logos.where((l) => l.$1.any(lower.contains)).firstOrNull;
   if (logo == null) return null;
-  final (_, file, _) = logo;
+  final (_, file) = logo;
   if (!_iconPathCache.containsKey(file)) {
     final bytes = _iconCache[file];
     if (bytes != null && Platform.isLinux) {
@@ -74,15 +74,13 @@ Future<Uint8List?> _renderIcon(String file) async {
   if (_iconCache.containsKey(file)) return _iconCache[file];
   final logo = _logos.where((l) => l.$2 == file).firstOrNull;
   if (logo == null) return null;
-  final (_, _, tint) = logo;
   const size = 128.0;
   final recorder = ui.PictureRecorder();
   final canvas = Canvas(recorder, const Rect.fromLTWH(0, 0, size, size));
   final bgPaint = Paint()..color = const Color(0xFF2C2D30);
   canvas.drawCircle(const Offset(size / 2, size / 2), size / 2, bgPaint);
 
-  final color = tint ?? Colors.white;
-  final filter = _ownColours.contains(file) ? null : ColorFilter.mode(color, BlendMode.srcIn);
+  final filter = _ownColours.contains(file) ? null : const ColorFilter.mode(Colors.white, BlendMode.srcIn);
   final loader = SvgAssetLoader('assets/logos/$file');
   final pictureInfo = await vg.loadPicture(loader, null);
   final pic = pictureInfo.picture;
@@ -140,12 +138,12 @@ class AgentAvatar extends StatelessWidget {
       backgroundColor: scheme.surfaceContainerHighest,
       child: switch (logo) {
         null => Icon(Icons.terminal, size: size, color: scheme.onSurfaceVariant),
-        (_, final file, final tint) => SvgPicture.asset(
+        (_, final file) => SvgPicture.asset(
             'assets/logos/$file',
             width: size,
             height: size,
-            // Cursor's cube and Antigravity's gradient keep their own colours.
-            colorFilter: _ownColours.contains(file) ? null : ColorFilter.mode(tint ?? scheme.onSurface, BlendMode.srcIn),
+            // Claude's, Codex's, Amp's and Antigravity's marks keep their own colours.
+            colorFilter: _ownColours.contains(file) ? null : ColorFilter.mode(scheme.onSurface, BlendMode.srcIn),
           ),
       },
     );
@@ -185,13 +183,13 @@ class AgentIcon extends StatelessWidget {
 
     return switch (logo) {
       null => Icon(Icons.terminal, size: size, color: effectiveColor),
-      (_, final file, final tint) => SvgPicture.asset(
+      (_, final file) => SvgPicture.asset(
           'assets/logos/$file',
           width: size,
           height: size,
           colorFilter: color == null && _ownColours.contains(file)
               ? null
-              : ColorFilter.mode(color ?? tint ?? scheme.onSurface, BlendMode.srcIn),
+              : ColorFilter.mode(color ?? scheme.onSurface, BlendMode.srcIn),
         ),
     };
   }
