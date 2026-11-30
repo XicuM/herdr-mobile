@@ -2415,6 +2415,12 @@ void main() {
         'params': {'type': 'status', 'terminal': 't1', 'data': {'status': {'app': 'claude-code', 'state': 'done'}, 'reported': true}},
       });
       expect(client.snapshotOf(root)!.agentOf('t1')!.status, 'done');
+      // A `done` the program reports is idle once its turn is viewed.
+      client.handleNotificationForTesting(root, {
+        'method': 'event',
+        'params': {'type': 'labels', 'terminal': 't1', 'data': {'labels': {'herdr.seen': '0'}}},
+      });
+      expect(client.snapshotOf(root)!.agentOf('t1')!.status, 'idle');
       expect(client.changedAt('t1', root)!.isAfter(DateTime.fromMillisecondsSinceEpoch(1000)), isTrue);
       client.handleNotificationForTesting(root, {
         'method': 'event',
