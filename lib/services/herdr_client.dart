@@ -111,6 +111,11 @@ class HerdrClientService extends ChangeNotifier {
   bool _hideMessageTerminal = false;
   EnterBehavior _enterBehavior = EnterBehavior.newline;
   bool _started = false;
+
+  /// Out of sight with alerts off for a while, the connections are closed until the app is back
+  /// ([_sleepSoon]), so nothing dials in the background.
+  bool _asleep = false;
+  Timer? _sleep;
   bool _disposed = false;
   final _conns = <String, _Conn>{};
 
@@ -160,6 +165,8 @@ class HerdrClientService extends ChangeNotifier {
     // retry timer frozen or backed off; try again right away instead of waiting on either.
     AppLifecycleListener(
       onResume: () {
+        _sleep?.cancel();
+        _asleep = false;
         _loadSystemSeed();
         for (final m in _machines) {
           // One still dialing is left to finish (it times out): another would race it.
@@ -172,9 +179,25 @@ class HerdrClientService extends ChangeNotifier {
         _startDiscoveryTimer();
         notifyListeners();
       },
-      onPause: _stopDiscoveryTimer,
-      onHide: _stopDiscoveryTimer,
+      onPause: _sleepSoon,
+      onHide: _sleepSoon,
     );
+  }
+
+  /// Out of sight: without alerts, nothing needs the connections, so a minute later (time to come back from
+  /// a quick look elsewhere) they close, and [_sync] dials none until the app is back. With alerts, they stay.
+  void _sleepSoon() {
+    _stopDiscoveryTimer();
+    _sleep?.cancel();
+    _sleep = Timer(const Duration(minutes: 1), () {
+      if (_alerts || _disposed) return;
+      _asleep = true;
+      for (final m in _machines) {
+        if (parentOf(m) == null) _close(m);
+        _conns[m]?.connected = false;
+      }
+      notifyListeners();
+    });
   }
 
   /// Fails harmlessly off Android (e.g. in tests).
@@ -625,7 +648,7 @@ class HerdrClientService extends ChangeNotifier {
   /// Dials every saved machine that isn't off and has no link (nor an attempt or a retry pending). A machine
   /// another one's core reaches comes with that one's link.
   void _sync() {
-    if (!_started || _disposed) return;
+    if (!_started || _disposed || _asleep) return;
     for (final m in _machines) {
       final c = _conns.putIfAbsent(m, _Conn.new);
       if (parentOf(m) == null && !_off.contains(m) && c.link == null && !c.dialing && c.retry == null) _open(m, c);
@@ -727,7 +750,8 @@ class HerdrClientService extends ChangeNotifier {
   }
 
   /// Retries in 3 s, doubling with each failure in a row up to about 3 min, so a machine that's asleep or
-  /// off the network doesn't keep the phone awake; unless [m] was closed or reopened meanwhile.
+  /// off the network doesn't keep the phone awake; unless [m] was closed or reopened meanwhile. Out of sight
+  /// (alerts on), one that has failed three times in a row waits for the app to be back instead.
   void _dropped(String m, _Conn c, HcLink? link, String? why) {
     if (c.link != link || _disposed) return;
     if (why != null && c.connected) c.failure = _words(m, why);
@@ -740,8 +764,10 @@ class HerdrClientService extends ChangeNotifier {
       _conns[x]?.connected = false;
     }
     c.retry = Timer(Duration(seconds: 3 << c.fails.clamp(0, 6)), () {
-      c.retry = null;
       c.fails++;
+      // Left set, so [_sync] passes it by until resuming closes it and dials again.
+      if (c.fails >= 3 && WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+      c.retry = null;
       _sync();
     });
     notifyListeners();
