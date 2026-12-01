@@ -1702,7 +1702,11 @@ done''';
         res = await _exec(root, ['herdr-app', 'do', command, jsonEncode(args)], timeout: 20);
       } on HcError catch (e) {
         // Run without a shell, a missing program fails to start rather than exiting 127.
-        if (e.kind == 'spawn_failed') throw "Herdr isn't installed on ${nameOf(root)}";
+        // herdr-core may well be there (a headless server): it's the desktop app, which keeps the spaces, that isn't.
+        if (e.kind == 'spawn_failed') {
+          throw "${nameOf(root)} has no Herdr desktop app, which keeps its spaces and tabs: reach it through a "
+              'computer running Herdr to change them';
+        }
         rethrow;
       }
       final (out, err) = (res.out.trim(), res.err.trim());
