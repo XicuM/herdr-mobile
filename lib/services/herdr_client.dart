@@ -2019,6 +2019,24 @@ if git show-ref --verify --quiet "refs/heads/$2"; then git worktree add "$path" 
     }
   }
 
+  /// What [ws]'s checkout changed since its last commit, untracked files included, as `git diff` prints it,
+  /// a file at a time: its path and its diff. Throws with git's words when it can't say.
+  Future<List<({String path, String diff})>> changesOf(WorkspaceModel ws) async {
+    final r = await _exec(machine, [
+      'sh',
+      '-c',
+      // `diff --no-index` exits 1 when the files differ, which an untracked file always does.
+      r'''cd "$1" && git diff HEAD --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ && git ls-files -o --exclude-standard -z |
+xargs -0 -r -n1 sh -c 'git diff --no-color --src-prefix=a/ --dst-prefix=b/ --no-index /dev/null "$1"; [ $? -le 1 ]' sh''',
+      'sh', ws.git!.top,
+    ]);
+    if (r.code != 0) throw r.err.trim();
+    return [
+      for (final file in r.out.split(RegExp(r'^diff --git ', multiLine: true)).skip(1))
+        (path: file.substring(file.indexOf(' b/') + 3, file.indexOf('\n')), diff: file.substring(file.indexOf('\n') + 1)),
+    ];
+  }
+
   /// Removes [ws]'s linked worktree checkout, uncommitted changes and all (its branch stays), then closes
   /// its space.
   Future<void> removeWorktree(WorkspaceModel ws) async {

@@ -483,6 +483,61 @@ void main() {
       expect(find.byType(TerminalScreen), findsOneWidget);
     });
 
+    testWidgets('Changes lists each changed file and shows its diff with line numbers', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = _CannedChanges([
+        (
+          path: 'lib/app.dart',
+          diff: 'index 1..2 100644\n--- a/lib/app.dart\n+++ b/lib/app.dart\n'
+              '@@ -10,3 +10,3 @@ class App\n keep\n-old line\n+new line\n keep too\n',
+        ),
+        (path: 'NOTES.md', diff: 'new file mode 100644\n--- /dev/null\n+++ b/NOTES.md\n@@ -0,0 +1 @@\n+hello\n'),
+        (path: 'logo.png', diff: 'new file mode 100644\nBinary files /dev/null and b/logo.png differ\n'),
+      ])
+        ..setMachines(['100.1.2.3:7788'], [])
+        ..setSnapshotForTesting(SessionSnapshot(workspaces: [
+          WorkspaceModel(
+            id: 'w1',
+            number: 1,
+            label: 'app',
+            agentStatus: 'idle',
+            git: (top: '/p/app', repo: '/p/app/.git', name: 'app', branch: 'main', ahead: 0, behind: 0, linked: false),
+          ),
+        ], tabs: [
+          TabModel(id: 'w1:t0', workspaceId: 'w1', number: 1, label: 'sh', agentStatus: 'idle'),
+        ], panes: [
+          PaneModel(id: 'w1:p0', workspaceId: 'w1', tabId: 'w1:t0', focused: true, terminalTitle: '', agentStatus: 'idle'),
+        ], agents: []))
+        ..selectPane('w1:p0');
+      await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
+      await tester.tap(find.byTooltip('Changes'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      // A summary over every file, and each file's name with its folder under it, its letter and counts.
+      expect(find.textContaining('3 files', findRichText: true), findsOneWidget);
+      expect(find.textContaining('+2', findRichText: true), findsOneWidget);
+      expect(find.text('app.dart'), findsOneWidget);
+      expect(find.text('lib'), findsOneWidget);
+      expect(find.text('A'), findsNWidgets(2));
+      expect(find.text('M'), findsOneWidget);
+
+      // Tapped, its hunks, each line numbered where it is: a removed one in the old file, the rest the new.
+      await tester.tap(find.text('app.dart'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(tester.takeException(), isNull);
+      double y(Finder f) => tester.getCenter(f).dy;
+      expect(y(find.text('10')), moreOrLessEquals(y(find.text(' keep'))));
+      expect(y(find.text('11').first), moreOrLessEquals(y(find.text('-old line'))));
+      expect(y(find.text('11').last), moreOrLessEquals(y(find.text('+new line'))));
+      expect(y(find.text('12')), moreOrLessEquals(y(find.text(' keep too'))));
+      await tester.tap(find.text('logo.png'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Binary file'), findsOneWidget);
+    });
+
     testWidgets('The drawer nests worktrees under their repo and shows only unusual git', (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
       GitInfo git(String top, String repo, String? branch, {int ahead = 0, bool linked = false}) => (
@@ -2831,3 +2886,11 @@ class _RecordingClient extends HerdrClientService {
   }
 }
 
+
+/// A client whose space's changes are [changes], with no machine to ask.
+class _CannedChanges extends HerdrClientService {
+  _CannedChanges(this.changes);
+  final List<({String path, String diff})> changes;
+  @override
+  Future<List<({String path, String diff})>> changesOf(WorkspaceModel ws) async => changes;
+}

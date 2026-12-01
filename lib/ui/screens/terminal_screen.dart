@@ -849,6 +849,214 @@ class _TerminalScreenState extends State<TerminalScreen> {
     return '$count';
   }
 
+  /// What [ws]'s checkout changed since its last commit, to read before telling the agent what next: a
+  /// summary, then each file with how it changed and its lines added and removed, its diff under it when
+  /// tapped, as GitHub draws one. Read-only: the agent commits.
+  void _showChanges(WorkspaceModel ws) {
+    _messageFocus.unfocus();
+    FocusScope.of(context).unfocus();
+    var changes = widget.client.changesOf(ws);
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (context) {
+        final theme = Theme.of(context);
+        final scheme = theme.colorScheme;
+        final mono = theme.textTheme.bodySmall?.copyWith(fontFamily: 'MesloLGS Nerd Font Mono', height: 1.4);
+        // As the ↑↓ in the git line: green what it adds, the error colour what it takes away.
+        const addColor = Colors.green;
+        final git = ws.git!;
+        return StatefulBuilder(
+          builder: (context, setSheet) => DraggableScrollableSheet(
+            expand: false,
+            initialChildSize: 0.9,
+            maxChildSize: 1,
+            builder: (context, scroll) => FutureBuilder(
+              future: changes,
+              builder: (context, snap) {
+                final files = [
+                  for (final f in snap.data ?? const <({String path, String diff})>[])
+                    (
+                      path: f.path,
+                      lines: f.diff.endsWith('\n')
+                          ? f.diff.substring(0, f.diff.length - 1).split('\n')
+                          : f.diff.split('\n'),
+                    ),
+                ];
+                int count(List<String> lines, String sign) =>
+                    lines.skipWhile((l) => !l.startsWith('@@')).where((l) => l.startsWith(sign)).length;
+                final added = files.fold(0, (n, f) => n + count(f.lines, '+'));
+                final removed = files.fold(0, (n, f) => n + count(f.lines, '-'));
+                return ListView(
+                  controller: scroll,
+                  padding: const EdgeInsets.only(bottom: 16),
+                  children: [
+                    ListTile(
+                      title: Text('Changes', style: theme.textTheme.titleLarge),
+                      subtitle: Text.rich(TextSpan(children: [
+                        TextSpan(text: [git.name, git.branch ?? '(detached)'].join(' · ')),
+                        if (snap.hasData && files.isNotEmpty) ...[
+                          TextSpan(text: ' · ${files.length} ${files.length == 1 ? 'file' : 'files'} '),
+                          if (added > 0) TextSpan(text: ' +$added', style: const TextStyle(color: addColor)),
+                          if (removed > 0) TextSpan(text: ' −$removed', style: TextStyle(color: scheme.error)),
+                        ],
+                      ])),
+                      trailing: IconButton(
+                        icon: const Icon(Icons.refresh),
+                        tooltip: 'Refresh',
+                        onPressed: snap.connectionState == ConnectionState.waiting
+                            ? null
+                            : () => setSheet(() => changes = widget.client.changesOf(ws)),
+                      ),
+                    ),
+                    if (snap.connectionState == ConnectionState.waiting)
+                      const LinearProgressIndicator()
+                    else if (snap.hasError)
+                      ListTile(
+                        leading: Icon(Icons.error_outline, color: scheme.error),
+                        title: Text('${snap.error}'),
+                      )
+                    else if (files.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 48),
+                        child: Column(children: [
+                          Icon(Icons.check_circle_outline, size: 48, color: scheme.outline),
+                          const SizedBox(height: 12),
+                          Text('Nothing changed since the last commit',
+                              style: theme.textTheme.bodyLarge?.copyWith(color: scheme.onSurfaceVariant)),
+                        ]),
+                      )
+                    else
+                      for (final f in files)
+                        Builder(builder: (context) {
+                          final head = f.lines.takeWhile((l) => !l.startsWith('@@'));
+                          final body = f.lines.skip(head.length).toList();
+                          // How it changed, as git's status letters: Added, Deleted, Renamed, else Modified.
+                          final (letter, color) = head.any((l) => l.startsWith('new file mode'))
+                              ? ('A', addColor)
+                              : head.any((l) => l.startsWith('deleted file mode'))
+                                  ? ('D', scheme.error)
+                                  : head.any((l) => l.startsWith('rename from'))
+                                      ? ('R', scheme.tertiary)
+                                      : ('M', scheme.onSurfaceVariant);
+                          final plus = body.where((l) => l.startsWith('+')).length;
+                          final minus = body.where((l) => l.startsWith('-')).length;
+                          final slash = f.path.lastIndexOf('/');
+                          return ExpansionTile(
+                            initiallyExpanded: files.length == 1,
+                            shape: const Border(),
+                            collapsedShape: const Border(),
+                            leading: Container(
+                              width: 24,
+                              height: 24,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: color.withAlpha(40),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(letter, style: mono?.copyWith(color: color, fontWeight: FontWeight.bold)),
+                            ),
+                            title: Text(f.path.substring(slash + 1), maxLines: 1, overflow: TextOverflow.ellipsis),
+                            subtitle: slash > 0
+                                ? Text(f.path.substring(0, slash),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(color: scheme.outline))
+                                : null,
+                            trailing: Text.rich(
+                              TextSpan(children: [
+                                if (plus > 0) TextSpan(text: '+$plus', style: const TextStyle(color: addColor)),
+                                if (plus > 0 && minus > 0) const TextSpan(text: ' '),
+                                if (minus > 0) TextSpan(text: '−$minus', style: TextStyle(color: scheme.error)),
+                              ]),
+                              style: mono,
+                            ),
+                            children: [
+                              if (body.isEmpty)
+                                ListTile(
+                                  dense: true,
+                                  title: Text(
+                                    head.any((l) => l.startsWith('Binary files')) ? 'Binary file' : 'No changes to its lines',
+                                    style: TextStyle(color: scheme.outline),
+                                  ),
+                                )
+                              else
+                                _diffView(body, mono, scheme, addColor),
+                            ],
+                          );
+                        }),
+                  ],
+                );
+              },
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// A file's hunks as GitHub draws them: each line tinted by whether it was added or removed, its number in
+  /// the file on the left (the old file's for a removed line), each `@@` a band; it scrolls sideways as a
+  /// whole so the tints stay full width. The numbers aren't selected with the code.
+  Widget _diffView(List<String> lines, TextStyle? mono, ColorScheme scheme, Color addColor) {
+    var old = 0, now = 0;
+    final rows = <Widget>[];
+    for (final l in lines) {
+      String? number;
+      Color? tint;
+      if (l.startsWith('@@')) {
+        final m = RegExp(r'^@@ -(\d+)(?:,\d+)? \+(\d+)').firstMatch(l);
+        old = int.tryParse(m?.group(1) ?? '') ?? old;
+        now = int.tryParse(m?.group(2) ?? '') ?? now;
+        tint = scheme.surfaceContainerHighest;
+      } else if (l.startsWith('+')) {
+        number = '${now++}';
+        tint = addColor.withAlpha(40);
+      } else if (l.startsWith('-')) {
+        number = '${old++}';
+        tint = scheme.error.withAlpha(35);
+      } else if (!l.startsWith(r'\')) {
+        number = '${now++}';
+        old++;
+      }
+      rows.add(Container(
+        color: tint,
+        padding: const EdgeInsets.only(right: 16),
+        child: Row(children: [
+          SelectionContainer.disabled(
+            child: Container(
+              width: 44,
+              padding: const EdgeInsets.only(right: 8),
+              alignment: Alignment.centerRight,
+              child: Text(number ?? '', style: mono?.copyWith(color: scheme.outline)),
+            ),
+          ),
+          Text(l,
+              style: l.startsWith('@@') || l.startsWith(r'\') ? mono?.copyWith(color: scheme.outline) : mono,
+              softWrap: false),
+        ]),
+      ));
+    }
+    return Container(
+      color: scheme.surfaceContainerLow,
+      child: LayoutBuilder(
+        builder: (context, box) => SelectionArea(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minWidth: box.maxWidth),
+              child: IntrinsicWidth(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   void _showUsage(AgentModel? agent, AgentUsage? usage) {
     _messageFocus.unfocus();
     FocusScope.of(context).unfocus();
@@ -1661,7 +1869,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
                     ? ((1.0 - currentUsage!.highestPercent!).clamp(0.0, 1.0) * 100).round()
                     : null;
                 return Padding(
-                  padding: const EdgeInsets.only(right: 8),
+                  // The Changes button's own padding is the gap when it follows.
+                  padding: EdgeInsets.only(right: workspace?.git != null ? 0 : 8),
                   child: Tooltip(
                     message: 'Usage and quotas',
                     child: Material(
@@ -1697,6 +1906,14 @@ class _TerminalScreenState extends State<TerminalScreen> {
                   ),
                 );
               },
+            ),
+          // What the space's checkout changed; a space outside git has nothing to show. Right of
+          // the usage, the bar's last action.
+          if (workspace?.git != null)
+            IconButton(
+              icon: const Icon(Icons.difference_outlined),
+              tooltip: 'Changes',
+              onPressed: () => _showChanges(workspace!),
             ),
         ],
         // The workspace's tabs, as Herdr's: M3 input chips (32dp, 8dp corners, label large), as wide as their
