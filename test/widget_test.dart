@@ -97,32 +97,6 @@ void main() {
       expect(snapshot.agents.first.status, equals('working'));
     });
 
-    test('SessionSnapshot placeOf formats branch/workspace and tabs with parentheses', () {
-      final snapshot = SessionSnapshot(
-        workspaces: [
-          WorkspaceModel(id: 'w1', number: 1, label: 'frontend', agentStatus: 'idle'),
-          WorkspaceModel(id: 'w2', number: 2, label: 'backend', agentStatus: 'idle'),
-        ],
-        tabs: [
-          TabModel(id: 't1', workspaceId: 'w1', number: 1, label: 'ui', agentStatus: 'idle'),
-          TabModel(id: 't2', workspaceId: 'w1', number: 2, label: 'tests', agentStatus: 'idle'),
-          TabModel(id: 't3', workspaceId: 'w2', number: 1, label: 'api', agentStatus: 'idle'),
-        ],
-        panes: [
-          PaneModel(id: 'p1', workspaceId: 'w1', tabId: 't1', focused: true, terminalTitle: '', agentStatus: 'idle'),
-          PaneModel(id: 'p2', workspaceId: 'w1', tabId: 't2', focused: false, terminalTitle: '', agentStatus: 'idle'),
-          PaneModel(id: 'p3', workspaceId: 'w2', tabId: 't3', focused: true, terminalTitle: '', agentStatus: 'idle'),
-        ],
-        agents: [],
-      );
-
-      // Workspace with multiple tabs shows workspace (tab)
-      expect(snapshot.placeOf(snapshot.panes[0]), equals('frontend (ui)'));
-      expect(snapshot.placeOf(snapshot.panes[1]), equals('frontend (tests)'));
-      // Workspace without multiple tabs shows workspace label
-      expect(snapshot.placeOf(snapshot.panes[2]), equals('backend'));
-    });
-
     test('AgentStatus enum mapping works', () {
       expect(AgentStatus.fromString('blocked'), equals(AgentStatus.blocked));
       expect(AgentStatus.fromString('working'), equals(AgentStatus.working));
@@ -485,7 +459,7 @@ void main() {
       await tester.tap(find.byTooltip('Workspaces')); // the ☰
       await settle();
       expect(find.text('Settings'), findsOneWidget);
-      expect(find.text('backend'), findsOneWidget);
+      expect(find.descendant(of: find.byType(WorkspaceList), matching: find.text('backend')), findsOneWidget);
       // Each machine's name carries its own +, in place of a FAB.
       expect(find.byTooltip('New workspace on 100.1.2.3:7788'), findsOneWidget);
       expect(find.byType(FloatingActionButton), findsNothing);
@@ -718,11 +692,11 @@ void main() {
       await settle();
       expect(find.byType(BackButton), findsOneWidget); // in place of the ☰
 
-      // An agent by its name, with the tab it's in; then a workspace, with its agents.
+      // An agent by its name, with the workspace it's in; then a workspace, with its agents.
       await tester.enterText(find.byType(TextField), 'coder');
       await settle();
       expect(find.text('Agents'), findsOneWidget);
-      expect(find.textContaining('api'), findsOneWidget);
+      expect(find.textContaining('backend'), findsOneWidget);
       expect(find.text('Workspaces'), findsNothing);
       await tester.enterText(find.byType(TextField), 'front');
       await settle();
@@ -1543,7 +1517,7 @@ void main() {
       expect(find.text('Save'), findsOneWidget);
     });
 
-    testWidgets('AgentsHomeScreen displays workspace (tab_name) · machine in agent subtitle', (tester) async {
+    testWidgets('AgentsHomeScreen displays workspace · machine in agent subtitle', (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
       final client = HerdrClientService()
         ..setMachines(['10.0.0.1:7788', '10.0.0.2:7788'], ['10.0.0.1:7788=MacBook', '10.0.0.2:7788=Server'])
@@ -1605,8 +1579,8 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
-      // With multiple machines and multiple tabs: workspace (tab_name) · machine
-      expect(find.text('herdr-mobile (feat-agents) · MacBook'), findsOneWidget);
+      // With multiple machines: workspace · machine, never the tab
+      expect(find.text('herdr-mobile · MacBook'), findsOneWidget);
     });
 
     testWidgets('Hide message bar option in settings hides the message bar in TerminalScreen',

@@ -37,14 +37,8 @@ class SessionSnapshot {
 
   AgentModel? agentOf(String paneId) => agents.where((a) => a.paneId == paneId).firstOrNull;
 
-  /// Where a pane is: its workspace name, and its tab in parentheses when the workspace has more than one.
-  String placeOf(PaneModel pane) {
-    final ws = workspaces.where((w) => w.id == pane.workspaceId).firstOrNull;
-    final own = tabs.where((t) => t.workspaceId == pane.workspaceId);
-    final tab = own.length > 1 ? own.where((t) => t.id == pane.tabId).firstOrNull : null;
-    final wsName = ws?.displayName;
-    return [if (wsName != null) wsName, if (tab != null) '(${tab.displayName})'].join(' ');
-  }
+  /// Where a pane is: its workspace's name.
+  String placeOf(PaneModel pane) => workspaces.where((w) => w.id == pane.workspaceId).firstOrNull?.displayName ?? '';
 
   /// Herdr's resolved workspace label, including any user rename.
   String titleOf(WorkspaceModel ws) => ws.displayName;
