@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
@@ -97,6 +98,30 @@ class HcLink {
       ssh.close();
     }, errors: session.stderr);
     ssh.done.then((_) => link._drop(null), onError: (e) => link._drop('$e'));
+    try {
+      await link.hello();
+    } catch (_) {
+      link.dispose();
+      rethrow;
+    }
+    return link;
+  }
+
+  /// This computer's own herdr-core (`herdr-core connect`, no SSH), for the target `local` on Linux.
+  static Future<HcLink> local() async {
+    final home = Platform.environment['HOME'] ?? '';
+    Process? started;
+    for (final exe in ['herdr-core', '$home/.local/bin/herdr-core']) {
+      try {
+        started = await Process.start(exe, ['connect']);
+        break;
+      } on ProcessException {
+        continue;
+      }
+    }
+    final p = started ?? (throw HcError('unavailable', 'herdr-core is not installed here'));
+    final link = HcLink(p.stdout.map(Uint8List.fromList), p.stdin.add, p.kill, errors: p.stderr.map(Uint8List.fromList));
+    p.exitCode.then((_) => link._drop(null));
     try {
       await link.hello();
     } catch (_) {

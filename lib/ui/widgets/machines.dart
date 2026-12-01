@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../services/herdr_client.dart';
@@ -269,7 +271,7 @@ class _MachineScreenState extends State<MachineScreen> {
       return setState(() => busy = false);
     }
     final to = address.text.trim().replaceFirst(RegExp(r'^ssh://'), '');
-    if (!RegExp(r'^[^@\s/]+@[^@\s/]+$').hasMatch(to)) {
+    if (!(Platform.isLinux && to == 'local') && !RegExp(r'^[^@\s/]+@[^@\s/]+$').hasMatch(to)) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('Give the SSH target as user@host, or user@host:port')));
       return;
@@ -473,18 +475,19 @@ class _MachineScreenState extends State<MachineScreen> {
                   autofocus: m == null,
                   keyboardType: TextInputType.url,
                   autocorrect: false,
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     labelText: 'SSH target',
-                    prefixIcon: Icon(Icons.terminal),
+                    prefixIcon: const Icon(Icons.terminal),
                     hintText: 'user@host',
                     helperText: 'user@host (Tailscale IP or name), :port if not 22. It needs herdr-core, and this '
-                        "phone's key below in its ~/.ssh/authorized_keys, unless it has Tailscale SSH",
+                        "phone's key below in its ~/.ssh/authorized_keys, unless it has Tailscale SSH"
+                        '${Platform.isLinux ? '. "local" is this computer, with no SSH' : ''}',
                     helperMaxLines: 3,
-                    border: OutlineInputBorder(),
+                    border: const OutlineInputBorder(),
                   ),
                 ),
                 const SizedBox(height: 16),
-                _PhoneKeyCard(client: client),
+                if (m != 'local' && address.text.trim() != 'local') _PhoneKeyCard(client: client),
                 if (m != null && (client.errorOf(m!)?.contains('host key') ?? false))
                   Align(
                     alignment: Alignment.centerLeft,

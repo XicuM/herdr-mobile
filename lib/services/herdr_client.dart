@@ -657,14 +657,16 @@ class HerdrClientService extends ChangeNotifier {
     try {
       // Without a timeout, an attempt made while the network is down can hang and never retry; one that
       // answers after it is closed.
-      final opening = HcLink.open(m, _key ??= _loadKey(), (fp) => _trust(m, fp), onBanner: (text) {
-        final url = RegExp(r'https://\S+').firstMatch(text)?[0];
-        if (url == null || c.attempt != attempt) return;
-        c
-          ..approve = url
-          ..failure = "Tailscale wants this phone approved: tap Approve on the machine's page";
-        notifyListeners();
-      });
+      final opening = m == 'local'
+          ? HcLink.local()
+          : HcLink.open(m, _key ??= _loadKey(), (fp) => _trust(m, fp), onBanner: (text) {
+              final url = RegExp(r'https://\S+').firstMatch(text)?[0];
+              if (url == null || c.attempt != attempt) return;
+              c
+                ..approve = url
+                ..failure = "Tailscale wants this phone approved: tap Approve on the machine's page";
+              notifyListeners();
+            });
       // A login held for approval gets 10 minutes for it.
       HcLink giveUp() {
         opening.then((l) => l.dispose()).ignore();
@@ -703,6 +705,7 @@ class HerdrClientService extends ChangeNotifier {
   /// [e], a failed connection to [m], in words the user can act on.
   String _words(String m, Object e) {
     final host = m.substring(m.lastIndexOf('@') + 1).split(':').first;
+    if (m == 'local') return e is HcError ? e.message : "Can't run herdr-core here: $e";
     final text = '$e';
     final low = text.toLowerCase();
     if (e is TimeoutException) return 'No answer from $host: is it on, and are this device and it both on Tailscale?';
