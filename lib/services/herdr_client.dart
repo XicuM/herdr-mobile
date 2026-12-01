@@ -1371,8 +1371,11 @@ done''';
 
   static const urgency = ['blocked', 'working', 'monitoring', 'done', 'idle'];
 
+  /// The agents page's sections, in order, as Herdr's: what needs you, what's done, then what runs.
+  static const sections = ['blocked', 'done', 'working', 'monitoring', 'idle'];
+
   /// All agents across active machines, ordered as displayed on the agents page:
-  /// by status urgency, then by change timestamp (most recent first), then by sequence.
+  /// by [sections] (no status counts as idle), then by change timestamp (most recent first), then by sequence.
   List<(String, SessionSnapshot, AgentModel, PaneModel?)> agentRows() {
     final rows = <(String, SessionSnapshot, AgentModel, PaneModel?)>[];
     for (final m in _machines) {
@@ -1384,7 +1387,7 @@ done''';
         rows.add((m, s, a, pane[a.paneId]));
       }
     }
-    int rank(AgentModel a) => switch (urgency.indexOf(a.status)) { -1 => urgency.length, final i => i };
+    int rank(AgentModel a) => switch (sections.indexOf(a.status.toLowerCase())) { -1 => sections.length - 1, final i => i };
     DateTime at(String m, AgentModel a) => changedAt(a.paneId, m) ?? DateTime(0);
     rows.sort((x, y) => rank(x.$3) != rank(y.$3)
         ? rank(x.$3) - rank(y.$3)

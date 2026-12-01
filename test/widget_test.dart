@@ -380,12 +380,14 @@ void main() {
 
       final first = find.byType(ReorderableDelayedDragStartListener).first;
       expect(find.byIcon(Icons.more_vert), findsNothing);
-      expect(tester.getSize(first).width, 168);
+      // As wide as its title, and only the current tab has its ×.
+      expect(tester.getSize(first).width, lessThan(200));
+      expect(find.byTooltip('Close tab'), findsOneWidget);
 
       // Held and moved: a drag, no menu.
       final drag = await tester.startGesture(tester.getCenter(first));
       await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
-      await drag.moveBy(const Offset(60, 0));
+      await drag.moveBy(const Offset(20, 0));
       await tester.pump();
       await drag.up();
       await settle();
@@ -1182,18 +1184,18 @@ void main() {
       await tester.pumpWidget(MaterialApp(
         home: HerdrMobileApp(client: client),
       ));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
 
       // No machine is connected in a test, so the top bar says so, like WhatsApp's.
       expect(find.text('Connecting…'), findsOneWidget);
 
-      // Most urgent first; each row is titled by its terminal's summary, with its workspace under it
-      // and status text below the date in the trailing column.
+      // In Herdr's sections, needing you first; each row is named by its workspace, its summary under it.
       double y(String t) => tester.getTopLeft(find.text(t)).dy;
       expect(y('antigravity-refactor'), lessThan(y('claude-task')));
       expect(find.text('cohort-soc'), findsNWidgets(2));
-      expect(find.text('Needs you'), findsOneWidget);
-      expect(find.text('Working…'), findsOneWidget);
+      expect(find.text('Needs you  1'), findsOneWidget);
+      expect(find.text('Working  1'), findsOneWidget);
       // The first snapshot's agents changed before the app saw them: no time.
       expect(client.changedAt('w1:p2'), isNull);
 
@@ -1208,52 +1210,63 @@ void main() {
 
       // Tapping back returns to AgentsHomeScreen
       await tester.tap(find.byIcon(Icons.arrow_back));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
 
       expect(find.text('Connecting…'), findsOneWidget);
 
       // Swiping it right reveals Mute, and pressing Mute mutes it
       await tester.drag(find.text('antigravity-refactor'), const Offset(500, 0));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('antigravity-refactor'), findsOneWidget);
       expect(find.text('Mute'), findsOneWidget);
       await tester.tap(find.text('Mute'));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(client.isMuted('w1:p2', '10.0.0.1:7788'), isTrue);
       expect(find.byIcon(Icons.notifications_off_outlined), findsOneWidget);
 
       // Long-press selects; then a tap adds another, and the top bar mutes both.
       await tester.longPress(find.text('claude-task'));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(find.text('antigravity-refactor'));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('2'), findsOneWidget);
       await tester.tap(find.byTooltip('Mute'));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(client.isMuted('w1:p1'), isTrue);
       expect(client.isMuted('w1:p2'), isTrue);
       expect(find.text('Connecting…'), findsOneWidget); // the selection is over
 
       // Swiping it left reveals Close, and pressing Close closes it at once with an Undo snackbar.
       await tester.drag(find.text('antigravity-refactor'), const Offset(-500, 0));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('Close'), findsOneWidget);
       await tester.tap(find.text('Close'));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('antigravity-refactor'), findsNothing);
       expect(find.text('Agent closed'), findsOneWidget);
 
       // Undo brings it back, the snackbar going with it.
       await tester.tap(find.text('Undo'));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('antigravity-refactor'), findsOneWidget);
       expect(find.text('Agent closed'), findsNothing);
 
       // Picking both and closing the selection is undoable too, in one snackbar.
       await tester.longPress(find.text('claude-task'));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(find.text('antigravity-refactor'));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(find.byTooltip('Close'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 250));
@@ -1308,22 +1321,22 @@ void main() {
       await tester.pumpWidget(MaterialApp(
         home: HerdrMobileApp(client: client),
       ));
-      await tester.pumpAndSettle();
+      await tester.pump();
 
       // herdr-core's status time is when it changed
       final at = DateTime.now().millisecondsSinceEpoch;
       client.setSnapshotForTesting(snap(at, 'blocked'));
       expect(client.changedAt('w1:p1'), DateTime.fromMillisecondsSinceEpoch(at));
 
-      await tester.pumpAndSettle();
+      await tester.pump();
       expect(find.text('agent-task'), findsOneWidget);
       expect(find.text('ws1'), findsOneWidget);
-      expect(find.text('Needs you'), findsOneWidget);
-      // Status text is below the date in the trailing column and aligned with the subtitle at the bottom
-      final dateFinder = find
-          .text(AgentsHomeScreen.formatWhen(tester.element(find.byType(AgentsHomeScreen)), client.changedAt('w1:p1')!));
-      expect(tester.getTopLeft(find.text('Needs you')).dy, greaterThan(tester.getTopLeft(dateFinder).dy));
-      expect(tester.getBottomLeft(find.text('Needs you')).dy, closeTo(tester.getBottomLeft(find.text('ws1')).dy, 3.0));
+      // Under its section's title, its time on its name's line and its status mark on the summary's.
+      expect(find.text('Needs you  1'), findsOneWidget);
+      expect(find.text('<1m'), findsOneWidget);
+      expect(tester.getCenter(find.text('<1m')).dy, closeTo(tester.getCenter(find.text('ws1')).dy, 3.0));
+      expect(tester.getCenter(find.byType(StatusGlyph)).dy, closeTo(tester.getCenter(find.text('agent-task')).dy, 3.0));
+      expect(tester.getTopLeft(find.text('Needs you  1')).dy, lessThan(tester.getTopLeft(find.text('ws1')).dy));
     });
 
     test('Agent titles lose their agent tags, and the agent is named by its program', () {
@@ -1336,7 +1349,7 @@ void main() {
       expect(AgentModel.fromJson({'agent': 'opencode', 'name': 'scrollprobe', 'pane_id': 'p'}).name, 'opencode');
     });
 
-    testWidgets('Agent avatar shows status ring and no StatusDot on AgentsHomeScreen', (tester) async {
+    testWidgets("An agent's status is a mark on its row's right, not a ring on its logo", (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
       final client = HerdrClientService()
         ..setMachines(['10.0.0.1:7788'], [])
@@ -1369,14 +1382,13 @@ void main() {
 
       client.setSnapshotForTesting(snap);
       await tester.pumpWidget(MaterialApp(home: HerdrMobileApp(client: client)));
-      await tester.pumpAndSettle();
+      await tester.pump();
 
       final avatarFinder = find.byType(AgentAvatar);
       expect(avatarFinder, findsOneWidget);
-      final avatar = tester.widget<AgentAvatar>(avatarFinder);
-      expect(avatar.status, 'working');
-      // No trailing status dot in the list tile
-      expect(find.descendant(of: find.byType(ListTile), matching: find.byType(StatusDot)), findsNothing);
+      expect(tester.widget<StatusGlyph>(find.byType(StatusGlyph)).status, 'working');
+      expect(find.descendant(of: find.byType(StatusGlyph), matching: find.byType(CircularProgressIndicator)),
+          findsOneWidget);
     });
 
     testWidgets('Draft status is shown when draft message exists on the message terminal and clears when removed',
@@ -1421,7 +1433,7 @@ void main() {
 
       await settle();
 
-      expect(find.text('Working…'), findsOneWidget);
+      expect(find.text('Working  1'), findsOneWidget);
       expect(find.text('Draft'), findsNothing);
 
       // Open terminal and type a message into the message box
@@ -1437,9 +1449,8 @@ void main() {
       await settle();
       await settle();
 
-      // "Draft" is shown with draftColor in place of "Working…"
+      // "Draft" is shown with draftColor beside its status
       expect(find.text('Draft'), findsOneWidget);
-      expect(find.text('Working…'), findsNothing);
       final draftText = tester.widget<Text>(find.text('Draft'));
       expect(draftText.style?.color, equals(AgentStatus.draftColor));
 
@@ -1456,7 +1467,6 @@ void main() {
       await settle();
 
       expect(find.text('Draft'), findsNothing);
-      expect(find.text('Working…'), findsOneWidget);
     });
 
     testWidgets('AgentsHomeScreen top bar has computer icon; TerminalScreen top bar has machine chip with status dot',
@@ -1925,7 +1935,9 @@ void main() {
 
       // Tap the quota chip to open the usage sheet
       await tester.tap(quotaFinder);
-      await tester.pumpAndSettle();
+      // The working tab's spinner never settles.
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
 
       expect(find.text('claude'), findsOneWidget);
       expect(find.text('Team Plan'), findsOneWidget);
@@ -2636,24 +2648,24 @@ void main() {
       client.setMachines(['127.0.0.1:7788'], []);
       client.setSnapshotForTesting(snap);
 
-      // Order on agent page must be: blocked, working, done
+      // Order on agent page, Herdr's sections: blocked, done, working
       final rows = client.agentRows();
-      expect(rows.map((r) => r.$3.paneId).toList(), ['p_blocked', 'p_working', 'p_done']);
+      expect(rows.map((r) => r.$3.paneId).toList(), ['p_blocked', 'p_done', 'p_working']);
 
       // Stepping forward (down the list)
       client.selectPane('p_blocked');
       client.stepAgent(1);
-      expect(client.selectedPaneId, 'p_working');
-      client.stepAgent(1);
       expect(client.selectedPaneId, 'p_done');
+      client.stepAgent(1);
+      expect(client.selectedPaneId, 'p_working');
       client.stepAgent(1);
       expect(client.selectedPaneId, 'p_blocked');
 
       // Stepping backward (up the list)
       client.stepAgent(-1);
-      expect(client.selectedPaneId, 'p_done');
-      client.stepAgent(-1);
       expect(client.selectedPaneId, 'p_working');
+      client.stepAgent(-1);
+      expect(client.selectedPaneId, 'p_done');
       client.stepAgent(-1);
       expect(client.selectedPaneId, 'p_blocked');
     });

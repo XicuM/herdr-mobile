@@ -3,7 +3,6 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
-import '../../models/agent_status.dart';
 
 /// Name fragments herdr reports → the agent's logo in `assets/logos/` (the Herdr app's own icons). The
 /// first match wins.
@@ -117,13 +116,12 @@ Future<Uint8List?> _renderIcon(String file) async {
 }
 
 
-/// A Material 3 avatar with the agent's logo and an optional online status ring.
+/// A Material 3 avatar with the agent's logo.
 class AgentAvatar extends StatelessWidget {
   final String name;
   final double radius;
-  final String? status;
 
-  const AgentAvatar({super.key, required this.name, this.radius = 20, this.status});
+  const AgentAvatar({super.key, required this.name, this.radius = 20});
 
   @override
   Widget build(BuildContext context) {
@@ -131,9 +129,7 @@ class AgentAvatar extends StatelessWidget {
     final lower = name.toLowerCase();
     final logo = _logos.where((l) => l.$1.any(lower.contains)).firstOrNull;
     final size = radius * 1.2;
-    final agentStatus = status != null ? AgentStatus.fromString(status) : null;
-
-    Widget avatar = CircleAvatar(
+    return CircleAvatar(
       radius: radius,
       backgroundColor: scheme.surfaceContainerHighest,
       child: switch (logo) {
@@ -147,22 +143,6 @@ class AgentAvatar extends StatelessWidget {
           ),
       },
     );
-
-    // With a status, the ring's room is kept even with no agent (left clear), so every row's avatar is one size.
-    if (agentStatus != null) {
-      final ringWidth = radius <= 12 ? 2.5 : 3.0;
-      final ringPadding = radius <= 12 ? 1.0 : 1.5;
-      return Container(
-        padding: EdgeInsets.all(ringPadding),
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          border: Border.all(
-              color: agentStatus == AgentStatus.unknown ? Colors.transparent : agentStatus.color, width: ringWidth),
-        ),
-        child: avatar,
-      );
-    }
-    return avatar;
   }
 }
 

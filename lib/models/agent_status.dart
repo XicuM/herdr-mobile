@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:material_color_utilities/material_color_utilities.dart';
 
 /// Each status's dot colour, and how it reads in text.
 enum AgentStatus {
@@ -14,6 +15,14 @@ enum AgentStatus {
   final String label;
 
   static const draftColor = Color(0xFFFAB387); // peach
+
+  /// Its colour as text or a mark on the theme's surface: as is in dark, and in light its hue at tone 40,
+  /// as the theme's own colours, since the pastel shades fade into a light surface.
+  Color on(BuildContext context) {
+    if (Theme.of(context).brightness == Brightness.dark) return color;
+    final hct = Hct.fromInt(color.value);
+    return Color(TonalPalette.of(hct.hue, hct.chroma).get(40));
+  }
 
   static AgentStatus fromString(String? status) =>
       values.where((s) => s.name == status?.toLowerCase()).firstOrNull ?? unknown;
@@ -37,6 +46,32 @@ class StatusDot extends StatelessWidget {
         color: s == AgentStatus.unknown ? null : s.color,
         border: Border.all(color: s.color, width: 1.5),
       ),
+    );
+  }
+}
+
+/// Herdr's status marks: a ring spinning while it works, a filled dot when it's done or needs you, a still
+/// ring while it monitors or idles, and nothing with no agent.
+class StatusGlyph extends StatelessWidget {
+  final String? status;
+  final double size;
+
+  const StatusGlyph(this.status, {super.key, this.size = 12});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AgentStatus.fromString(status);
+    return SizedBox.square(
+      dimension: size,
+      child: switch (s) {
+        AgentStatus.unknown => null,
+        AgentStatus.working => CircularProgressIndicator(strokeWidth: size / 6, color: s.on(context)),
+        AgentStatus.done || AgentStatus.blocked =>
+          DecoratedBox(decoration: BoxDecoration(shape: BoxShape.circle, color: s.on(context))),
+        _ => DecoratedBox(
+            decoration:
+                BoxDecoration(shape: BoxShape.circle, border: Border.all(color: s.on(context), width: size / 6))),
+      },
     );
   }
 }

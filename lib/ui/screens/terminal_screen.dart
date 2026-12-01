@@ -101,7 +101,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
 
   // The current tab in the top bar's strip, scrolled into view when it changes.
   final _tabScroll = ScrollController();
-  static const _tabWidth = 168.0;
+  /// The current tab, to keep it scrolled into view.
+  final _currentTab = GlobalKey();
   String? _shownTabId;
 
   // The message bar, which an undo snackbar sits above.
@@ -1603,12 +1604,12 @@ class _TerminalScreenState extends State<TerminalScreen> {
     if (pane?.tabId != _shownTabId) {
       _shownTabId = pane?.tabId;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        // The strip builds lazily, so the current tab may not exist yet to scroll to; tabs are all one width.
-        final at = _tabs()?.$2 ?? -1;
-        if (at < 0 || !_tabScroll.hasClients) return;
-        final pos = _tabScroll.position;
-        final offset = (at * _tabWidth - (pos.viewportDimension - _tabWidth) / 2).clamp(0.0, pos.maxScrollExtent);
-        _tabScroll.animateTo(offset, duration: const Duration(milliseconds: 200), curve: Curves.easeInOut);
+        // The strip builds lazily: a current tab far off its end isn't there to scroll to.
+        final tab = _currentTab.currentContext;
+        if (tab != null) {
+          Scrollable.ensureVisible(tab,
+              alignment: 0.5, duration: const Duration(milliseconds: 200), curve: Curves.easeInOut);
+        }
       });
     }
 
@@ -1734,101 +1735,158 @@ class _TerminalScreenState extends State<TerminalScreen> {
             ),
           ),
         ],
-        // The workspace's tabs, like Vivaldi's: equal 168dp tabs, scrolling when they overflow.
-        // The current one is rounded on top and takes the terminal's color, joined to it below.
-        // Each shows its agent icon with an online status ring and truncated tab summary. Hold a tab and lift for its
-        // menu (or right-click), hold and drag to move it.
+        // The workspace's tabs, as Herdr's: M3 input chips (32dp, 8dp corners, label large), as wide as their
+        // titles, scrolling when they overflow, the current one filled and with its ×, and a + after the last.
+        // Each shows its agent's logo, ringed by a spinner while it works and dotted when it's done or needs you.
+        // Hold a tab and lift for its menu (or right-click), hold and drag to move it.
         bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(34),
+          preferredSize: const Size.fromHeight(40),
           // While connecting, a thin progress bar over the strip's top edge, taking no room of its own.
           child: Stack(
             children: [
               SizedBox(
-                height: 34,
+                height: 40,
                 child: switch (_tabs()) {
-                  (final tabs, final i) when i >= 0 => Row(
+                  (final tabs, final i) when i >= 0 =>
+                    // Hold and drag a tab: the others slide aside to show where it lands, anywhere along the
+                    // strip. [to] counts in the order before the move, so a tab goes in the place of the one
+                    // now at its final index.
+                    ReorderableListView(
+                      scrollDirection: Axis.horizontal,
+                      scrollController: _tabScroll,
+                      buildDefaultDragHandles: false,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      onReorder: (from, to) {
+                        if (to > from) to--;
+                        if (to != from) client.moveTab(tabs[from].id, tabs[to].id);
+                      },
+                      proxyDecorator: (child, _, __) => Material(
+                        color: scheme.secondaryContainer,
+                        elevation: 3,
+                        borderRadius: BorderRadius.circular(8),
+                        child: child,
+                      ),
+                      footer: Builder(
+                        builder: (button) => IconButton(
+                          tooltip: 'New tab',
+                          iconSize: 20,
+                          icon: const Icon(Icons.add),
+                          onPressed: () => _newTab(button, tabs[i].workspaceId),
+                        ),
+                      ),
                       children: [
-                        Expanded(
-                          // Hold and drag a tab: the others slide aside to show where it lands, anywhere along the
-                          // strip. [to] counts in the order before the move, so a tab goes in the place of the one
-                          // now at its final index.
-                          child: ReorderableListView(
-                            scrollDirection: Axis.horizontal,
-                            scrollController: _tabScroll,
-                            buildDefaultDragHandles: false,
-                            onReorder: (from, to) {
-                              if (to > from) to--;
-                              if (to != from) client.moveTab(tabs[from].id, tabs[to].id);
-                            },
-                            proxyDecorator: (child, _, __) => Material(
-                              color: scheme.secondaryContainer,
-                              elevation: 3,
-                              borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
-                              child: child,
-                            ),
-                            children: [
-                              for (final (j, t) in tabs.indexed)
-                                Builder(
-                                  key: ValueKey(t.id),
-                                  builder: (context) {
-                                    final tabAgent = _tabAgent(t);
-                                    final summary = _tabSummary(t);
-                                    const top = BorderRadius.vertical(top: Radius.circular(10));
-                                    // Held and lifted, its menu; held and dragged, it moves.
-                                    return HoldMenu(
-                                      onMenu: (at) => _showTabMenu(at, t, tabs, j),
-                                      child: ReorderableDelayedDragStartListener(
-                                        index: j,
-                                        // The full line on hover (manual: hover still shows, touch doesn't fight the hold menu).
-                                        child: Tooltip(
-                                          message: summary,
-                                          triggerMode: TooltipTriggerMode.manual,
-                                          waitDuration: const Duration(milliseconds: 500),
-                                          child: Container(
-                                            width: _tabWidth,
-                                            decoration:
-                                                j == i ? BoxDecoration(color: background, borderRadius: top) : null,
-                                            child: InkWell(
-                                              customBorder: const RoundedRectangleBorder(borderRadius: top),
-                                              onTap: () => client.selectTab(t.id),
-                                              child: Padding(
-                                                padding: const EdgeInsets.symmetric(horizontal: 8),
-                                                child: Row(
-                                                  children: [
-                                                    AgentAvatar(name: tabAgent?.name ?? '', radius: 7.5, status: t.agentStatus),
-                                                    const SizedBox(width: 6),
-                                                    Expanded(
-                                                      child: Text(
-                                                        summary,
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow.ellipsis,
-                                                        style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                                                            color: j == i ? scheme.onSurface : scheme.onSurfaceVariant),
+                        for (final (j, t) in tabs.indexed)
+                          Builder(
+                            key: ValueKey(t.id),
+                            builder: (context) {
+                              final tabAgent = _tabAgent(t);
+                              final summary = _tabSummary(t);
+                              final current = j == i;
+                              final status = AgentStatus.fromString(t.agentStatus);
+                              final chip = BorderRadius.circular(8);
+                              // Held and lifted, its menu; held and dragged, it moves.
+                              return HoldMenu(
+                                key: current ? _currentTab : null,
+                                onMenu: (at) => _showTabMenu(at, t, tabs, j),
+                                child: ReorderableDelayedDragStartListener(
+                                  index: j,
+                                  // The full line on hover (manual: hover still shows, touch doesn't fight the hold menu).
+                                  child: Tooltip(
+                                    message: summary,
+                                    triggerMode: TooltipTriggerMode.manual,
+                                    waitDuration: const Duration(milliseconds: 500),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+                                      child: Material(
+                                        color: current ? scheme.secondaryContainer : Colors.transparent,
+                                        borderRadius: chip,
+                                        child: InkWell(
+                                          borderRadius: chip,
+                                          onTap: () => client.selectTab(t.id),
+                                          child: ConstrainedBox(
+                                            constraints: const BoxConstraints(maxWidth: 200),
+                                            child: Padding(
+                                              padding: EdgeInsets.only(left: 4, right: current ? 0 : 12),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  SizedBox.square(
+                                                    dimension: 24,
+                                                    child: Stack(
+                                                      alignment: Alignment.center,
+                                                      children: [
+                                                        AgentIcon(name: tabAgent?.name ?? '', size: 16),
+                                                        if (status == AgentStatus.working)
+                                                          SizedBox.square(
+                                                            dimension: 24,
+                                                            child: CircularProgressIndicator(
+                                                                strokeWidth: 2, color: status.on(context)),
+                                                          ),
+                                                        if (status == AgentStatus.done || status == AgentStatus.blocked)
+                                                          Positioned(
+                                                            right: 0,
+                                                            bottom: 0,
+                                                            child: Container(
+                                                              width: 9,
+                                                              height: 9,
+                                                              decoration: BoxDecoration(
+                                                                shape: BoxShape.circle,
+                                                                color: status.on(context),
+                                                                border: Border.all(
+                                                                    color: current
+                                                                        ? scheme.secondaryContainer
+                                                                        : scheme.surfaceContainer,
+                                                                    width: 1.5),
+                                                              ),
+                                                            ),
+                                                          ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  Flexible(
+                                                    child: Text(
+                                                      summary,
+                                                      maxLines: 1,
+                                                      overflow: TextOverflow.ellipsis,
+                                                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                                                          color: current
+                                                              ? scheme.onSecondaryContainer
+                                                              : scheme.onSurfaceVariant),
+                                                    ),
+                                                  ),
+                                                  // M3's input chip: an 18dp icon, 8dp from the label and the
+                                                  // chip's end, its tap filling that room.
+                                                  if (current)
+                                                    Tooltip(
+                                                      message: 'Close tab',
+                                                      child: InkResponse(
+                                                        radius: 16,
+                                                        onTap: () {
+                                                          final m = client.machine;
+                                                          closeWithUndo(context, client, 'Tab closed', ['$m/${t.id}'],
+                                                              () => client.closeTab(t.id, m),
+                                                              above: _messageBar);
+                                                        },
+                                                        child: Padding(
+                                                          padding: const EdgeInsets.fromLTRB(8, 7, 8, 7),
+                                                          child: Icon(Icons.close,
+                                                              size: 18, color: scheme.onSecondaryContainer),
+                                                        ),
                                                       ),
                                                     ),
-                                                  ],
-                                                ),
+                                                ],
                                               ),
                                             ),
                                           ),
                                         ),
                                       ),
-                                    );
-                                  },
+                                    ),
+                                  ),
                                 ),
-                            ],
+                              );
+                            },
                           ),
-                        ),
-                        Builder(
-                          builder: (button) => IconButton(
-                            tooltip: 'New tab',
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints.tightFor(width: 40, height: 34),
-                            iconSize: 18,
-                            icon: const Icon(Icons.add),
-                            onPressed: () => _newTab(button, tabs[i].workspaceId),
-                          ),
-                        ),
                       ],
                     ),
                   _ => null,

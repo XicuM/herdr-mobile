@@ -23,12 +23,16 @@ class AgentsHomeScreen extends StatefulWidget {
 
   const AgentsHomeScreen({super.key, required this.client});
 
-  /// The time today, the day this year, the date before that.
-  static String formatWhen(BuildContext context, DateTime at) {
-    final l = MaterialLocalizations.of(context);
-    final now = DateTime.now();
-    if (DateUtils.isSameDay(at, now)) return l.formatTimeOfDay(TimeOfDay.fromDateTime(at));
-    return at.year == now.year ? l.formatShortMonthDay(at) : l.formatCompactDate(at);
+  /// How long ago, as Herdr says it: <1m, 7m, 18h, 3d.
+  static String ago(DateTime at) {
+    final d = DateTime.now().difference(at);
+    return d.inMinutes < 1
+        ? '<1m'
+        : d.inHours < 1
+            ? '${d.inMinutes}m'
+            : d.inDays < 1
+                ? '${d.inHours}h'
+                : '${d.inDays}d';
   }
 
   @override
@@ -706,16 +710,17 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                                   }
                                   return false;
                                 },
-                                child: ListView.separated(
+                                // Herdr's sections: each status a title in its colour with its count, no lines.
+                                child: ListView(
                                   padding: const EdgeInsets.only(bottom: 16),
-                                  itemCount: rows.length,
-                                  // A hairline across the whole row, faint like WhatsApp's chat list.
-                                  separatorBuilder: (context, _) => Divider(
-                                    height: 1,
-                                    thickness: 0.5,
-                                    color: Theme.of(context).colorScheme.outlineVariant.withAlpha(128),
-                                  ),
-                                  itemBuilder: (context, i) => _tile(context, rows[i], machines.length > 1),
+                                  children: [
+                                    for (final (i, r) in rows.indexed) ...[
+                                      if (i == 0 || _section(rows[i - 1]) != _section(r))
+                                        _sectionTitle(context, _section(r),
+                                            rows.where((x) => _section(x) == _section(r)).length, first: i == 0),
+                                      _tile(context, r, machines.length > 1),
+                                    ],
+                                  ],
                                 ),
                               );
 
@@ -912,26 +917,19 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final status = AgentStatus.fromString(agent.status);
-    final needsYou = status == AgentStatus.blocked;
+    // Bold while it needs you or is done unseen, like an unread chat.
+    final unread = status == AgentStatus.blocked || status == AgentStatus.done;
     final hasDraft = TerminalScreen.hasDraft(agent.paneId, machine);
-    final statusLabel = hasDraft ? 'Draft' : status.label;
-    final statusColor = hasDraft ? AgentStatus.draftColor : status.color;
     final muted = client.isMuted(agent.paneId, machine);
     final at = client.changedAt(agent.paneId, machine);
     final key = (machine, agent.paneId);
     final selected = _selected.contains(key);
-    // The summary its terminal shows on top, as what matters; under it where it is.
-    final title = switch (pane?.terminalTitle ?? '') { '' => agent.name, final t => t };
-    final place = [
-      if (pane != null) snapshot.placeOf(pane),
-      if (showMachine) client.nameOf(machine),
-    ].where((p) => p.isNotEmpty).join(' · ');
-
-    final tileColor = selected
-        ? scheme.secondaryContainer
-        : _isWide(context) && client.machine == machine && client.selectedPaneId == agent.paneId
-            ? scheme.surfaceContainerHighest
-            : scheme.surface;
+    // As a chat: where it is in the name's place, and the summary its terminal shows as the last message.
+    final place = pane != null ? snapshot.placeOf(pane) : '';
+    final summary = pane?.terminalTitle ?? '';
+    final dim = TextStyle(color: scheme.outline);
+    final current = _isWide(context) && client.machine == machine && client.selectedPaneId == agent.paneId;
+    final tileColor = selected ? scheme.secondaryContainer : scheme.surface;
 
     final rowKeyStr = '$machine/${agent.paneId}';
 
@@ -1009,68 +1007,61 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
       child: GestureDetector(
         onSecondaryTapUp: (d) => _agentMenu(d, machine, agent),
         child: ListTile(
-        // On a wide screen, the agent whose terminal is beside the list is marked, as an open chat is.
+        // On a wide screen, the agent whose terminal is beside the list is marked, as the drawer marks its space.
+        selected: current,
+        selectedTileColor: scheme.secondaryContainer,
+        selectedColor: scheme.onSecondaryContainer,
+        shape: const StadiumBorder(),
         tileColor: tileColor,
         leading: GestureDetector(
           onTap: () => _toggle(key),
-          // Selected, the check sits in the status ring's place, so the row keeps its size.
           child: selected
-              ? Container(
-                  padding: const EdgeInsets.all(1.5),
-                  decoration:
-                      BoxDecoration(shape: BoxShape.circle, border: Border.all(color: scheme.primary, width: 3)),
-                  child: CircleAvatar(
-                    radius: 20,
-                    backgroundColor: scheme.primary,
-                    child: Icon(Icons.check, color: scheme.onPrimary),
-                  ),
+              ? CircleAvatar(
+                  radius: 20,
+                  backgroundColor: scheme.primary,
+                  child: Icon(Icons.check, color: scheme.onPrimary),
                 )
-              : AgentAvatar(name: agent.name, status: agent.status),
+              : AgentAvatar(name: agent.name),
         ),
-        // Bold while it needs you, like an unread chat.
-        title: Text(title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.titleMedium?.copyWith(fontWeight: needsYou ? FontWeight.bold : null)),
-        subtitle: place.isNotEmpty
-            ? Text(
-                place,
-                style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+        // Its name's line, with when it last changed status on the right.
+        title: Row(
+          children: [
+            Expanded(
+              child: Text.rich(
+                TextSpan(children: [
+                  TextSpan(text: place.isEmpty ? agent.name : place),
+                  if (showMachine) TextSpan(text: ' · ${client.nameOf(machine)}', style: dim),
+                ]),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-              )
-            : null,
-        // A chat's column: when it last changed status on top, and muted icon + status text aligned at bottom.
-        trailing: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            // Its glyphs' top level with the summary's: titleMedium's 24px line puts them ~4px lower than bodySmall's 16px.
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(
-                at != null ? AgentsHomeScreen.formatWhen(context, at) : '',
-                style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                style: TextStyle(fontWeight: unread ? FontWeight.bold : null),
               ),
             ),
-            const SizedBox(height: 4),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (muted) ...[
-                  Icon(Icons.notifications_off_outlined, size: 16, color: scheme.onSurfaceVariant),
-                  if (statusLabel.isNotEmpty) const SizedBox(width: 4),
-                ],
-                if (statusLabel.isNotEmpty)
-                  Text(
-                    statusLabel,
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: statusColor,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-              ],
+            if (at != null) ...[
+              const SizedBox(width: 8),
+              Text(AgentsHomeScreen.ago(at), style: theme.textTheme.labelSmall?.copyWith(color: scheme.outline)),
+            ],
+          ],
+        ),
+        // Its last message's line, with its status on the right where a chat has its unread count.
+        subtitle: Row(
+          children: [
+            Expanded(
+              child: Text(summary.isEmpty ? agent.name : summary,
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: dim),
             ),
+            if (muted) ...[
+              const SizedBox(width: 4),
+              Icon(Icons.notifications_off_outlined, size: 16, color: scheme.outline),
+            ],
+            if (hasDraft) ...[
+              const SizedBox(width: 4),
+              Text('Draft',
+                  style: theme.textTheme.labelMedium
+                      ?.copyWith(color: AgentStatus.draftColor, fontWeight: FontWeight.w600)),
+            ],
+            const SizedBox(width: 8),
+            StatusGlyph(agent.status),
           ],
         ),
         onTap: () {
@@ -1082,6 +1073,25 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
         },
         onLongPress: () => _toggle(key),
         ),
+      ),
+    );
+  }
+
+  /// A row's section: its status, idle when it reports none.
+  static AgentStatus _section((String, SessionSnapshot, AgentModel, PaneModel?) row) =>
+      switch (AgentStatus.fromString(row.$3.status)) { AgentStatus.unknown => AgentStatus.idle, final s => s };
+
+  /// A section's title, as Herdr's: the status in its colour, then how many, dim.
+  Widget _sectionTitle(BuildContext context, AgentStatus status, int count, {required bool first}) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, first ? 8 : 16, 16, 4),
+      child: Text.rich(
+        TextSpan(children: [
+          TextSpan(text: status.label.replaceAll('…', '')),
+          TextSpan(text: '  $count', style: TextStyle(color: theme.colorScheme.outline)),
+        ]),
+        style: theme.textTheme.titleSmall?.copyWith(color: status.on(context)),
       ),
     );
   }
