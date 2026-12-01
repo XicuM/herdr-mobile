@@ -925,9 +925,7 @@ void main() {
       // from one of them, which adds it to its herdr-core.
       expect(find.text('Connect from'), findsOneWidget);
       expect(find.text("This phone's key"), findsOneWidget);
-      await tester.tap(find.byType(DropdownMenu<String?>));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('bridge1:7788').last);
+      await tester.tap(find.widgetWithText(ListTile, 'bridge1:7788'));
       await tester.pumpAndSettle();
       expect(find.text("This phone's key"), findsNothing);
       expect(find.widgetWithText(TextField, 'SSH target'), findsOneWidget);

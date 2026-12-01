@@ -101,7 +101,9 @@ class _TerminalScreenState extends State<TerminalScreen> {
   // The current tab in the top bar's strip, scrolled into view when it changes.
   final _tabScroll = ScrollController();
   /// The current tab, to keep it scrolled into view.
-  final _currentTab = GlobalKey();
+  // One key per chip, never moved between chips: a key hopping to whichever chip is current breaks the
+  // semantics tree when the strip changes (a tab closed).
+  final _chipKeys = <String, GlobalKey>{};
   String? _shownTabId;
 
   // The message bar, which an undo snackbar sits above.
@@ -1586,7 +1588,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
       _shownTabId = pane?.tabId;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         // The strip builds lazily: a current tab far off its end isn't there to scroll to.
-        final tab = _currentTab.currentContext;
+        final tab = _chipKeys[pane?.id]?.currentContext;
         if (tab != null) {
           Scrollable.ensureVisible(tab,
               alignment: 0.5, duration: const Duration(milliseconds: 200), curve: Curves.easeInOut);
@@ -1764,7 +1766,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                 final status = AgentStatus.fromString(p?.agentStatus ?? t.agentStatus);
                                 // Held and lifted, its menu; held and dragged, its tab moves.
                                 return HoldMenu(
-                                  key: current ? _currentTab : null,
+                                  key: p == null ? null : _chipKeys.putIfAbsent(p.id, GlobalKey.new),
                                   onMenu: (at) => _showTabMenu(at, t, p, split, tabs, j),
                                   child: ReorderableDelayedDragStartListener(
                                     index: j,
