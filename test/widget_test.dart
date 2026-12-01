@@ -2377,7 +2377,7 @@ void main() {
       client.resetForTesting(root, [
         term('t1', state: 'working', title: 'Fixing the parser'),
         term('t2'),
-        term('t3', state: 'blocked', app: 'opencode'), // a sub-agent, in no tab
+        {...term('t3', state: 'blocked', app: 'opencode'), 'parent': 't1'}, // a sub-agent, in no tab
         {...term('t4', state: 'done'), 'state': 'finished'},
         term('vps/t1', state: 'error', app: 'codex'),
       ], {
@@ -2466,6 +2466,37 @@ void main() {
       client.handleNotificationForTesting(root, {'method': 'missed', 'params': {'seq': 9, 'terminals': [term('t1')]}});
       expect(client.snapshotOf(root)!.agents, isEmpty);
       expect(client.snapshotOf(root)!.panes.map((p) => p.id), ['t1']);
+    });
+
+    test("Terminals in none of the app's tabs: the phone's own in their space, others loose, children of none", () {
+      const root = 'me@laptop';
+      final client = HerdrClientService()..setMachines([root], []);
+      Map term(String address, {Map? labels, String? parent}) =>
+          {'address': address, 'state': 'live', 'cwd': '/home/me/proj', 'turn': 0, 'labels': labels, 'parent': parent};
+      client.resetForTesting(root, [
+        term('t1'),
+        term('t2', labels: {HerdrClientService.spaceLabel: 'spc1'}), // made by the phone without the app
+        term('t3', labels: {HerdrClientService.spaceLabel: 'gone'}), // its space was closed
+        term('t4'), // an editor's shell
+        {...term('t5', parent: 't1'), 'status': {'app': 'claude-code', 'state': 'working'}}, // a sub-agent
+        term('t6', parent: 't1'), // a helper shell
+      ], {
+        'spaces': [
+          {
+            'id': 'spc1',
+            'name': 'proj',
+            'tabs': [
+              {'id': 'tb1', 'name': '', 'root': {'type': 'block', 'id': 'p1', 'content': {'terminal': 't1'}}},
+            ],
+          },
+        ],
+      });
+      final s = client.snapshotOf(root)!;
+      expect(s.workspaces.map((w) => w.displayName), ['proj', 'Loose terminals']);
+      expect(s.tabs.map((t) => '${t.workspaceId}/${t.id}'),
+          ['spc1/tb1', 'spc1/${HerdrClientService.termTab}t2', 'loose/${HerdrClientService.termTab}t3', 'loose/${HerdrClientService.termTab}t4']);
+      expect(s.panes.map((p) => '${p.id}:${p.tabId}'),
+          ['t1:tb1', 't2:term:t2', 't3:term:t3', 't4:term:t4', 't5:']); // the helper shell shows nowhere
     });
 
     test("An agent's finished turn alerts once", () {
