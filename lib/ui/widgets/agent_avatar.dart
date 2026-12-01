@@ -58,7 +58,7 @@ String? agentIconPath(String name) {
     if (bytes != null && Platform.isLinux) {
       try {
         final clean = file.replaceAll('.svg', '');
-        final f = File('${Directory.systemTemp.path}/herdr_logo_$clean.png');
+        final f = File('${Directory.systemTemp.path}/herdr_agent_$clean.png');
         if (!f.existsSync()) f.writeAsBytesSync(bytes);
         _iconPathCache[file] = f.path;
       } catch (_) {}
@@ -76,15 +76,13 @@ Future<Uint8List?> _renderIcon(String file) async {
   const size = 128.0;
   final recorder = ui.PictureRecorder();
   final canvas = Canvas(recorder, const Rect.fromLTWH(0, 0, size, size));
-  final bgPaint = Paint()..color = const Color(0xFF2C2D30);
-  canvas.drawCircle(const Offset(size / 2, size / 2), size / 2, bgPaint);
-
-  final filter = _ownColours.contains(file) ? null : const ColorFilter.mode(Colors.white, BlendMode.srcIn);
+  // The bare logo, as the tabs show it: its own colours, or a grey that reads on a light or dark shade.
+  final filter = _ownColours.contains(file) ? null : const ColorFilter.mode(Color(0xFF8A8A8A), BlendMode.srcIn);
   final loader = SvgAssetLoader('assets/logos/$file');
   final pictureInfo = await vg.loadPicture(loader, null);
   final pic = pictureInfo.picture;
   final picSize = pictureInfo.size;
-  final scale = (size * 0.6) / (picSize.width > picSize.height ? picSize.width : picSize.height);
+  final scale = (size * 0.85) / (picSize.width > picSize.height ? picSize.width : picSize.height);
   canvas.save();
   canvas.translate((size - picSize.width * scale) / 2, (size - picSize.height * scale) / 2);
   canvas.scale(scale);
@@ -106,7 +104,7 @@ Future<Uint8List?> _renderIcon(String file) async {
     if (Platform.isLinux) {
       try {
         final clean = file.replaceAll('.svg', '');
-        final f = File('${Directory.systemTemp.path}/herdr_logo_$clean.png');
+        final f = File('${Directory.systemTemp.path}/herdr_agent_$clean.png');
         if (!f.existsSync()) f.writeAsBytesSync(bytes);
         _iconPathCache[file] = f.path;
       } catch (_) {}
