@@ -354,9 +354,12 @@ void main() {
 
       final first = find.byType(ReorderableDelayedDragStartListener).first;
       expect(find.byIcon(Icons.more_vert), findsNothing);
-      // As wide as its title, and only the current tab has its ×.
+      // A chip per terminal: the split first tab's two, then the second tab's one. Each as wide as its title, and
+      // only the current one has its ×, which closes just that pane in a split.
+      expect(find.byType(ReorderableDelayedDragStartListener), findsNWidgets(3));
       expect(tester.getSize(first).width, lessThan(200));
-      expect(find.byTooltip('Close tab'), findsOneWidget);
+      expect(find.byTooltip('Close pane'), findsOneWidget);
+      expect(find.byTooltip('Close tab'), findsNothing);
 
       // Held and moved: a drag, no menu.
       final drag = await tester.startGesture(tester.getCenter(first));
@@ -365,15 +368,15 @@ void main() {
       await tester.pump();
       await drag.up();
       await settle();
-      expect(find.text('Close tab'), findsNothing);
+      expect(find.text('Close pane'), findsNothing);
 
-      // Held still and lifted: the current (first) tab's menu, which can't move it further left nor open it again.
+      // Held still and lifted: the current pane's menu, which can't move its tab further left nor open it again.
       await tester.longPress(first);
       await settle();
       expect(find.text('Move left'), findsNothing);
-      expect(find.text('Open tab'), findsNothing);
+      expect(find.text('Open pane'), findsNothing);
       expect(find.text('Move right'), findsOneWidget);
-      expect(find.text('Close tab'), findsOneWidget);
+      expect(find.text('Close pane'), findsOneWidget);
     });
 
     testWidgets('A tab dragged past the last one moves to the end', (tester) async {
@@ -622,28 +625,14 @@ void main() {
       expect(find.byType(TerminalScreen), findsOneWidget);
       expect(find.byType(BackButton), findsNothing);
 
-      // Opening the machines panel in landscape opens the machines drawer.
-      await tester.tap(find.byTooltip('Machines'));
+      // The machines are in the drawer, opened by ☰ (Ctrl+M opens it too).
+      await tester.tap(find.byTooltip('Workspaces'));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
-      expect(find.byType(MachineList), findsOneWidget);
-      expect(find.byType(TerminalScreen), findsOneWidget);
-
-      // Tapping outside the drawer closes it.
-      await tester.tapAt(const Offset(10, 10));
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 1));
-      expect(find.byType(MachineList), findsNothing);
-      expect(find.byType(TerminalScreen), findsOneWidget);
-
-      // Open it again to test machine detail navigation.
-      await tester.tap(find.byTooltip('Machines'));
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 1));
-      expect(find.byType(MachineList), findsOneWidget);
+      expect(find.byType(WorkspaceList), findsOneWidget);
 
       // In landscape, tapping a machine opens MachineScreen on the right side instead of full screen.
-      await tester.tap(find.descendant(of: find.byType(MachineList), matching: find.text(m)));
+      await tester.tap(find.descendant(of: find.byType(WorkspaceList), matching: find.text(m)));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       expect(find.byType(MachineScreen), findsOneWidget);
@@ -804,7 +793,7 @@ void main() {
       expect(client.snapshot, isNull);
     });
 
-    testWidgets('The machines panel switches each on or off; tap one to edit it, + to add one', (tester) async {
+    testWidgets('The drawer switches each machine on or off; tap one to edit it, Add machine to add one', (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
       final client = HerdrClientService()
         ..setMachines(['10.0.0.1:7788', '10.0.0.2:7788'], ['10.0.0.1:7788=laptop'], ['10.0.0.2:7788'])
@@ -817,10 +806,11 @@ void main() {
       }
 
       expect(find.byTooltip('New workspace'), findsNothing); // the agents have no +
-      await tester.tap(find.byTooltip('Machines'));
+      await tester.tap(find.byTooltip('Workspaces'));
       await settle();
-      expect(find.descendant(of: find.byType(MachineList), matching: find.text('laptop')), findsOneWidget);
-      expect(find.text('10.0.0.1:7788'), findsOneWidget); // its address under its name, no status text
+      expect(find.descendant(of: find.byType(WorkspaceList), matching: find.text('laptop')), findsOneWidget);
+      // How it is beside its name (an off one's switch says it; its address is on its page).
+      expect(find.descendant(of: find.byType(WorkspaceList), matching: find.text('connecting…')), findsOneWidget);
       expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
       expect(find.byType(Switch), findsNWidgets(2));
 
@@ -829,14 +819,14 @@ void main() {
       expect(client.isOff('10.0.0.2:7788'), isFalse);
       expect(client.machine, '10.0.0.1:7788');
 
-      await tester.tap(find.descendant(of: find.byType(MachineList), matching: find.text('laptop')));
+      await tester.tap(find.descendant(of: find.byType(WorkspaceList), matching: find.text('laptop')));
       await settle();
       expect(find.text('Save'), findsOneWidget); // its page
       expect(find.text('Remove machine', skipOffstage: false), findsOneWidget);
       await tester.tap(find.byType(CloseButton));
       await settle();
 
-      await tester.tap(find.byTooltip('Add machine'));
+      await tester.tap(find.text('Add machine'));
       await settle();
       expect(find.text('Add'), findsOneWidget);
 
@@ -913,7 +903,9 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       final client = _RecordingClient()
         ..setMachines(['bridge1:7788', 'bridge2:7788'], [], [])
-        ..configure('bridge1:7788', connect: false);
+        ..configure('bridge1:7788', connect: false)
+        ..setConnectedForTesting('bridge1:7788', true)
+        ..setConnectedForTesting('bridge2:7788', true);
 
       await tester.pumpWidget(MaterialApp(
         home: Builder(
@@ -929,15 +921,15 @@ void main() {
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
 
-      // Machines exist, so a new one can be dialed from the phone or added through one's herdr-core
-      expect(find.text('From this phone'), findsOneWidget);
-      expect(find.text('Through Herdr'), findsOneWidget);
-
-      await tester.tap(find.text('Through Herdr'));
+      // Machines are connected, so a new one can be dialed from this phone (the default, with its key) or
+      // from one of them, which adds it to its herdr-core.
+      expect(find.text('Connect from'), findsOneWidget);
+      expect(find.text("This phone's key"), findsOneWidget);
+      await tester.tap(find.byType(DropdownMenu<String?>));
       await tester.pumpAndSettle();
-
-      // Via dropdown is visible because there are 2 bridges
-      expect(find.text('Via'), findsOneWidget);
+      await tester.tap(find.text('bridge1:7788').last);
+      await tester.pumpAndSettle();
+      expect(find.text("This phone's key"), findsNothing);
       expect(find.widgetWithText(TextField, 'SSH target'), findsOneWidget);
 
       await tester.enterText(find.widgetWithText(TextField, 'SSH target'), 'dev@remote');
@@ -1358,7 +1350,7 @@ void main() {
       await tester.pumpWidget(MaterialApp(home: HerdrMobileApp(client: client)));
       await tester.pump();
 
-      final avatarFinder = find.byType(AgentAvatar);
+      final avatarFinder = find.byType(AgentIcon);
       expect(avatarFinder, findsOneWidget);
       expect(tester.widget<StatusGlyph>(find.byType(StatusGlyph)).status, 'working');
       expect(find.descendant(of: find.byType(StatusGlyph), matching: find.byType(CircularProgressIndicator)),
@@ -1443,7 +1435,7 @@ void main() {
       expect(find.text('Draft'), findsNothing);
     });
 
-    testWidgets('AgentsHomeScreen top bar has computer icon; TerminalScreen top bar has machine chip with status dot',
+    testWidgets('Neither top bar shows the machine: it is in the drawer',
         (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
       final client = HerdrClientService()
@@ -1484,37 +1476,17 @@ void main() {
 
       await settle();
 
-      // Main screen (AgentsHomeScreen) has computer icon button and no ActionChip
+      // Main screen (AgentsHomeScreen) has no machines button (they're in the drawer) and no ActionChip
       expect(find.byType(ActionChip), findsNothing);
-      final computerBtnFinder = find.byTooltip('Machines');
-      expect(computerBtnFinder, findsOneWidget);
+      expect(find.byTooltip('Machines'), findsNothing);
 
       // Open conversation / terminal screen
       await tester.tap(find.text('agent-task'));
       await settle();
 
-      // Conversation screen (TerminalScreen) has a chip with machine name 'MacBook Pro'
-      final chipFinder = find.byType(ActionChip);
-      expect(chipFinder, findsOneWidget);
-      expect(find.descendant(of: chipFinder, matching: find.text('MacBook Pro')), findsOneWidget);
-      BoxDecoration dot() => tester
-          .widget<Container>(find.descendant(of: chipFinder, matching: find.byType(Container)).first)
-          .decoration as BoxDecoration;
-
-      // Connecting shows a hollow dot
-      expect(dot().color, isNull);
-      expect(dot().border, isNotNull);
-
-      // Connected status shows green dot
-      client.setConnectedForTesting('10.0.0.1:7788', true);
-      await settle();
-      expect(dot().color, equals(Colors.green));
-
-      // Tapping the chip opens the machine's page: its status, then Connection, Display and Remove
-      await tester.tap(chipFinder);
-      await settle();
-      expect(find.text('Connection'), findsOneWidget);
-      expect(find.text('Save'), findsOneWidget);
+      // Nor does the terminal's
+      expect(find.byType(ActionChip), findsNothing);
+      expect(find.text('MacBook Pro'), findsNothing);
     });
 
     testWidgets('AgentsHomeScreen displays workspace · machine in agent subtitle', (tester) async {
@@ -1915,7 +1887,7 @@ void main() {
 
       expect(find.text('claude'), findsOneWidget);
       expect(find.text('Team Plan'), findsOneWidget);
-      expect(find.byType(AgentAvatar), findsWidgets);
+      expect(find.byType(AgentIcon), findsWidgets);
       expect(find.text('Session (5-hour)'), findsOneWidget);
       expect(find.text('Weekly (7-day)'), findsOneWidget);
       expect(find.text('Resets in 3d 23h'), findsOneWidget);

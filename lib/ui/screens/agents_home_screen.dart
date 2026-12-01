@@ -387,22 +387,22 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     });
   }
 
-  /// To the machines' panel, adding one.
+  /// Adds a machine: its page, beside the list on a wide screen.
   void _addMachine() {
     if (_isWide(context)) {
       setState(() => _detail = _MachineDetail());
       return;
     }
-    _openMachines();
     showMachinePage(context, client);
   }
 
+  /// To the drawer, where the machines are, each with its switch.
   void _openMachines() {
-    if (_scaffold.currentState?.isEndDrawerOpen == true) {
-      _scaffold.currentState?.closeEndDrawer();
+    if (_scaffold.currentState?.isDrawerOpen == true) {
+      _scaffold.currentState?.closeDrawer();
     } else {
       client.discoverMachines();
-      _scaffold.currentState?.openEndDrawer();
+      _scaffold.currentState?.openDrawer();
     }
   }
 
@@ -445,11 +445,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
         _searchFocus.requestFocus();
         setState(() => _query = _query ?? '');
       } else if (action == 'machines') {
-        if (_scaffold.currentState?.isEndDrawerOpen == true) {
-          _scaffold.currentState?.closeEndDrawer();
-        } else {
-          _scaffold.currentState?.openEndDrawer();
-        }
+        _openMachines();
       }
     }
   }
@@ -601,8 +597,8 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                   ),
                 ],
               )
-            // The ☰ for the workspaces, the search between, and the machines on the right: each icon in
-            // a 56dp slot, so the search sits in the middle.
+            // The ☰ for the workspaces in a 56dp slot on the left and as wide an empty one on the right,
+            // so the search sits in the middle.
             : AppBar(
                 // The same, so the bar keeps the agents' background however far the list is scrolled.
                 notificationPredicate: (_) => false,
@@ -615,6 +611,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                         onPressed: () => _scaffold.currentState?.openDrawer(),
                       ),
                 titleSpacing: 0,
+                actions: const [SizedBox(width: 56)],
                 // A pill with its text centred, which M3's SearchBar can't do: the search icon on the left
                 // and as wide a slot on the right, for the clear button.
                 title: Container(
@@ -658,25 +655,13 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                     ],
                   ),
                 ),
-                actions: [
-                  // Green while one is connected.
-                  SizedBox(
-                    width: 56,
-                    child: IconButton(
-                      tooltip: 'Machines',
-                      icon: Icon(Icons.computer,
-                          color: connected.isEmpty ? Theme.of(context).colorScheme.onSurfaceVariant : Colors.green),
-                      onPressed: _openMachines,
-                    ),
-                  ),
-                ],
               );
         final Widget list = searching
             ? _results(context, words.isEmpty, agentHits, workspaceHits, tabHits, machineHits, machines.length > 1)
             : machines.isEmpty
                 ? _empty(
                     context,
-                    Icons.computer_outlined,
+                    Icons.desktop_windows_outlined,
                     'No machines',
                     'Add a computer running Herdr, by its SSH target, to see its agents.',
                     FilledButton.icon(
@@ -742,30 +727,6 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                 showCurrent: wide && _detail == null && showing,
                 open: () => _fromDrawer(_openTerminal),
                 onSettings: () => _fromDrawer(_openSettings),
-              ),
-              // The machines, on the side their icon is: each with how it's doing and a switch; its + adds one.
-              endDrawerEnableOpenDragGesture: false,
-              endDrawer: Drawer(
-                child: SafeArea(
-                  child: Column(
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 4, 0),
-                        child: Row(
-                          children: [
-                            Expanded(child: Text('Machines', style: Theme.of(context).textTheme.titleLarge)),
-                            IconButton(
-                              tooltip: 'Add machine',
-                              icon: const Icon(Icons.add),
-                              onPressed: () => showMachinePage(context, client),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Expanded(child: MachineList(client: client)),
-                    ],
-                  ),
-                ),
               ),
               appBar: wide ? null : bar,
               body: wide
@@ -1011,7 +972,6 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
         selected: current,
         selectedTileColor: scheme.secondaryContainer,
         selectedColor: scheme.onSecondaryContainer,
-        shape: const StadiumBorder(),
         tileColor: tileColor,
         leading: GestureDetector(
           onTap: () => _toggle(key),
@@ -1021,7 +981,8 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                   backgroundColor: scheme.primary,
                   child: Icon(Icons.check, color: scheme.onPrimary),
                 )
-              : AgentAvatar(name: agent.name),
+              // The bare logo, in the check's 40dp so selecting doesn't move the row.
+              : SizedBox.square(dimension: 40, child: Center(child: AgentIcon(name: agent.name, size: 28))),
         ),
         // Its name's line, with when it last changed status on the right.
         title: Row(

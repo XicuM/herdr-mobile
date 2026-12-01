@@ -1253,7 +1253,8 @@ done''';
     final newTargets = {for (final f in found) '$m/m/${f['name']}': '${f['target'] ?? ''}'};
     for (final f in found) {
       final c = _conns.putIfAbsent('$m/m/${f['name']}', _Conn.new);
-      final up = f['state'] == 'connected' && isConnected(m);
+      // One switched off stays off, though its line from [m] is up.
+      final up = f['state'] == 'connected' && isConnected(m) && !_off.contains('$m/m/${f['name']}');
       if (c.connected != up) {
         c.connected = up;
         if (up) _fetchLayout('$m/m/${f['name']}');
@@ -1505,9 +1506,12 @@ done''';
   }
 
   void connect([String? m]) {
-    _off = {..._off}..remove(m ?? machine);
+    final target = m ?? machine;
+    _off = {..._off}..remove(target);
     _saveMachines();
     notifyListeners();
+    // One its parent reaches is back with the parent's next list: ask now rather than in up to 10 s.
+    if (parentOf(target) case final p?) _discover(p);
   }
 
   void _apply(String m, SessionSnapshot snapshot) {

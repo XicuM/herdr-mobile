@@ -16,7 +16,6 @@ import '../../services/herdr_client.dart';
 import '../../services/pty_channel.dart';
 import '../widgets/agent_avatar.dart';
 import '../widgets/keyboard_accessory_bar.dart';
-import '../widgets/machines.dart';
 import '../widgets/workspaces.dart';
 import 'settings_screen.dart';
 
@@ -876,7 +875,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
               children: [
                 Row(
                   children: [
-                    AgentAvatar(name: agent?.name ?? '', radius: 14),
+                    AgentIcon(name: agent?.name ?? '', size: 20),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(
@@ -1051,35 +1050,17 @@ class _TerminalScreenState extends State<TerminalScreen> {
     if (_termScroll.hasClients) _termScroll.jumpTo(0);
   }
 
-  /// The agent running in a tab (focused pane's first), or null if it runs none.
-  AgentModel? _tabAgent(TabModel tab) {
-    final snapshot = widget.client.snapshot;
-    if (snapshot == null) return null;
-    final panes = snapshot.panes.where((p) => p.tabId == tab.id).toList();
-    final focusedPane = panes.where((p) => p.focused).firstOrNull ?? panes.firstOrNull;
-    if (focusedPane != null) {
-      final agent = snapshot.agents.where((a) => a.paneId == focusedPane.id).firstOrNull;
-      if (agent != null) return agent;
+  /// Closes a chip's pane, with Undo: in a split only that pane, else (its tab's one terminal) the tab.
+  void _closeChip(TabModel tab, PaneModel? pane, bool split) {
+    final client = widget.client;
+    final m = client.machine;
+    if (split && pane != null) {
+      closeWithUndo(context, client, 'Pane closed', ['$m/${pane.id}'], () => client.closePane(pane.id, m),
+          above: _messageBar);
+    } else {
+      closeWithUndo(context, client, 'Tab closed', ['$m/${tab.id}'], () => client.closeTab(tab.id, m),
+          above: _messageBar);
     }
-    final paneIds = {for (final p in panes) p.id};
-    return snapshot.agents.where((a) => paneIds.contains(a.paneId)).firstOrNull;
-  }
-
-  /// A concise summary of what's happening in [tab]: the terminal title of its focused pane,
-  /// or the running agent's name, falling back to the tab's display name.
-  String _tabSummary(TabModel tab) {
-    final snapshot = widget.client.snapshot;
-    if (snapshot == null) return tab.displayName;
-    final panes = snapshot.panes.where((p) => p.tabId == tab.id).toList();
-    final pane = panes.where((p) => p.focused).firstOrNull ?? panes.firstOrNull;
-    if (pane != null && pane.terminalTitle.isNotEmpty) {
-      return pane.terminalTitle;
-    }
-    final agent = _tabAgent(tab);
-    if (agent != null && agent.name.isNotEmpty) {
-      return agent.name;
-    }
-    return tab.displayName;
   }
 
   /// The new-tab button's menu, as the Herdr app's: a terminal, then each agent installed on the machine.
@@ -1099,7 +1080,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
         for (final a in agents)
           PopupMenuItem(
             value: a,
-            child: ListTile(leading: AgentAvatar(name: '${a['key']}', radius: 14), title: Text('${a['name']}')),
+            child: ListTile(leading: AgentIcon(name: '${a['key']}', size: 24), title: Text('${a['name']}')),
           ),
       ],
     );
@@ -1107,16 +1088,18 @@ class _TerminalScreenState extends State<TerminalScreen> {
     await client.createTab(workspaceId, picked.isEmpty ? null : picked);
   }
 
-  /// A tab's menu, from a hold or a right-click ([HoldMenu]): open it (or clear it, when it is), move it, or close it.
-  Future<void> _showTabMenu(Offset at, TabModel tab, List<TabModel> tabs, int index) async {
+  /// A chip's menu, from a hold or a right-click ([HoldMenu]): open its pane, move its tab, or close it as its
+  /// × does.
+  Future<void> _showTabMenu(Offset at, TabModel tab, PaneModel? pane, bool split, List<TabModel> tabs, int index) async {
     final client = widget.client;
     final scheme = Theme.of(context).colorScheme;
     final picked = await showMenu<String>(
       context: context,
       position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
       items: [
-        if (tab.id != client.selectedPane?.tabId)
-          const PopupMenuItem(value: 'open', child: ListTile(leading: Icon(Icons.tab), title: Text('Open tab'))),
+        if (pane == null ? tab.id != client.selectedPane?.tabId : pane.id != client.selectedPaneId)
+          PopupMenuItem(
+              value: 'open', child: ListTile(leading: const Icon(Icons.tab), title: Text(split ? 'Open pane' : 'Open tab'))),
         if (index > 0)
           const PopupMenuItem(
               value: 'left', child: ListTile(leading: Icon(Icons.arrow_back), title: Text('Move left'))),
@@ -1127,7 +1110,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
           value: 'close',
           child: ListTile(
             leading: Icon(Icons.close, color: scheme.error),
-            title: Text('Close tab', style: TextStyle(color: scheme.error)),
+            title: Text(split ? 'Close pane' : 'Close tab', style: TextStyle(color: scheme.error)),
           ),
         ),
       ],
@@ -1135,15 +1118,13 @@ class _TerminalScreenState extends State<TerminalScreen> {
     if (!mounted) return;
     switch (picked) {
       case 'open':
-        client.selectTab(tab.id);
+        pane == null ? client.selectTab(tab.id) : client.selectPane(pane.id);
       case 'left':
         if (index > 0) client.moveTab(tab.id, tabs[index - 1].id);
       case 'right':
         if (index < tabs.length - 1) client.moveTab(tab.id, tabs[index + 1].id);
       case 'close':
-        final m = client.machine;
-        closeWithUndo(context, client, 'Tab closed', ['$m/${tab.id}'], () => client.closeTab(tab.id, m),
-            above: _messageBar);
+        _closeChip(tab, pane, split);
     }
   }
 
@@ -1640,7 +1621,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
         notificationPredicate: (_) => false,
         // A step above the terminal's surface, so the current tab stands out joined to the terminal.
         backgroundColor: scheme.surfaceContainerHigh,
-        // The workspace's name: tapping it opens the workspaces panel.
+        // The workspace's name and git: tapping it opens the workspaces panel.
         title: Tooltip(
           message: 'Open workspaces',
           child: InkWell(
@@ -1658,6 +1639,10 @@ class _TerminalScreenState extends State<TerminalScreen> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
+                  // Its repo, branch and ↑↓, as the drawer shows under it.
+                  if (workspace != null)
+                    if (gitTail(workspace, false, scheme) case final git?)
+                      DefaultTextStyle.merge(style: Theme.of(context).textTheme.bodySmall, child: git),
                 ],
               ),
             ),
@@ -1674,7 +1659,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                     ? ((1.0 - currentUsage!.highestPercent!).clamp(0.0, 1.0) * 100).round()
                     : null;
                 return Padding(
-                  padding: const EdgeInsets.only(right: 6),
+                  padding: const EdgeInsets.only(right: 8),
                   child: Tooltip(
                     message: 'Usage and quotas',
                     child: Material(
@@ -1711,29 +1696,6 @@ class _TerminalScreenState extends State<TerminalScreen> {
                 );
               },
             ),
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: Tooltip(
-              message: '${client.nameOf(client.machine)} · ${machineStatus(client, client.machine)}',
-              child: ActionChip(
-                backgroundColor: scheme.secondaryContainer,
-                side: BorderSide.none,
-                labelStyle: TextStyle(color: scheme.onSecondaryContainer),
-                avatar: switch (machineStatusIcon(client, client.machine, scheme)) {
-                  final icon? => FittedBox(child: SizedBox.square(dimension: 24, child: icon)),
-                  null => null,
-                },
-                label: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 120),
-                  child: Text(client.nameOf(client.machine), maxLines: 1, overflow: TextOverflow.ellipsis),
-                ),
-                onPressed: () {
-                  FocusScope.of(context).unfocus();
-                  showMachinePage(context, client, client.machine);
-                },
-              ),
-            ),
-          ),
         ],
         // The workspace's tabs, as Herdr's: M3 input chips (32dp, 8dp corners, label large), as wide as their
         // titles, scrolling when they overflow, the current one filled and with its ×, and a + after the last.
@@ -1744,7 +1706,16 @@ class _TerminalScreenState extends State<TerminalScreen> {
           // While connecting, a thin progress bar over the strip's top edge, taking no room of its own.
           child: Stack(
             children: [
-              SizedBox(
+              // A vertical wheel scrolls the strip too (Flutter only takes a horizontal one, or Shift+wheel).
+              Listener(
+                onPointerSignal: (e) {
+                  if (e is! PointerScrollEvent || e.scrollDelta.dx != 0 || !_tabScroll.hasClients) return;
+                  GestureBinding.instance.pointerSignalResolver.register(e, (_) {
+                    final p = _tabScroll.position;
+                    _tabScroll.jumpTo((p.pixels + e.scrollDelta.dy).clamp(p.minScrollExtent, p.maxScrollExtent));
+                  });
+                },
+                child: SizedBox(
                 height: 40,
                 child: switch (_tabs()) {
                   (final tabs, final i) when i >= 0 =>
@@ -1779,32 +1750,37 @@ class _TerminalScreenState extends State<TerminalScreen> {
                           Builder(
                             key: ValueKey(t.id),
                             builder: (context) {
-                              final tabAgent = _tabAgent(t);
-                              final summary = _tabSummary(t);
-                              final current = j == i;
-                              final status = AgentStatus.fromString(t.agentStatus);
+                              // A chip per terminal of the tab (its mod panes have none to show), joined in one
+                              // outline when it's split; a tab with no terminal yet is one chip of its name.
+                              final panes = snapshot!.panes.where((p) => p.tabId == t.id).toList();
+                              final split = panes.length > 1;
                               final chip = BorderRadius.circular(8);
-                              // Held and lifted, its menu; held and dragged, it moves.
-                              return HoldMenu(
-                                key: current ? _currentTab : null,
-                                onMenu: (at) => _showTabMenu(at, t, tabs, j),
-                                child: ReorderableDelayedDragStartListener(
-                                  index: j,
-                                  // The full line on hover (manual: hover still shows, touch doesn't fight the hold menu).
-                                  child: Tooltip(
-                                    message: summary,
-                                    triggerMode: TooltipTriggerMode.manual,
-                                    waitDuration: const Duration(milliseconds: 500),
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+                              Widget chipOf(PaneModel? p) {
+                                final agent = p == null ? null : snapshot.agentOf(p.id);
+                                final summary = p != null && p.terminalTitle.isNotEmpty
+                                    ? p.terminalTitle
+                                    : agent?.name ?? t.displayName;
+                                final current = p == null ? j == i : p.id == client.selectedPaneId;
+                                final status = AgentStatus.fromString(p?.agentStatus ?? t.agentStatus);
+                                // Held and lifted, its menu; held and dragged, its tab moves.
+                                return HoldMenu(
+                                  key: current ? _currentTab : null,
+                                  onMenu: (at) => _showTabMenu(at, t, p, split, tabs, j),
+                                  child: ReorderableDelayedDragStartListener(
+                                    index: j,
+                                    // The full line on hover (manual: hover still shows, touch doesn't fight the hold menu).
+                                    child: Tooltip(
+                                      message: summary,
+                                      triggerMode: TooltipTriggerMode.manual,
+                                      waitDuration: const Duration(milliseconds: 500),
                                       child: Material(
                                         color: current ? scheme.secondaryContainer : Colors.transparent,
                                         borderRadius: chip,
                                         child: InkWell(
                                           borderRadius: chip,
-                                          onTap: () => client.selectTab(t.id),
+                                          onTap: () => p == null ? client.selectTab(t.id) : client.selectPane(p.id),
                                           child: ConstrainedBox(
-                                            constraints: const BoxConstraints(maxWidth: 200),
+                                            constraints: const BoxConstraints(maxWidth: 200, minHeight: 32),
                                             child: Padding(
                                               padding: EdgeInsets.only(left: 4, right: current ? 0 : 12),
                                               child: Row(
@@ -1815,7 +1791,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                                     child: Stack(
                                                       alignment: Alignment.center,
                                                       children: [
-                                                        AgentIcon(name: tabAgent?.name ?? '', size: 16),
+                                                        AgentIcon(name: agent?.name ?? '', size: 16),
                                                         if (status == AgentStatus.working)
                                                           SizedBox.square(
                                                             dimension: 24,
@@ -1859,15 +1835,10 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                                   // chip's end, its tap filling that room.
                                                   if (current)
                                                     Tooltip(
-                                                      message: 'Close tab',
+                                                      message: split ? 'Close pane' : 'Close tab',
                                                       child: InkResponse(
                                                         radius: 16,
-                                                        onTap: () {
-                                                          final m = client.machine;
-                                                          closeWithUndo(context, client, 'Tab closed', ['$m/${t.id}'],
-                                                              () => client.closeTab(t.id, m),
-                                                              above: _messageBar);
-                                                        },
+                                                        onTap: () => _closeChip(t, p, split),
                                                         child: Padding(
                                                           padding: const EdgeInsets.fromLTRB(8, 7, 8, 7),
                                                           child: Icon(Icons.close,
@@ -1883,6 +1854,19 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                       ),
                                     ),
                                   ),
+                                );
+                              }
+
+                              return Container(
+                                margin: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+                                // Drawn over the chips, so the outline takes none of their room.
+                                foregroundDecoration: split
+                                    ? BoxDecoration(
+                                        border: Border.all(color: scheme.outlineVariant), borderRadius: chip)
+                                    : null,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [for (final p in panes.isEmpty ? [null] : panes) chipOf(p)],
                                 ),
                               );
                             },
@@ -1891,6 +1875,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                     ),
                   _ => null,
                 },
+              ),
               ),
               if (connecting) const LinearProgressIndicator(minHeight: 2),
             ],

@@ -1,123 +1,108 @@
 import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../services/herdr_client.dart';
 import 'workspaces.dart';
 
-/// The machines' panel: every saved machine, a green dot or a warning for how it's doing, and a switch. Each connects on its own, so
-/// several are on at once. The machines a bridge reaches sit indented under it, and its switch is theirs
-/// too. Tap one to edit or remove it; the panel's + adds either kind ([showMachinePage]). Hold one and lift to
-/// move it up or down (or right-click), hold and drag to reorder it; the order is the app's own. With [only], just those, unindented, to sit in the
-/// search results.
+/// Some machines ([only]: search results, the machines a core reaches on its page), each with its icon (a
+/// computer the phone dials, a server one reaches), how it's doing under its name (a dot and words), and a
+/// switch. Tap one to edit or remove it ([showMachinePage]); hold one and lift (or right-click) to move it up or
+/// down ([machineMenu]). The drawer lists every machine ([WorkspaceList]).
 class MachineList extends StatelessWidget {
   final HerdrClientService client;
-  final List<String>? only;
+  final List<String> only;
 
-  const MachineList({super.key, required this.client, this.only});
+  const MachineList({super.key, required this.client, required this.only});
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    if (only == null && client.machines.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Text('Tap + to add a computer running Herdr, by its SSH target.',
-              textAlign: TextAlign.center, style: TextStyle(color: scheme.onSurfaceVariant)),
-        ),
-      );
-    }
-    // [m]'s row; its menu moves it among its siblings, and [drag] is its index to hold and drag it by.
-    Widget row(String m, {int? drag}) {
-      final siblings = client.machines.where((x) => HerdrClientService.parentOf(x) == HerdrClientService.parentOf(m));
-      final k = siblings.toList().indexOf(m);
-      Future<void> menu(Offset at) async {
-        final picked = await showMenu<String>(
-          context: context,
-          position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
-          items: [
-            if (k > 0)
-              const PopupMenuItem(
-                  value: 'up', child: ListTile(leading: Icon(Icons.arrow_upward), title: Text('Move up'))),
-            if (k + 1 < siblings.length)
-              const PopupMenuItem(
-                  value: 'down', child: ListTile(leading: Icon(Icons.arrow_downward), title: Text('Move down'))),
-            const PopupMenuItem(
-                value: 'edit', child: ListTile(leading: Icon(Icons.edit_outlined), title: Text('Edit'))),
-          ],
-        );
-        if (!context.mounted) return;
-        switch (picked) {
-          case 'up':
-            client.moveMachine(m, k - 1);
-          case 'down':
-            client.moveMachine(m, k + 1);
-          case 'edit':
-            showMachinePage(context, client, m);
-        }
-      }
-
-      final tile = HoldMenu(
-        key: ValueKey(m),
-        onMenu: menu,
-        child: ListTile(
-          contentPadding:
-              EdgeInsets.only(left: only != null || HerdrClientService.parentOf(m) == null ? 16 : 40, right: 16),
-          onTap: () => showMachinePage(context, client, m),
-          leading: SizedBox(width: 24, child: machineStatusIcon(client, m, scheme)),
-          minLeadingWidth: 24,
-          title: Text(client.nameOf(m), maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: HerdrClientService.parentOf(m) == null && client.nameOf(m) != m
-              ? Text(m, maxLines: 1, overflow: TextOverflow.ellipsis)
-              : null,
-          trailing: Switch(
-            value: !client.isOff(m),
-            onChanged: (on) => on ? client.connect(m) : client.disconnect(m),
-          ),
-        ),
-      );
-      return drag == null ? tile : ReorderableDelayedDragStartListener(key: tile.key, index: drag, child: tile);
-    }
-
-    if (only != null) {
-      return ListView(
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        padding: EdgeInsets.zero,
-        children: [for (final m in only!) row(m)],
-      );
-    }
-    // Long-press and drag to reorder: a bridge among the bridges, with the machines it reaches, and those
-    // among themselves, under it.
-    void reorder(List<String> siblings, int from, int to) => client.moveMachine(siblings[from], to > from ? to - 1 : to);
-    final bridges = client.machines.where((m) => HerdrClientService.parentOf(m) == null).toList();
-    return ReorderableListView(
-      padding: const EdgeInsets.only(bottom: 16),
-      buildDefaultDragHandles: false,
-      onReorder: (from, to) => reorder(bridges, from, to),
+    return ListView(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      padding: EdgeInsets.zero,
       children: [
-        for (final (i, b) in bridges.indexed)
-          Column(
-            key: ValueKey(b),
-            children: [
-              row(b, drag: bridges.length < 2 ? null : i),
-              Builder(builder: (context) {
-                final reached = client.machines.where((m) => HerdrClientService.parentOf(m) == b).toList();
-                return ReorderableListView(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  buildDefaultDragHandles: false,
-                  onReorder: (from, to) => reorder(reached, from, to),
-                  children: [
-                    for (final (j, m) in reached.indexed) row(m, drag: reached.length < 2 ? null : j),
-                  ],
-                );
-              }),
-            ],
+        for (final m in only)
+          HoldMenu(
+            key: ValueKey(m),
+            onMenu: (p) => machineMenu(context, client, m, p),
+            child: ListTile(
+              contentPadding: const EdgeInsets.only(left: 16, right: 12),
+              onTap: () => showMachinePage(context, client, m),
+              leading:
+                  Icon(HerdrClientService.parentOf(m) == null ? Icons.desktop_windows_outlined : Icons.dns_outlined),
+              minLeadingWidth: 24,
+              title: Text(client.nameOf(m), maxLines: 1, overflow: TextOverflow.ellipsis),
+              // How it is: its dot (green connected, the error colour on error, hollow otherwise) and that in
+              // words, an error in the error colour; the whole error and its target are on its page.
+              subtitle: Row(
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: client.isOff(m)
+                          ? null
+                          : client.errorOf(m) != null
+                              ? scheme.error
+                              : client.isConnected(m)
+                                  ? Colors.green
+                                  : null,
+                      border: Border.all(
+                          color: client.errorOf(m) != null && !client.isOff(m)
+                              ? scheme.error
+                              : client.isConnected(m) && !client.isOff(m)
+                                  ? Colors.green
+                                  : scheme.outline,
+                          width: 1.5),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(machineStatus(client, m),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            color: client.errorOf(m) != null && !client.isOff(m) ? scheme.error : scheme.outline)),
+                  ),
+                ],
+              ),
+              trailing: Switch(
+                value: !client.isOff(m),
+                onChanged: (on) => on ? client.connect(m) : client.disconnect(m),
+              ),
+            ),
           ),
       ],
     );
+  }
+}
+
+/// [m]'s menu where it was held ([at]): move it among its siblings, or open its page.
+Future<void> machineMenu(BuildContext context, HerdrClientService client, String m, Offset at) async {
+  final siblings = client.machines.where((x) => HerdrClientService.parentOf(x) == HerdrClientService.parentOf(m));
+  final k = siblings.toList().indexOf(m);
+  final picked = await showMenu<String>(
+    context: context,
+    position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
+    items: [
+      if (k > 0)
+        const PopupMenuItem(value: 'up', child: ListTile(leading: Icon(Icons.arrow_upward), title: Text('Move up'))),
+      if (k + 1 < siblings.length)
+        const PopupMenuItem(
+            value: 'down', child: ListTile(leading: Icon(Icons.arrow_downward), title: Text('Move down'))),
+      const PopupMenuItem(value: 'edit', child: ListTile(leading: Icon(Icons.edit_outlined), title: Text('Edit'))),
+    ],
+  );
+  if (!context.mounted) return;
+  switch (picked) {
+    case 'up':
+      client.moveMachine(m, k - 1);
+    case 'down':
+      client.moveMachine(m, k + 1);
+    case 'edit':
+      showMachinePage(context, client, m);
   }
 }
 
@@ -224,8 +209,10 @@ class _MachineScreenState extends State<MachineScreen> {
 
   late bool reached;
   late List<String> bridges;
+
+  /// Where a new machine is dialed from: null for this phone, else the connected machine whose herdr-core
+  /// adds it (`hc machine add`) and reaches it.
   String? via;
-  var ssh = false;
   var busy = false;
   late final TextEditingController name;
   late final TextEditingController address;
@@ -237,7 +224,6 @@ class _MachineScreenState extends State<MachineScreen> {
     client.discoverMachines();
     reached = m != null && HerdrClientService.parentOf(m!) != null;
     bridges = client.machines.where((x) => HerdrClientService.parentOf(x) == null).toList();
-    via = bridges.where(client.isConnected).firstOrNull ?? bridges.firstOrNull;
     name = TextEditingController(text: m == null || client.nameOf(m!) == m ? '' : client.nameOf(m!));
     address = TextEditingController(text: m ?? '');
     target = TextEditingController(text: reached ? client.targetOf(m!) ?? '' : '');
@@ -260,7 +246,7 @@ class _MachineScreenState extends State<MachineScreen> {
   }
 
   Future<void> _save() async {
-    if (ssh || reached) {
+    if (via != null || reached) {
       if (target.text.trim().isEmpty || (!reached && via == null)) return;
       setState(() => busy = true);
       final done = reached
@@ -416,16 +402,19 @@ class _MachineScreenState extends State<MachineScreen> {
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
             children: [
               if (m != null) machineStatusCard(client, m!, theme),
-              if (m == null && bridges.isNotEmpty) ...[
-                SegmentedButton<bool>(
-                  segments: const [
-                    ButtonSegment(value: false, icon: Icon(Icons.phone_android), label: Text('From this phone')),
-                    ButtonSegment(value: true, icon: Icon(Icons.lan_outlined), label: Text('Through Herdr')),
-                  ],
-                  selected: {ssh},
-                  onSelectionChanged: busy ? null : (v) => setState(() => ssh = v.first),
-                ),
-                const SizedBox(height: 16),
+              // Who dials it: this phone, or a machine the phone is connected to, which then reaches it for the phone
+              // (and for Herdr there).
+              if (m == null && bridges.any(client.isConnected)) ...[
+                section('Connect from'),
+                for (final b in [null, ...bridges.where(client.isConnected)])
+                  ListTile(
+                    enabled: !busy,
+                    selected: via == b,
+                    leading: Icon(b == null ? Icons.phone_android : Icons.desktop_windows_outlined),
+                    title: Text(b == null ? 'This phone' : client.nameOf(b)),
+                    trailing: via == b ? const Icon(Icons.check) : null,
+                    onTap: () => setState(() => via = b),
+                  ),
               ],
               section('Connection'),
               if (reached)
@@ -442,21 +431,7 @@ class _MachineScreenState extends State<MachineScreen> {
                     border: const OutlineInputBorder(),
                   ),
                 )
-              else if (ssh) ...[
-                if (bridges.length > 1) ...[
-                  DropdownMenu<String>(
-                    initialSelection: via,
-                    expandedInsets: EdgeInsets.zero,
-                    label: const Text('Via'),
-                    leadingIcon: const Icon(Icons.lan_outlined),
-                    enabled: !busy,
-                    onSelected: (b) => setState(() => via = b),
-                    dropdownMenuEntries: [
-                      for (final b in bridges) DropdownMenuEntry(value: b, label: client.nameOf(b))
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                ],
+              else if (via != null) ...[
                 TextField(
                   controller: target,
                   autofocus: true,
@@ -465,7 +440,9 @@ class _MachineScreenState extends State<MachineScreen> {
                   decoration: InputDecoration(
                     labelText: 'SSH target',
                     prefixIcon: const Icon(Icons.terminal),
-                    helperText: 'user@host, added to herdr-core on ${client.nameOf(via ?? '')} (hc machine add)',
+                    helperText: 'user@host as ${client.nameOf(via ?? '')} reaches it over SSH, with its own keys; '
+                        'added to its herdr-core (hc machine add)',
+                    helperMaxLines: 2,
                     border: const OutlineInputBorder(),
                   ),
                 ),
@@ -505,7 +482,7 @@ class _MachineScreenState extends State<MachineScreen> {
                 decoration: InputDecoration(
                   labelText: 'Name',
                   prefixIcon: const Icon(Icons.label_outline),
-                  hintText: reached || ssh ? target.text : address.text,
+                  hintText: reached || via != null ? target.text : address.text,
                   helperText: 'Optional; the SSH target is shown without one',
                   border: const OutlineInputBorder(),
                 ),

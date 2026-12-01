@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_color_utilities/material_color_utilities.dart';
 import '../../models/session.dart';
 import '../../services/herdr_client.dart';
+import 'machines.dart';
 
 /// The hue of each colour the Herdr app's spaces sidebar gives a space, as it draws them. The phone takes
 /// only the hue, in the theme's tones ([WorkspaceList]), so the initial on it stays readable.
@@ -21,10 +22,10 @@ const _mark = {
   'ansi1': Color(0xFFD9649A),
 };
 
-/// The home screen's drawer, modelled on Herdr's spaces sidebar in M3's navigation drawer: each machine that
-/// isn't off under a section header (its icon, name, a dot, green while connected, and a + for a new space
-/// while connected), and the connected ones' spaces in the Herdr app's order, each with its coloured initial
-/// and under its name its branch ([_gitTail]); a linked worktree is nested under its repo's
+/// The home screen's drawer, modelled on Herdr's spaces sidebar in M3's navigation drawer: every machine under a
+/// section header (its icon, name, a + for a new space while connected, the arrow that hides its spaces, and
+/// its switch, coloured as it is, at the right; hold it to move it); "Add machine" is at the foot, above Settings; and the connected ones' spaces in the Herdr app's order, each with its coloured initial
+/// and under its name its branch ([gitTail]); a linked worktree is nested under its repo's
 /// main checkout. Tap one
 /// to open its terminal ([open]); hold it and lift for its actions (or right-click), hold it and drag to
 /// reorder it, with its worktrees. The app keeps the order, so the desktop follows.
@@ -63,7 +64,7 @@ class WorkspaceList extends StatelessWidget {
       // Its hue in the theme's tones, as M3 makes a colour: tone 40 under white in light, 80 under 20 in dark.
       final hue = Hct.fromInt((hex != null ? Color(0xFF000000 | hex) : _mark[color] ?? _mark['ansi6']!).value);
       final palette = TonalPalette.of(hue.hue, hue.chroma.clamp(36, 200).toDouble());
-      final git = _gitTail(ws, tree, scheme, selected: isCurrent);
+      final git = gitTail(ws, tree, scheme, selected: isCurrent);
       final tile = HoldMenu(
         key: ValueKey('$m/${ws.id}'),
         onMenu: menu,
@@ -121,114 +122,172 @@ class WorkspaceList extends StatelessWidget {
         builder: (context, setState) => ListView(
               padding: const EdgeInsets.only(bottom: 16),
               children: [
-                for (final m in client.machines)
-                  if (!client.isOff(m)) ...[
-                    // The machine as a section title, as Flutter's drawer example draws one (title small, 28dp in), with a
-                    // dot, green while connected, and while it is a + for a new space and the arrow that hides its spaces,
-                    // 36dp from the drawer's edge, over its rows' arrows. A gap above it from the one before.
-                    Padding(
-                      padding: EdgeInsets.fromLTRB(
-                          28, m == client.machines.firstWhere((x) => !client.isOff(x)) ? 4 : 12, 16, 0),
-                      child: SizedBox(
-                        height: 40,
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Row(children: [
-                                Flexible(
-                                  child: Text(client.nameOf(m),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: theme.textTheme.titleSmall?.copyWith(color: scheme.outline)),
-                                ),
-                                const SizedBox(width: 8),
-                                Container(
-                                  width: 8,
-                                  height: 8,
-                                  decoration: BoxDecoration(
-                                      shape: BoxShape.circle, color: ready(m) ? Colors.green : scheme.outlineVariant),
-                                ),
-                              ]),
-                            ),
-                            if (ready(m))
-                              Focus(
-                                skipTraversal: true,
-                                child: IconButton(
-                                  tooltip: 'New workspace on ${client.nameOf(m)}',
-                                  visualDensity: VisualDensity.compact,
-                                  color: scheme.outline,
-                                  icon: const Icon(Icons.add),
-                                  onPressed: () => at(m, client.createWorkspace),
+                for (final m in client.machines) ...[
+                  // The machine as a section title in Herdr's order: its icon (a computer the phone dials, a server
+                  // one reaches) over the spaces' circles and its name over theirs, in title small; on the right
+                  // while connected a + for a new space, else how it is in a word, then the arrow that hides its
+                  // spaces, and last its switch, coloured as it is (green connected, the error colour on error,
+                  // grey otherwise). Tap its icon, name or word for its page, with the whole error; hold it and lift (or
+                  // right-click) to move it among its siblings. A hairline across the drawer above each; the drawer's
+                  // foot draws the one after the last.
+                  Padding(
+                    padding: EdgeInsets.only(top: m == client.machines.first ? 0 : 8),
+                    child: Divider(height: 1, thickness: 1, color: scheme.outlineVariant),
+                  ),
+                  HoldMenu(
+                    onMenu: (p) => machineMenu(context, client, m, p),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 8, 16, 0),
+                      child: Row(
+                        children: [
+                          // What it is and how: the part that opens its page, its pill stopping short of the controls.
+                          Expanded(
+                            child: InkWell(
+                              customBorder: const StadiumBorder(),
+                              onTap: () => showMachinePage(context, client, m),
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(minHeight: 40),
+                                child: Padding(
+                                  padding: const EdgeInsets.only(left: 16, right: 8),
+                                  child: Row(
+                                    children: [
+                                      SizedBox(
+                                        width: 24,
+                                        child: Icon(
+                                            HerdrClientService.parentOf(m) == null
+                                                ? Icons.desktop_windows_outlined
+                                                : Icons.dns_outlined,
+                                            size: 18,
+                                            color: scheme.outline),
+                                      ),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Text(client.nameOf(m),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.titleSmall?.copyWith(color: scheme.outline)),
+                                      ),
+                                      if (!ready(m) && !client.isOff(m)) ...[
+                                        const SizedBox(width: 8),
+                                        Flexible(
+                                          child: Text(
+                                              client.errorOf(m) != null
+                                                  ? 'unreachable'
+                                                  : HerdrClientService.parentOf(m) != null &&
+                                                          !client.isConnected(HerdrClientService.parentOf(m)!)
+                                                      ? 'waiting'
+                                                      : 'connecting…',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: theme.textTheme.bodySmall?.copyWith(
+                                                  color: client.errorOf(m) != null ? scheme.error : scheme.outline)),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
                                 ),
                               ),
-                            if (ready(m)) fold(m, 'spaces', setState),
-                          ],
-                        ),
+                            ),
+                          ),
+                          if (ready(m)) ...[
+                            Focus(
+                              skipTraversal: true,
+                              child: IconButton(
+                                tooltip: 'New workspace on ${client.nameOf(m)}',
+                                visualDensity: VisualDensity.compact,
+                                color: scheme.outline,
+                                icon: const Icon(Icons.add),
+                                onPressed: () => at(m, client.createWorkspace),
+                              ),
+                            ),
+                            fold(m, 'spaces', setState),
+                          ] else
+                            const SizedBox(width: 80),
+                          // Smaller than M3's to sit in the header, but still a 48dp target.
+                          SizedBox(
+                            width: 48,
+                            height: 48,
+                            child: Transform.scale(
+                              scale: 0.7,
+                              child: Switch(
+                                value: !client.isOff(m),
+                                activeTrackColor: client.errorOf(m) != null
+                                    ? scheme.error
+                                    : ready(m)
+                                        ? Colors.green
+                                        : scheme.outline,
+                                activeColor: Colors.white,
+                                onChanged: (on) => on ? client.connect(m) : client.disconnect(m),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    if (ready(m) && !_folded.contains(m))
-                      Builder(builder: (context) {
-                        final spaces = client.snapshotOf(m)!.workspaces;
-                        if (spaces.isEmpty) {
-                          return Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                            child: ListTile(
-                              leading: const Icon(Icons.add),
-                              title: const Text('New space there'),
-                              onTap: () => at(m, client.createWorkspace),
-                            ),
-                          );
-                        }
-                        // A block per top-level space, with the linked worktrees of its repo when it's the repo's first
-                        // main checkout; a worktree whose main checkout has no space stands alone.
-                        final mains = {
-                          for (final w in spaces)
-                            if (w.git case final g? when !g.linked) g.repo
-                        };
-                        final nested = <String>{};
-                        final blocks = [
-                          for (final w in spaces)
-                            if (!(w.git?.linked == true && mains.contains(w.git!.repo)))
-                              [
-                                w,
-                                if (w.git case final g? when !g.linked && nested.add(g.repo))
-                                  ...spaces.where((k) => k.git?.linked == true && k.git!.repo == g.repo),
-                              ],
-                        ];
-                        // Indices as ReorderableListView gives them: [to] counts in the order before the move.
-                        void move(int from, int to) {
-                          if (to > from) to--;
-                          if (to == from) return;
-                          final rest = [...blocks]..removeAt(from);
-                          at(
-                              m,
-                              () => client.moveWorkspaces(
-                                  [for (final w in blocks[from]) w.id], to < rest.length ? rest[to].first.id : null));
-                        }
-
-                        return ReorderableListView(
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          buildDefaultDragHandles: false,
-                          onReorder: move,
-                          children: [
-                            for (final (i, block) in blocks.indexed)
-                              Column(
-                                  key: ValueKey('$m/${block.first.id}-block'),
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    row(m, block.first,
-                                        drag: blocks.length < 2 ? null : i,
-                                        trailing: block.length < 2
-                                            ? null
-                                            : fold('$m/${block.first.id}', 'worktrees', setState)),
-                                    if (!_folded.contains('$m/${block.first.id}'))
-                                      for (final w in block.skip(1)) row(m, w, tree: true),
-                                  ]),
-                          ],
+                  ),
+                  if (ready(m) && !_folded.contains(m))
+                    Builder(builder: (context) {
+                      final spaces = client.snapshotOf(m)!.workspaces;
+                      if (spaces.isEmpty) {
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          child: ListTile(
+                            leading: const Icon(Icons.add),
+                            title: const Text('New space there'),
+                            onTap: () => at(m, client.createWorkspace),
+                          ),
                         );
-                      }),
-                  ],
+                      }
+                      // A block per top-level space, with the linked worktrees of its repo when it's the repo's first
+                      // main checkout; a worktree whose main checkout has no space stands alone.
+                      final mains = {
+                        for (final w in spaces)
+                          if (w.git case final g? when !g.linked) g.repo
+                      };
+                      final nested = <String>{};
+                      final blocks = [
+                        for (final w in spaces)
+                          if (!(w.git?.linked == true && mains.contains(w.git!.repo)))
+                            [
+                              w,
+                              if (w.git case final g? when !g.linked && nested.add(g.repo))
+                                ...spaces.where((k) => k.git?.linked == true && k.git!.repo == g.repo),
+                            ],
+                      ];
+                      // Indices as ReorderableListView gives them: [to] counts in the order before the move.
+                      void move(int from, int to) {
+                        if (to > from) to--;
+                        if (to == from) return;
+                        final rest = [...blocks]..removeAt(from);
+                        at(
+                            m,
+                            () => client.moveWorkspaces(
+                                [for (final w in blocks[from]) w.id], to < rest.length ? rest[to].first.id : null));
+                      }
+
+                      return ReorderableListView(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        buildDefaultDragHandles: false,
+                        onReorder: move,
+                        children: [
+                          for (final (i, block) in blocks.indexed)
+                            Column(
+                                key: ValueKey('$m/${block.first.id}-block'),
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  row(m, block.first,
+                                      drag: blocks.length < 2 ? null : i,
+                                      trailing: block.length < 2
+                                          ? null
+                                          : fold('$m/${block.first.id}', 'worktrees', setState)),
+                                  if (!_folded.contains('$m/${block.first.id}'))
+                                    for (final w in block.skip(1)) row(m, w, tree: true),
+                                ]),
+                        ],
+                      );
+                    }),
+                ],
               ],
             ));
   }
@@ -238,7 +297,7 @@ class WorkspaceList extends StatelessWidget {
 /// it or it's nested under it ([tree]); its branch, unless the name says it (a worktree is named after its
 /// branch); then ↑ the commits to push in green and ↓ to pull in red. Null when
 /// there's nothing to say.
-Widget? _gitTail(WorkspaceModel ws, bool tree, ColorScheme scheme, {bool selected = false}) {
+Widget? gitTail(WorkspaceModel ws, bool tree, ColorScheme scheme, {bool selected = false}) {
   final g = ws.git;
   if (g == null) return null;
   final name = ws.displayName.toLowerCase();
@@ -265,8 +324,27 @@ Widget? _gitTail(WorkspaceModel ws, bool tree, ColorScheme scheme, {bool selecte
       maxLines: 1, overflow: TextOverflow.ellipsis, style: selected ? null : TextStyle(color: scheme.outline));
 }
 
-/// The workspaces panel, as the home screen's ☰ and the terminal's header open it: the workspaces above,
-/// Settings at the foot. [open] runs once one is picked, to show it; [onSettings] opens Settings.
+/// A drawer's items as M3's navigation drawer draws them, but 48dp (the touch minimum) rather than 56 to fit
+/// more, with a second line in it: 12dp in from its sides (each row's own padding), a pill when selected, the
+/// icon 16dp into it and the label 12dp after, in label large. The spaces' drawer and [MachineList].
+ListTileThemeData drawerTiles(ThemeData theme) => ListTileThemeData(
+      minTileHeight: 48,
+      minVerticalPadding: 4,
+      shape: const StadiumBorder(),
+      contentPadding: const EdgeInsets.only(left: 16, right: 24),
+      horizontalTitleGap: 12,
+      minLeadingWidth: 24,
+      iconColor: theme.colorScheme.onSurfaceVariant,
+      textColor: theme.colorScheme.onSurfaceVariant,
+      selectedColor: theme.colorScheme.onSecondaryContainer,
+      selectedTileColor: theme.colorScheme.secondaryContainer,
+      titleTextStyle: theme.textTheme.labelLarge,
+      subtitleTextStyle: theme.textTheme.bodyMedium,
+    );
+
+/// The workspaces panel, as the home screen's ☰ and the terminal's header open it: every machine that's on
+/// with its workspaces above, Add machine and Settings at the foot. [open] runs once one is picked, to show it; [onSettings]
+/// opens Settings.
 class WorkspacesDrawer extends StatefulWidget {
   final HerdrClientService client;
   final VoidCallback open;
@@ -299,20 +377,7 @@ class _WorkspacesDrawerState extends State<WorkspacesDrawer> {
         // more spaces, with a second line in it: 12dp in from its sides, a pill when selected, the icon 16dp
         // into it and the label 12dp after, in label large.
         child: ListTileTheme(
-          data: ListTileThemeData(
-            minTileHeight: 48,
-            minVerticalPadding: 4,
-            shape: const StadiumBorder(),
-            contentPadding: const EdgeInsets.only(left: 16, right: 24),
-            horizontalTitleGap: 12,
-            minLeadingWidth: 24,
-            iconColor: scheme.onSurfaceVariant,
-            textColor: scheme.onSurfaceVariant,
-            selectedColor: scheme.onSecondaryContainer,
-            selectedTileColor: scheme.secondaryContainer,
-            titleTextStyle: theme.textTheme.labelLarge,
-            subtitleTextStyle: theme.textTheme.bodyMedium,
-          ),
+          data: drawerTiles(theme),
           child: Shortcuts(
             shortcuts: const {
               SingleActivator(LogicalKeyboardKey.arrowDown): DirectionalFocusIntent(TraversalDirection.down),
@@ -326,17 +391,27 @@ class _WorkspacesDrawerState extends State<WorkspacesDrawer> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(28, 16, 16, 10),
+                    padding: const EdgeInsets.fromLTRB(28, 16, 16, 18),
                     child: Text('Spaces', style: theme.textTheme.titleLarge),
                   ),
                   Expanded(
                       child: WorkspaceList(client: widget.client, open: widget.open, showCurrent: widget.showCurrent)),
+                  Divider(height: 1, thickness: 1, color: scheme.outlineVariant),
                   Padding(
                     padding: const EdgeInsets.all(12),
-                    child: ListTile(
-                      leading: const Icon(Icons.settings_outlined),
-                      title: const Text('Settings'),
-                      onTap: widget.onSettings,
+                    child: Column(
+                      children: [
+                        ListTile(
+                          leading: const Icon(Icons.add),
+                          title: const Text('Add machine'),
+                          onTap: () => showMachinePage(context, widget.client),
+                        ),
+                        ListTile(
+                          leading: const Icon(Icons.settings_outlined),
+                          title: const Text('Settings'),
+                          onTap: widget.onSettings,
+                        ),
+                      ],
                     ),
                   ),
                 ],
