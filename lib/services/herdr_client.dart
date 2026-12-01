@@ -112,6 +112,10 @@ class HerdrClientService extends ChangeNotifier {
   void Function()? onOpenTerminal;
   bool openTerminalRequested = false;
 
+  /// An image shared to the app from another (Android's Share), waiting for an open terminal to
+  /// attach it to its message box (`TerminalScreen` takes it).
+  Uint8List? sharedImage;
+
   HerdrClientService() {
     _android.setMethodCallHandler((call) async {
       // The ongoing notification's Disconnect: every machine goes off, which also stops the service.
@@ -120,6 +124,12 @@ class HerdrClientService extends ChangeNotifier {
         _machines.forEach(_close);
         _saveMachines();
         return notifyListeners();
+      }
+      if (call.method == 'shared') {
+        sharedImage = call.arguments as Uint8List;
+        notifyListeners(); // an open terminal takes it here
+        if (sharedImage != null) onError?.call('Open an agent to attach the shared image.');
+        return;
       }
       if (call.method != 'open') return;
       final String? m = call.arguments['machine'];

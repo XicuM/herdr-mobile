@@ -44,10 +44,35 @@ class MainActivity : FlutterActivity() {
         app.askBattery()
     }
 
-    /** A tapped alert carries the machine and pane to open, and its button a file an agent sent. */
+    /**
+     * A tapped alert carries the machine and pane to open, and its button a file an agent sent.
+     * An image shared from another app goes to Dart to attach; past 8 MB it reads one byte more,
+     * enough for Dart to refuse it as too big.
+     */
     private fun open(intent: Intent) {
+        if (intent.action == Intent.ACTION_SEND) {
+            @Suppress("DEPRECATION")
+            val uri = intent.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM) ?: return
+            intent.action = null // a recreated activity doesn't attach it again
+            val bytes = try {
+                contentResolver.openInputStream(uri)?.use { it.readNBytesCompat(8 * 1024 * 1024 + 1) }
+            } catch (e: Exception) { null }
+            if (bytes != null) app.shared(bytes)
+            return
+        }
         val machine = intent.getStringExtra("machine") ?: return
         intent.removeExtra("machine")
         app.open(machine, intent.getStringExtra("pane") ?: return, intent.getStringExtra("delivery"))
     }
+}
+
+private fun java.io.InputStream.readNBytesCompat(max: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buf = ByteArray(64 * 1024)
+    while (out.size() < max) {
+        val n = read(buf, 0, minOf(buf.size, max - out.size()))
+        if (n < 0) break
+        out.write(buf, 0, n)
+    }
+    return out.toByteArray()
 }

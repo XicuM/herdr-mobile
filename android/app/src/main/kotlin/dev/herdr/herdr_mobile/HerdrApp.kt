@@ -83,7 +83,7 @@ class HerdrApp : Application() {
         channel = MethodChannel(engine.dartExecutor.binaryMessenger, "herdr/android")
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
-                "ready" -> { dartReady = true; flushOpen() }
+                "ready" -> { dartReady = true; flushOpen(); flushShared() }
                 "status" -> setStatus(call.argument<String>("title")?.let { it to call.argument<String>("text")!! })
                 "alert" -> alert(
                     call.argument<String>("key")!!, call.argument<String>("title")!!, call.argument<String>("text")!!,
@@ -240,6 +240,21 @@ class HerdrApp : Application() {
         if (!dartReady) return
         pendingOpen = null
         channel.invokeMethod("open", open)
+    }
+
+    private var pendingShared: ByteArray? = null
+
+    /** Hands an image shared to the app to Dart, holding it until Dart has started listening. */
+    fun shared(bytes: ByteArray) {
+        pendingShared = bytes
+        flushShared()
+    }
+
+    private fun flushShared() {
+        val bytes = pendingShared ?: return
+        if (!dartReady) return
+        pendingShared = null
+        channel.invokeMethod("shared", bytes)
     }
 
     /** Asks for the notification permission, then (from MainActivity) for leave to run in the background. */

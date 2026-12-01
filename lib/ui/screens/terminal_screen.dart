@@ -142,6 +142,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     _lifecycle = AppLifecycleListener(onStateChange: (_) => _connectTerminal());
     _connectTerminal();
     if (widget.client.selectedPaneId case final paneId?) _swapDraft('${widget.client.machine}/$paneId');
+    _takeSharedImage();
     SharedPreferences.getInstance().then((p) {
       _prefs = p;
       _history = p.getStringList('message_history') ?? [];
@@ -281,7 +282,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
       final isCtrl = HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isMetaPressed;
       // A pasted clipboard image attaches instead; text stays the field's own paste, which runs
       // alongside (see [_pasteClipboardImage]). Desktop only: on phones images come through the
-      // attach button, whose picker reads them.
+      // attach button's picker, or the keyboard's own image insertion (the box's
+      // contentInsertionConfiguration).
       if (isCtrl && !Platform.isAndroid && !Platform.isIOS) _pasteClipboardImage();
       return KeyEventResult.ignored;
     }
@@ -651,6 +653,17 @@ class _TerminalScreenState extends State<TerminalScreen> {
       return _imageError('Could not read that image ($e).');
     }
     await _uploadImage(bytes, failure: 'Could not attach that image');
+  }
+
+  /// An image shared to the app ([HerdrClientService.sharedImage]) attaches to this pane's box, once
+  /// there is a pane on a connected machine to put it beside; the box comes back if the keys had it.
+  void _takeSharedImage() {
+    final client = widget.client;
+    final bytes = client.sharedImage;
+    if (bytes == null || client.selectedPaneId == null || !client.connected) return;
+    client.sharedImage = null;
+    if (client.keyBar) WidgetsBinding.instance.addPostFrameCallback((_) => client.setKeyBar(false));
+    _uploadImage(bytes, failure: 'Could not attach that image');
   }
 
   void _imageError(String message) {
@@ -1467,6 +1480,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     final paneId = widget.client.selectedPaneId;
     final key = paneId == null ? null : '${widget.client.machine}/$paneId';
     if (key != _draftKey) _swapDraft(key);
+    _takeSharedImage();
     // Switched off (e.g. from the notification, or its sheet) or removed: nothing to show, so back to the
     // agents, once, along with whatever is open over it.
     final client = widget.client;
@@ -2157,6 +2171,15 @@ class _TerminalScreenState extends State<TerminalScreen> {
                               minLines: 1,
                               maxLines: 4,
                               textCapitalization: TextCapitalization.sentences,
+                              // An image the keyboard inserts (Gboard's copied-image chip, a sticker)
+                              // attaches as an `@`-reference, as a desktop Ctrl+V does.
+                              contentInsertionConfiguration: ContentInsertionConfiguration(
+                                onContentInserted: (content) {
+                                  final bytes = content.data;
+                                  if (bytes == null || !widget.client.connected) return;
+                                  _uploadImage(bytes, failure: 'Could not paste that image');
+                                },
+                              ),
                               textInputAction: client.enterBehavior == EnterBehavior.send
                                   ? TextInputAction.send
                                   : TextInputAction.newline,
