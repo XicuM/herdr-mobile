@@ -1649,25 +1649,6 @@ void main() {
         await tester.pumpAndSettle();
         expect(client.alertDesktop, isFalse);
       }
-
-      // Verify Muted agents section
-      await tester.scrollUntilVisible(find.text('Muted agents'), 100);
-      await tester.pumpAndSettle();
-      expect(find.text('Muted agents'), findsOneWidget);
-      expect(find.text('None'), findsOneWidget);
-
-      // Mute a pane and verify count and bottom sheet
-      client.setMuted('p1', true, '127.0.0.1:7788');
-      await tester.pumpAndSettle();
-      expect(find.text('1 muted'), findsOneWidget);
-
-      await tester.tap(find.text('Muted agents'));
-      await tester.pumpAndSettle();
-      expect(find.text('Unmute all'), findsOneWidget);
-
-      await tester.tap(find.text('Unmute all'));
-      await tester.pumpAndSettle();
-      expect(client.muted, isEmpty);
     });
 
     testWidgets('Ctrl + and Ctrl - change terminal zoom on Linux/desktop', (tester) async {

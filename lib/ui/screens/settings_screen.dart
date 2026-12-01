@@ -43,87 +43,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     Color(0xFF94A3B8), // slate
   ];
 
-  void _showMutedAgents(BuildContext context, HerdrClientService client) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      builder: (context) => ListenableBuilder(
-        listenable: client,
-        builder: (context, _) {
-          final muted = client.muted.toList();
-          if (muted.isEmpty) {
-            return const SizedBox(
-              height: 160,
-              child: Center(child: Text('No muted agents')),
-            );
-          }
-          return SafeArea(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 8, 8),
-                  child: Row(
-                    children: [
-                      Text('Muted agents', style: Theme.of(context).textTheme.titleMedium),
-                      const Spacer(),
-                      TextButton(
-                        onPressed: () {
-                          client.unmuteAll();
-                          Navigator.pop(context);
-                        },
-                        child: const Text('Unmute all'),
-                      ),
-                    ],
-                  ),
-                ),
-                const Divider(height: 1),
-                Flexible(
-                  child: ListView.separated(
-                    shrinkWrap: true,
-                    itemCount: muted.length,
-                    separatorBuilder: (_, __) => const Divider(height: 1),
-                    itemBuilder: (context, index) {
-                      final key = muted[index];
-                      final parts = key.split('/');
-                      final m = parts.first;
-                      final paneId = parts.sublist(1).join('/');
-                      final snap = client.snapshotOf(m);
-                      final pane = snap?.panes.where((p) => p.id == paneId).firstOrNull;
-                      final agent = snap?.agents.where((a) => a.paneId == paneId).firstOrNull;
-                      final ws = snap?.workspaces.where((w) => w.id == pane?.workspaceId).firstOrNull;
-                      final agentName = agent?.name.isNotEmpty == true ? agent!.name : '';
-                      final title = pane?.terminalTitle.isNotEmpty == true
-                          ? pane!.terminalTitle
-                          : agentName.isNotEmpty
-                              ? agentName
-                              : paneId;
-                      final subtitle = [if (ws != null) ws.displayName, client.nameOf(m)].join(' · ');
-
-                      return ListTile(
-                        leading: const Icon(Icons.notifications_off_outlined),
-                        title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        subtitle: subtitle.isNotEmpty ? Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis) : null,
-                        trailing: IconButton(
-                          tooltip: 'Unmute',
-                          icon: const Icon(Icons.notifications_outlined),
-                          onPressed: () {
-                            client.setMuted(paneId, false, m);
-                            if (client.muted.isEmpty) Navigator.pop(context);
-                          },
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final client = widget.client;
@@ -267,14 +186,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ],
             ],
-            // Muting shows in the agents' list too, so it's here with alerts off as well.
-            ListTile(
-              leading: const Icon(Icons.notifications_off_outlined),
-              title: const Text('Muted agents'),
-              subtitle: Text(client.muted.isEmpty ? 'None' : '${client.muted.length} muted'),
-              trailing: client.muted.isNotEmpty ? const Icon(Icons.chevron_right) : null,
-              onTap: client.muted.isNotEmpty ? () => _showMutedAgents(context, client) : null,
-            ),
             const Divider(),
             section('Terminal'),
             ListTile(

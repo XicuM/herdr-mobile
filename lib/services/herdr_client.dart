@@ -497,9 +497,7 @@ class HerdrClientService extends ChangeNotifier {
         _ => null,
       };
 
-  /// Panes that never raise an alert, as `machine/pane_id`.
-  Set<String> get muted => Set.unmodifiable(_muted);
-
+  /// Whether [paneId] on [machine] (or the active machine) never raises an alert.
   bool isMuted(String paneId, [String? machine]) => _muted.contains('${machine ?? this.machine}/$paneId');
 
   /// Silences, or unsilences, the alerts of [paneId] on [machine] (or the active machine).
@@ -507,14 +505,6 @@ class HerdrClientService extends ChangeNotifier {
     final key = '${machine ?? this.machine}/$paneId';
     _muted = on ? {..._muted, key} : ({..._muted}..remove(key));
     SharedPreferences.getInstance().then((p) => p.setStringList('muted_panes', _muted.toList()));
-    notifyListeners();
-  }
-
-  /// Unmutes all muted panes across all machines.
-  void unmuteAll() {
-    if (_muted.isEmpty) return;
-    _muted = {};
-    SharedPreferences.getInstance().then((p) => p.setStringList('muted_panes', []));
     notifyListeners();
   }
 

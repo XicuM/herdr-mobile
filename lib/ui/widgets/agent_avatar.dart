@@ -114,36 +114,6 @@ Future<Uint8List?> _renderIcon(String file) async {
 }
 
 
-/// A Material 3 avatar with the agent's logo.
-class AgentAvatar extends StatelessWidget {
-  final String name;
-  final double radius;
-
-  const AgentAvatar({super.key, required this.name, this.radius = 20});
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final lower = name.toLowerCase();
-    final logo = _logos.where((l) => l.$1.any(lower.contains)).firstOrNull;
-    final size = radius * 1.2;
-    return CircleAvatar(
-      radius: radius,
-      backgroundColor: scheme.surfaceContainerHighest,
-      child: switch (logo) {
-        null => Icon(Icons.terminal, size: size, color: scheme.onSurfaceVariant),
-        (_, final file) => SvgPicture.asset(
-            'assets/logos/$file',
-            width: size,
-            height: size,
-            // Claude's, Codex's, Amp's and Antigravity's marks keep their own colours.
-            colorFilter: _ownColours.contains(file) ? null : ColorFilter.mode(scheme.onSurface, BlendMode.srcIn),
-          ),
-      },
-    );
-  }
-}
-
 /// A compact icon widget for an agent logo, optionally tinted monochrome with [color].
 class AgentIcon extends StatelessWidget {
   final String name;
