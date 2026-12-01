@@ -504,6 +504,77 @@ void main() {
       expect(find.byType(TerminalScreen), findsOneWidget);
     });
 
+    testWidgets('The drawer nests worktrees under their repo and shows only unusual git', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      GitInfo git(String top, String repo, String? branch, {int ahead = 0, bool linked = false}) => (
+            top: top,
+            repo: '$repo/.git',
+            name: repo.split('/').last,
+            branch: branch,
+            ahead: ahead,
+            behind: 0,
+            linked: linked,
+          );
+      WorkspaceModel ws(String id, String label, [GitInfo? g]) =>
+          WorkspaceModel(id: id, number: 1, label: label, agentStatus: 'idle', git: g);
+      final client = HerdrClientService()
+        ..setMachines(['100.1.2.3:7788'], [])
+        ..switchMachine('100.1.2.3:7788')
+        ..setSnapshotForTesting(SessionSnapshot(workspaces: [
+          ws('w1', 'openpiton', git('/p/openpiton', '/p/openpiton', 'tmu_dev')),
+          ws('w2', 'smart-git', git('/p/smart-git', '/p/smart-git', 'main', ahead: 2)),
+          ws('w3', 'wide-noc', git('/w/wide-noc', '/p/openpiton', 'tmu_wide_noc', linked: true)),
+        ], tabs: [], panes: [], agents: []))
+        ..setConnectedForTesting('100.1.2.3:7788', true);
+      await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: client)));
+      await tester.tap(find.byTooltip('Workspaces'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      // The worktree comes right after its repo, before the space that was between them.
+      double y(String text) => tester.getTopLeft(find.text(text)).dy;
+      expect(y('openpiton') < y('wide-noc') && y('wide-noc') < y('smart-git'), isTrue);
+      expect(find.text('tmu_dev'), findsOneWidget);
+      expect(find.text('tmu_wide_noc'), findsOneWidget);
+      expect(find.textContaining('main', findRichText: true), findsOneWidget); // main too, with its ↑2
+
+      // Only a repo with worktrees has the arrow, which hides them and shows them again.
+      expect(find.byTooltip('Hide worktrees'), findsOneWidget);
+      await tester.tap(find.byTooltip('Hide worktrees'));
+      await tester.pump();
+      expect(find.text('wide-noc'), findsNothing);
+      await tester.tap(find.byTooltip('Show worktrees'));
+      await tester.pump();
+      expect(find.text('wide-noc'), findsOneWidget);
+
+      // The machine's own arrow hides all its spaces.
+      await tester.tap(find.byTooltip('Hide spaces'));
+      await tester.pump();
+      expect(find.text('openpiton'), findsNothing);
+      await tester.tap(find.byTooltip('Show spaces'));
+      await tester.pump();
+      expect(find.text('openpiton'), findsOneWidget);
+      expect(find.textContaining('2', findRichText: true), findsWidgets);
+
+      // A worktree's menu can remove it; a main checkout's can't.
+      Future<void> rightClick(String text) async {
+        final g = await tester.startGesture(tester.getCenter(find.text(text)),
+            kind: PointerDeviceKind.mouse, buttons: kSecondaryMouseButton);
+        await g.up();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+      }
+
+      await rightClick('wide-noc');
+      expect(find.text('New worktree'), findsOneWidget);
+      expect(find.text('Remove worktree'), findsOneWidget);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pump(const Duration(seconds: 1));
+      await rightClick('openpiton');
+      expect(find.text('Open worktree'), findsOneWidget);
+      expect(find.text('Remove worktree'), findsNothing);
+    });
+
     testWidgets("The terminal's header opens the workspaces panel over it, switching pane in place",
         (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
@@ -522,14 +593,14 @@ void main() {
       // The workspace's name, with its branch under it, opens the panel; the terminal stays.
       await tester.tap(find.text('backend'));
       await settle();
-      expect(find.text('Workspaces'), findsOneWidget);
+      expect(find.text('Spaces'), findsOneWidget);
       expect(find.byType(TerminalScreen), findsOneWidget);
 
       // Picking another workspace switches this terminal to it, closing only the panel.
       await tester.tap(find.descendant(of: find.byType(WorkspaceList), matching: find.text('frontend')));
       await settle();
       expect(client.selectedPaneId, 'w2:p4');
-      expect(find.text('Workspaces'), findsNothing);
+      expect(find.text('Spaces'), findsNothing);
       expect(find.byType(TerminalScreen), findsOneWidget);
     });
 

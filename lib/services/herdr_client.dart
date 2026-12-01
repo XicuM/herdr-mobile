@@ -60,6 +60,15 @@ class _Conn {
   /// The agents the Herdr app's new-tab menu offers, by machine there (`""` for this one, else its name),
   /// as its `new-menu` mod last found them in `shared.json`; roots only.
   Map known = const {};
+
+  /// Each space's colour by its id (`ansi6`, or `#rrggbb`), as the Herdr app's spaces sidebar keeps it in
+  /// `shared.json` (`space.colors`), its machines' spaces included; roots only.
+  Map colors = const {};
+
+  /// Each space's folder's checkout, by folder (null: not in git, or git couldn't be asked), and the
+  /// folders being asked about now.
+  final git = <String, GitInfo?>{};
+  final asking = <String>{};
 }
 
 /// Every saved machine keeps its own connection, so several can be connected at once; each can be
@@ -367,6 +376,19 @@ class HerdrClientService extends ChangeNotifier {
   void setConnectedForTesting(String m, bool connected) {
     (_conns[m] ??= _Conn()).connected = connected;
     notifyListeners();
+  }
+
+  /// Connects [m] over [link] as a dial would once it's open: this computer's herdr-core in a live test.
+  @visibleForTesting
+  Future<void> connectForTesting(String m, HcLink link) async {
+    final c = (_conns[m] ??= _Conn())
+      ..link = link
+      ..connected = true;
+    _reset(m, (await link.subscribe((n) => _onNotification(m, n)))['terminals']);
+    await _discover(m);
+    await _fetchLayouts(m);
+    await _fetchUsage(m);
+    c.dialing = false;
   }
 
   @visibleForTesting
@@ -892,20 +914,84 @@ class HerdrClientService extends ChangeNotifier {
       }
       final own = panes.sublist(from);
       final first = own.isEmpty ? null : live[own.first.id];
+      final folder = '${(first?['foreground'] as Map?)?['cwd'] ?? first?['cwd'] ?? space['folder'] ?? ''}';
       workspaces.add(WorkspaceModel(
         id: space['id'],
         number: i + 1,
         name: space['name'] as String? ?? '',
-        label: (space['name'] as String?)?.isNotEmpty == true
-            ? space['name']
-            : _placeName('${(first?['foreground'] as Map?)?['cwd'] ?? first?['cwd'] ?? space['folder'] ?? ''}'),
+        label: (space['name'] as String?)?.isNotEmpty == true ? space['name'] : _placeName(folder),
         agentStatus: worst(own),
+        folder: folder,
+        git: c.git[folder],
       ));
     }
     for (final address in live.keys) {
       if (!placed.contains(address) && live[address]!['status'] is Map) add(address, '', '');
     }
     _apply(m, SessionSnapshot(workspaces: workspaces, tabs: tabs, panes: panes, agents: agents));
+    // A space somewhere new: ask git there.
+    final unknown = {for (final w in workspaces) if (!c.git.containsKey(w.folder)) w.folder};
+    if (unknown.isNotEmpty && c.connected) _fetchGit(m, unknown);
+  }
+
+  /// Git in each folder given as an argument (home for an empty one): a line each, empty outside git, else
+  /// its top folder, git folder, branch and the commits ahead and behind its upstream, by tabs.
+  static const _gitScript = r'''
+for d; do
+  if cd "${d:-$HOME}" 2>/dev/null && top=$(git rev-parse --path-format=absolute --show-toplevel 2>/dev/null); then
+    printf '%s\t%s\t%s\t%s\n' "$top" "$(git rev-parse --path-format=absolute --git-common-dir)" \
+      "$(git symbolic-ref -q --short HEAD)" "$(git rev-list --left-right --count 'HEAD...@{upstream}' 2>/dev/null)"
+  else echo; fi
+done''';
+
+  /// Asks git about [folders] on [m], all in one run, and shows what it says.
+  Future<void> _fetchGit(String m, Iterable<String> folders) async {
+    final c = _conns[m];
+    final ask = folders.where((f) => !(c?.asking.contains(f) ?? true)).toList();
+    if (c == null || ask.isEmpty || linkOf(m) == null) return;
+    c.asking.addAll(ask);
+    try {
+      final lines = (await _exec(m, ['sh', '-c', _gitScript, 'sh', ...ask])).out.split('\n');
+      for (final (i, folder) in ask.indexed) {
+        final f = i < lines.length ? lines[i].split('\t') : const <String>[];
+        c.git[folder] = f.length < 3 || f[0].isEmpty
+            ? null
+            : (
+                top: f[0],
+                repo: f[1],
+                name: _repoName(f[1]),
+                branch: f[2].isEmpty ? null : f[2],
+                ahead: int.tryParse(f.elementAtOrNull(3) ?? '') ?? 0,
+                behind: int.tryParse(f.elementAtOrNull(4) ?? '') ?? 0,
+                linked: f[1] != '${f[0]}/.git',
+              );
+      }
+    } catch (e) {
+      // Asked again with the next refresh.
+      debugPrint('git on $m failed: $e');
+      for (final f in ask) {
+        c.git.putIfAbsent(f, () => null);
+      }
+    } finally {
+      c.asking.removeAll(ask);
+    }
+    _rebuild(m);
+  }
+
+  /// Asks git again about every connected machine's spaces: branches move and commits come outside the app.
+  void refreshGit() {
+    for (final m in _machines) {
+      final spaces = _conns[m]?.raw?.workspaces;
+      if (spaces != null && isConnected(m)) _fetchGit(m, {for (final w in spaces) w.folder});
+    }
+  }
+
+  /// A repo's name from its git folder: the folder holding `.git`, or a hidden bare repo
+  /// (`<project>/.bare`), else the bare repo's own name.
+  static String _repoName(String gitDir) {
+    final parts = gitDir.split('/').where((s) => s.isNotEmpty).toList();
+    if (parts.length > 1 && (parts.last == '.git' || parts.last == '.bare')) return parts[parts.length - 2];
+    return (parts.lastOrNull ?? '').replaceAll(RegExp(r'\.git$'), '');
   }
 
   /// Rereads [root]'s usage from the herdr-usage mod, if it has one there, and the agents its new-tab menu offers.
@@ -916,9 +1002,8 @@ class HerdrClientService extends ChangeNotifier {
       final res = await link.call('file.read', {'path': '.config/herdr-app/shared.json'}) as Map;
       final shared = jsonDecode(res['text']) as Map;
       if (shared['new-menu.agents'] case final Map known) _conns[root]!.known = known;
-      final usage = shared['herdr-usage.v1'];
-      if (usage is! Map) return;
-      _conns[root]!.usage = usage;
+      if (shared['space.colors'] case final Map colors) _conns[root]!.colors = colors;
+      if (shared['herdr-usage.v1'] case final Map usage) _conns[root]!.usage = usage;
       for (final m in [root, ..._machines.where((x) => parentOf(x) == root)]) {
         _rebuild(m);
       }
@@ -1196,6 +1281,7 @@ class HerdrClientService extends ChangeNotifier {
         for (final r in _machines.where((x) => parentOf(x) == null && isConnected(x))) {
           _fetchUsage(r);
         }
+        refreshGit();
       }
     });
   }
@@ -1605,22 +1691,16 @@ class HerdrClientService extends ChangeNotifier {
       };
     }
     try {
-      final link = _conns[root]?.link;
-      if (link == null) throw '${nameOf(root)} is not connected';
-      final Map res;
+      final ({int code, String out, String err}) res;
       try {
-        res = await link.call('machine.exec', {
-        'argv': ['herdr-app', 'do', command, jsonEncode(args)],
-        'timeout': 20,
-        }) as Map;
+        res = await _exec(root, ['herdr-app', 'do', command, jsonEncode(args)], timeout: 20);
       } on HcError catch (e) {
         // Run without a shell, a missing program fails to start rather than exiting 127.
         if (e.kind == 'spawn_failed') throw "Herdr isn't installed on ${nameOf(root)}";
         rethrow;
       }
-      final out = utf8.decode(base64.decode(res['stdout'] ?? ''), allowMalformed: true).trim();
-      final err = utf8.decode(base64.decode(res['stderr'] ?? ''), allowMalformed: true).trim();
-      if (res['code'] != 0) {
+      final (out, err) = (res.out.trim(), res.err.trim());
+      if (res.code != 0) {
         if (err.contains('no Herdr window')) throw 'open Herdr on ${nameOf(root)} to change its spaces';
         throw _parseError(out.isNotEmpty ? out : err);
       }
@@ -1636,6 +1716,21 @@ class HerdrClientService extends ChangeNotifier {
     }
   }
 
+  /// Runs [argv] (no shell) on [m], through the herdr-core of the machine the phone dials: its exit code and
+  /// what it wrote. Throws when it can't run.
+  Future<({int code, String out, String err})> _exec(String m, List<String> argv, {int timeout = 60}) async {
+    final root = parentOf(m) ?? m;
+    final link = _conns[root]?.link;
+    if (link == null) throw '${nameOf(root)} is not connected';
+    final res = await link.call('machine.exec', {
+      'argv': argv,
+      if (root != m) 'on': m.substring(m.lastIndexOf('/') + 1),
+      'timeout': timeout,
+    }) as Map;
+    String text(Object? b) => utf8.decode(base64.decode('${b ?? ''}'), allowMalformed: true);
+    return (code: res['code'] as int? ?? -1, out: text(res['stdout']), err: text(res['stderr']));
+  }
+
   String _parseError(dynamic e) {
     try {
       final text = e.toString();
@@ -1645,6 +1740,9 @@ class HerdrClientService extends ChangeNotifier {
     } catch (_) {}
     return e.toString();
   }
+
+  /// [m]'s space [id]'s colour in the Herdr app (`ansi6`, or `#rrggbb`), null before it has one.
+  String? spaceColorOf(String m, String id) => _conns[parentOf(m) ?? m]?.colors[id] as String?;
 
   /// The installed agents a new tab on [m] can start, in the Herdr app's order: `{key, name, run}`.
   List<Map> agentsOn(String m) {
@@ -1735,15 +1833,99 @@ class HerdrClientService extends ChangeNotifier {
     await _app('move tab', 'tab.move', {'id': tabId, 'index': to + 1});
   }
 
-  /// A new space on the active machine, in its home.
-  Future<void> createWorkspace() async {
+  /// A new space on the active machine, in [folder] or else its home.
+  Future<void> createWorkspace({String? folder}) async {
     final m = machine;
     _openCreated(
         m,
         await _app('create workspace', 'space.new', {
           'machine': parentOf(m) == null ? '' : m.substring(m.lastIndexOf('/') + 1),
+          if (folder != null) 'folder': folder,
           'focus': false,
         }));
+  }
+
+  /// A new worktree of [ws]'s repo on the active machine, on [branch] (made from [ws]'s HEAD when new), in
+  /// the Herdr app's worktree folder (its settings' `worktrees.directory`, `<repo>/<branch>` under it),
+  /// opened as a new space, as Herdr's worktree dialog does. False when it failed (reported).
+  Future<bool> createWorktree(WorkspaceModel ws, String branch) async {
+    final m = machine, git = ws.git;
+    if (git == null || branch.isEmpty) return false;
+    var dir = '~/.herdr/worktrees';
+    try {
+      final res = await linkOf(parentOf(m) ?? m)!.call('file.read', {'path': '.config/herdr-app/settings.json'}) as Map;
+      final set = (jsonDecode(res['text']) as Map)['worktrees']?['directory'];
+      if (set is String && set.trim().isNotEmpty) dir = set.trim();
+    } catch (_) {}
+    // Herdr's folder name for a branch: what isn't a letter, digit, `.`, `_` or `-` becomes `-`.
+    final slug = branch.replaceAll(RegExp(r'[^\p{L}\p{M}\p{N}._-]+', unicode: true), '-').replaceAll(RegExp(r'^-+|-+$'), '');
+    try {
+      final r = await _exec(m, [
+        'sh',
+        '-c',
+        r'''dir=$1; case $dir in "~") dir=$HOME;; "~/"*) dir=$HOME/${dir#"~/"};; esac
+path=$dir/$4/$5
+cd "$3" || exit
+if git show-ref --verify --quiet "refs/heads/$2"; then git worktree add "$path" "$2"; else git worktree add -b "$2" "$path" HEAD; fi >&2 && printf %s "$path"''',
+        'sh', dir, branch, git.top, git.name, slug.isEmpty ? 'branch' : slug,
+      ], timeout: 600);
+      if (r.code != 0) throw r.err.trim();
+      await createWorkspace(folder: r.out);
+      return true;
+    } catch (e) {
+      onError?.call('Could not create worktree: $e');
+      return false;
+    }
+  }
+
+  /// Every checkout of [ws]'s repo on the active machine (`git worktree list`), the main one first.
+  Future<List<({String path, String? branch})>> worktreesOf(WorkspaceModel ws) async {
+    final r = await _exec(machine, ['git', '-C', ws.git!.top, 'worktree', 'list', '--porcelain']);
+    if (r.code != 0) throw r.err.trim();
+    return [
+      for (final block in r.out.trim().split(RegExp(r'\n\n+')))
+        if (block.split('\n') case final lines when !lines.any((l) => l == 'bare' || l.startsWith('prunable')))
+          (
+            path: lines.first.substring('worktree '.length),
+            branch: lines.where((l) => l.startsWith('branch ')).firstOrNull?.substring(7).replaceFirst('refs/heads/', ''),
+          ),
+    ];
+  }
+
+  /// Shows the checkout at [path] on the active machine: the space already in it, else a new one there.
+  Future<void> openWorktree(String path) async {
+    final ws = snapshot?.workspaces.where((w) => w.git?.top == path).firstOrNull;
+    if (ws != null) {
+      selectWorkspace(ws.id);
+    } else {
+      await createWorkspace(folder: path);
+    }
+  }
+
+  /// Whether [ws]'s checkout has changes not committed (null: git couldn't say).
+  Future<bool?> hasChanges(WorkspaceModel ws) async {
+    try {
+      final r = await _exec(machine, ['git', '-C', ws.git!.top, 'status', '--porcelain']);
+      return r.code == 0 ? r.out.trim().isNotEmpty : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Removes [ws]'s linked worktree checkout, uncommitted changes and all (its branch stays), then closes
+  /// its space.
+  Future<void> removeWorktree(WorkspaceModel ws) async {
+    final m = machine, git = ws.git!;
+    final main = git.repo.endsWith('/.git') ? git.repo.substring(0, git.repo.length - 5) : git.repo;
+    try {
+      final r = await _exec(m, ['git', '-C', main, 'worktree', 'remove', '--force', git.top]);
+      if (r.code != 0) throw r.err.trim();
+    } catch (e) {
+      onError?.call('Could not remove worktree: $e');
+      return;
+    }
+    _conns[m]?.git.remove(ws.folder);
+    await deleteWorkspace(ws.id, on: m);
   }
 
   /// Closes a space and ends its terminals.

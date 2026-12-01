@@ -50,6 +50,11 @@ class SessionSnapshot {
   String titleOf(WorkspaceModel ws) => ws.displayName;
 }
 
+/// A space's checkout, as git says in its [WorkspaceModel.folder]: its top folder, its repo (the
+/// common git folder, the same for every worktree of it) and the repo's name, the branch (null when
+/// detached), the commits ahead of and behind its upstream, and whether it's a linked worktree.
+typedef GitInfo = ({String top, String repo, String name, String? branch, int ahead, int behind, bool linked});
+
 class WorkspaceModel {
   final String id;
   final int number;
@@ -60,6 +65,12 @@ class WorkspaceModel {
   final String? activeTabId;
   final String agentStatus;
 
+  /// Where it is now: its first terminal's folder, else where it was made (empty: its machine's home).
+  final String folder;
+
+  /// Its checkout, null outside git or before git has been asked.
+  final GitInfo? git;
+
   WorkspaceModel({
     required this.id,
     required this.number,
@@ -67,6 +78,8 @@ class WorkspaceModel {
     this.name = '',
     this.activeTabId,
     required this.agentStatus,
+    this.folder = '',
+    this.git,
   });
 
   String get displayName => label.isNotEmpty ? label : 'workspace $number';
