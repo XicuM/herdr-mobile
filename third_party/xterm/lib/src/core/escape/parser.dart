@@ -100,7 +100,12 @@ class EscapeParser {
     'E'.charCode: _escHandleNextLine,
     'H'.charCode: _escHandleTabSet,
     'M'.charCode: _escHandleReverseIndex,
-    // 'P'.charCode: _unsupportedHandler, // Sixel
+    // DCS, SOS, PM and APC strings are read to their end and dropped: unknown, their payload was printed, as
+    // Claude Code's kitty graphics query (`ESC _ Gi=31,…;AAAA ESC \`) was in its prompt.
+    'P'.charCode: _consumeOsc,
+    'X'.charCode: _consumeOsc,
+    '^'.charCode: _consumeOsc,
+    '_'.charCode: _consumeOsc,
     // 'c'.charCode: _unsupportedHandler,
     // '#'.charCode: _unsupportedHandler,
     '('.charCode: _escHandleDesignateCharset0, //  SCS - G0
@@ -226,8 +231,14 @@ class EscapeParser {
       _csi.prefix = null;
     }
 
+    _csi.subs.clear();
+
     var param = 0;
     var hasParam = false;
+    // The current param's subparameters, from its first colon (`4:3`, `38:2::r:g:b`). Without them the colon
+    // was dropped and its digits ran together: Claude Code's dotted underline `4:4` became 44, a blue
+    // background that stayed on.
+    List<int>? sub;
     while (true) {
       // The sequence isn't completed, just ignore it.
       if (_queue.isEmpty) {
@@ -236,8 +247,23 @@ class EscapeParser {
 
       final char = _queue.consume();
 
+      if (char == Ascii.colon) {
+        if (sub == null) {
+          _csi.params.add(param);
+          _csi.subs[_csi.params.length - 1] = sub = [];
+        } else {
+          sub.add(param);
+        }
+        hasParam = true;
+        param = 0;
+        continue;
+      }
+
       if (char == Ascii.semicolon) {
-        if (hasParam) {
+        if (sub != null) {
+          sub.add(param);
+          sub = null;
+        } else if (hasParam) {
           _csi.params.add(param);
         }
         param = 0;
@@ -257,7 +283,9 @@ class EscapeParser {
       }
 
       if (char >= Ascii.atSign && char <= Ascii.tilde) {
-        if (hasParam) {
+        if (sub != null) {
+          sub.add(param);
+        } else if (hasParam) {
           _csi.params.add(param);
         }
 
@@ -435,7 +463,12 @@ class EscapeParser {
           handler.setCursorItalic();
           continue;
         case 4:
-          handler.setCursorUnderline();
+          // `4:0` is no underline; `4:1`…`4:5` its styles (single, double, curly, dotted, dashed), drawn as one.
+          if (_csi.subs[i]?.firstOrNull == 0) {
+            handler.unsetCursorUnderline();
+          } else {
+            handler.setCursorUnderline();
+          }
           continue;
         case 5:
           handler.setCursorBlink();
@@ -500,6 +533,15 @@ class EscapeParser {
           handler.setForegroundColor16(NamedColor.white);
           continue;
         case 38:
+          // `38:2:r:g:b`, `38:2::r:g:b` (with a colour space) and `38:5:n`.
+          if (_csi.subs[i] case final sub?) {
+            if (sub.length >= 4 && sub[0] == 2) {
+              handler.setForegroundColorRgb(sub[sub.length - 3], sub[sub.length - 2], sub[sub.length - 1]);
+            } else if (sub.length >= 2 && sub[0] == 5) {
+              handler.setForegroundColor256(sub[1]);
+            }
+            continue;
+          }
           final mode = params[i + 1];
           switch (mode) {
             case 2:
@@ -545,6 +587,15 @@ class EscapeParser {
           handler.setBackgroundColor16(NamedColor.white);
           continue;
         case 48:
+          // `48:2:r:g:b`, `48:2::r:g:b` (with a colour space) and `48:5:n`.
+          if (_csi.subs[i] case final sub?) {
+            if (sub.length >= 4 && sub[0] == 2) {
+              handler.setBackgroundColorRgb(sub[sub.length - 3], sub[sub.length - 2], sub[sub.length - 1]);
+            } else if (sub.length >= 2 && sub[0] == 5) {
+              handler.setBackgroundColor256(sub[1]);
+            }
+            continue;
+          }
           final mode = params[i + 1];
           switch (mode) {
             case 2:
@@ -1138,6 +1189,9 @@ class _Csi {
   int? prefix;
 
   List<int> params;
+
+  /// Each param's colon subparameters, by its index in [params].
+  final subs = <int, List<int>>{};
 
   int finalByte;
   // final List<int> intermediates;

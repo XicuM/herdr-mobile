@@ -1,6 +1,10 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'dart:io' as dbg_io;
+
+void dbgLog(String m) => dbg_io.File('/tmp/claude-1000/s/586903357309/scratchpad/keys.log')
+    .writeAsStringSync('${DateTime.now().toIso8601String().substring(11)} $m\n', mode: dbg_io.FileMode.append); // DEBUG-LAG
 
 class CustomTextEdit extends StatefulWidget {
   CustomTextEdit({
@@ -134,6 +138,7 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   }
 
   KeyEventResult _onKeyEvent(FocusNode focusNode, KeyEvent event) {
+    dbgLog('key ${event.runtimeType} ${event.logicalKey.keyLabel} char=${event.character == null ? null : event.character!.codeUnits} composing=${_currentEditingState.composing} conn=$hasInputConnection'); // DEBUG-LAG
     if (_currentEditingState.composing.isCollapsed) {
       return widget.onKeyEvent(focusNode, event);
     }
@@ -152,6 +157,7 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   bool get _shouldCreateInputConnection => kIsWeb || !widget.readOnly;
 
   void _openInputConnection() {
+    dbgLog('open conn=$hasInputConnection'); // DEBUG-LAG
     if (!_shouldCreateInputConnection) {
       return;
     }
@@ -180,6 +186,7 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   }
 
   void _closeInputConnectionIfNeeded() {
+    dbgLog('close conn=$hasInputConnection'); // DEBUG-LAG
     if (_connection != null && _connection!.attached) {
       _connection!.close();
       _connection = null;
@@ -217,6 +224,7 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   // reported its text before the reset reached it and had it sent twice: "problem" became "prrobllem".
   @override
   void updateEditingValue(TextEditingValue value) {
+    dbgLog('ime text=${value.text.codeUnits} sel=${value.selection.baseOffset} composing=${value.composing} sent=${_sentText.codeUnits}'); // DEBUG-LAG
     _currentEditingState = value;
 
     // Get input after composing is done
@@ -264,6 +272,7 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
 
   @override
   void connectionClosed() {
+    dbgLog('connectionClosed'); // DEBUG-LAG
     // print('connectionClosed');
   }
 

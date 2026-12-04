@@ -2870,6 +2870,32 @@ void main() {
     expect(out.toString(), 'problems\x7f');
     focus.dispose();
   });
+  test('Colon subparameters in SGR are read as such, not run together', () {
+    // Claude Code underlines a path with `4:4` (dotted); read as 44 it was a blue background that stayed on,
+    // and every cell it then skipped with CSI G showed as a black hole in it.
+    final terminal = Terminal()..write('\x1b[4:4mpath\x1b[24m\x1b[39m, \x1b[38:2::1:2:3mx\x1b[48:5:9my\x1b[4:0mz');
+    final cell = CellData.empty();
+    final line = terminal.buffer.lines[0];
+    line.getCellData(0, cell);
+    expect(cell.flags & CellFlags.underline, isNot(0));
+    expect(cell.background, 0);
+    line.getCellData(4, cell);
+    expect(cell.flags & CellFlags.underline, 0);
+    expect(cell.background, 0);
+    line.getCellData(6, cell);
+    expect(cell.foreground, CellColor.rgb | 0x010203);
+    line.getCellData(7, cell);
+    expect(cell.background, CellColor.palette | 9);
+    line.getCellData(8, cell);
+    expect(cell.flags & CellFlags.underline, 0);
+  });
+  test('APC, DCS, SOS and PM strings are dropped, not printed', () {
+    // Claude Code asks for kitty graphics on start; its query showed in the prompt.
+    final terminal = Terminal()
+      ..write('a\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\b\x1bP+q544e\x1b\\c\x1bXs\x07d\x1b^p')
+      ..write('m\x1b\\e');
+    expect(terminal.buffer.lines[0].toString().trimRight(), 'abcde');
+  });
 }
 
 class _RecordingClient extends HerdrClientService {
