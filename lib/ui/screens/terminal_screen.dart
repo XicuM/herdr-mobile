@@ -117,15 +117,6 @@ class _TerminalScreenState extends State<TerminalScreen> {
   // paint their own over the default. The message bar and the current tab take it, joining the terminal.
   // Null while it's the default: the scheme's surface, like the rest of the app.
   static const _defaultTheme = TerminalThemes.defaultTheme;
-
-  // Find in the terminal (its top bar's search, or Ctrl+Shift+F as Herdr's): its query, null while closed.
-  // Every match in the scrollback is marked, and the pane holds still meanwhile, as for a selection.
-  String? _find;
-  final _findText = TextEditingController();
-  final _findFocus = FocusNode();
-  var _hits = <TerminalHighlight>[];
-  TerminalHighlight? _current;
-  var _hit = 0;
   static final _palette = PaletteBuilder(_defaultTheme).build();
   Color? _background;
 
@@ -144,23 +135,9 @@ class _TerminalScreenState extends State<TerminalScreen> {
 
     _message.addListener(_onMessageChanged);
     _messageFocus.onKeyEvent = _onMessageKeyEvent;
-    // In the find box Escape closes it, Enter goes to the match before (older) and Shift+Enter the one after.
-    _findFocus.onKeyEvent = (node, event) {
-      if (event is! KeyDownEvent) return KeyEventResult.ignored;
-      if (event.logicalKey == LogicalKeyboardKey.escape) {
-        _closeFind();
-        return KeyEventResult.handled;
-      }
-      if (event.logicalKey == LogicalKeyboardKey.enter || event.logicalKey == LogicalKeyboardKey.numpadEnter) {
-        _go(_hit + (HardwareKeyboard.instance.isShiftPressed ? 1 : -1));
-        return KeyEventResult.handled;
-      }
-      return KeyEventResult.ignored;
-    };
-    // Shows the Copy button and handles while text is selected, and holds the pane still meanwhile, as
-    // while finding.
+    // Shows the Copy button and handles while text is selected, and holds the pane still meanwhile.
     _controller.addListener(() {
-      _ptyChannel?.hold = _controller.selection != null || _find != null;
+      _ptyChannel?.hold = _controller.selection != null;
       setState(() {});
     });
     widget.client.addListener(_onClientUpdate);
@@ -380,10 +357,6 @@ class _TerminalScreenState extends State<TerminalScreen> {
     final isShift = HardwareKeyboard.instance.isShiftPressed;
     final isCtrl = HardwareKeyboard.instance.isControlPressed;
 
-    if (isCtrl && isShift && !isAlt && key == LogicalKeyboardKey.keyF) {
-      if (event is KeyDownEvent) _openFind();
-      return true;
-    }
     if (isAlt && !isCtrl) {
       if (_scaffold.currentState?.isDrawerOpen == true) {
         if (key == LogicalKeyboardKey.arrowUp ||
@@ -1279,97 +1252,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
   /// Back to the bottom of the terminal's scrollback. Input goes through here, so it also lets go of a
   /// selection, whose hold would hide what the input does.
   void _toLive() {
-    _closeFind();
     if (_controller.selection != null) _controller.clearSelection();
     if (_termScroll.hasClients) _termScroll.jumpTo(_termScroll.position.maxScrollExtent);
-  }
-
-  void _openFind() {
-    if (_find == null) {
-      setState(() => _find = '');
-      _findText.clear();
-      _ptyChannel?.hold = true;
-    }
-    WidgetsBinding.instance.addPostFrameCallback((_) => _findFocus.requestFocus());
-  }
-
-  void _closeFind() {
-    if (_find == null) return;
-    _unmark();
-    _find = null;
-    _ptyChannel?.hold = _controller.selection != null;
-    if (mounted) setState(() {});
-  }
-
-  void _unmark() {
-    for (final h in [..._hits, if (_current != null) _current!]) {
-      h
-        ..dispose()
-        ..p1.dispose()
-        ..p2.dispose();
-    }
-    _hits = [];
-    _current = null;
-  }
-
-  /// Marks every match of [query], in any case, in the scrollback and on screen, and goes to the last: the
-  /// newest. A row is read cell by cell, so a match's place is its cells', wide characters and blanks included.
-  void _search(String query) {
-    _unmark();
-    _find = query;
-    final q = query.toLowerCase();
-    final lines = _terminal.buffer.lines;
-    for (var y = 0; q.isNotEmpty && y < lines.length; y++) {
-      final line = lines[y];
-      final text = StringBuffer();
-      final cols = <int>[];
-      for (var x = 0; x < line.length; x++) {
-        final cp = line.getCodePoint(x);
-        if (cp == 0 && x > 0 && line.getWidth(x - 1) == 2) continue; // a wide character's second cell
-        final ch = String.fromCharCode(cp == 0 ? 0x20 : cp);
-        final lower = ch.toLowerCase();
-        final unit = lower.length == ch.length ? lower : ch; // one whose lower case is longer stays as it is
-        text.write(unit);
-        cols.addAll(List.filled(unit.length, x));
-      }
-      final row = text.toString();
-      for (var i = row.indexOf(q); i >= 0; i = row.indexOf(q, i + q.length)) {
-        final last = cols[i + q.length - 1];
-        _hits.add(_controller.highlight(
-          p1: line.createAnchor(cols[i]),
-          p2: line.createAnchor(last + math.max(1, line.getWidth(last))),
-          color: _defaultTheme.searchHitBackground.withAlpha(0x66),
-        ));
-      }
-    }
-    _go(_hits.length - 1);
-  }
-
-  /// Goes to match [i], wrapping around: marked as the current one, in the middle of the view.
-  void _go(int i) {
-    _current
-      ?..dispose()
-      ..p1.dispose()
-      ..p2.dispose();
-    _current = null;
-    if (_hits.isNotEmpty) {
-      _hit = (i % _hits.length + _hits.length) % _hits.length;
-      if (_hits[_hit].range case final range?) {
-        final line = _terminal.buffer.lines[range.begin.y];
-        _current = _controller.highlight(
-          p1: line.createAnchor(range.begin.x),
-          p2: line.createAnchor(range.end.x),
-          color: _defaultTheme.searchHitBackgroundCurrent.withAlpha(0x99),
-        );
-        final render = _view.currentState?.renderTerminal;
-        if (render != null && _termScroll.hasClients) {
-          final p = _termScroll.position;
-          _termScroll.jumpTo(
-              (range.begin.y * render.lineHeight - p.viewportDimension / 2).clamp(0.0, p.maxScrollExtent));
-        }
-      }
-    }
-    setState(() {});
   }
 
   /// To the top of the terminal's scrollback.
@@ -1883,13 +1767,11 @@ class _TerminalScreenState extends State<TerminalScreen> {
         client.isDisconnected ||
         (state != null && state != AppLifecycleState.resumed && state != AppLifecycleState.inactive)) {
       // Machine switched, disconnected, or app in background: detach
-      _closeFind();
       pty?.dispose();
       _ptyChannel = null;
       return;
     }
     if (pty != null && pty.paneId == paneId && pty.machine == client.machine) return;
-    _closeFind();
     pty?.dispose();
     if (_controller.selection != null) _controller.clearSelection(); // the old pane's text
     final m = client.machine;
@@ -1933,8 +1815,6 @@ class _TerminalScreenState extends State<TerminalScreen> {
     _message.removeListener(_onMessageChanged);
     _tabScroll.dispose();
     _messageFocus.dispose();
-    _findText.dispose();
-    _findFocus.dispose();
     _termFocus.dispose();
     _lifecycle.dispose();
     widget.client.removeListener(_onClientUpdate);
@@ -1999,10 +1879,9 @@ class _TerminalScreenState extends State<TerminalScreen> {
     final title = workspace == null ? 'workspace' : snapshot?.titleOf(workspace) ?? workspace.displayName;
 
     return PopScope(
-      canPop: !_showingHistory && _find == null,
+      canPop: !_showingHistory,
       onPopInvokedWithResult: (didPop, _) {
-        // System back closes the find, or the history search, first, restoring the box's text.
-        if (!didPop && _find != null) return _closeFind();
+        // System back closes the history search first, restoring the box's text.
         if (!didPop && _showingHistory) _closeHistory();
       },
       child: Scaffold(
@@ -2017,28 +1896,15 @@ class _TerminalScreenState extends State<TerminalScreen> {
       appBar: AppBar(
         // The workspaces drawer would otherwise take the implied back button's place.
         automaticallyImplyLeading: false,
-        leading: _find != null
-            ? IconButton(icon: const Icon(Icons.arrow_back), tooltip: 'Close find', onPressed: _closeFind)
-            : !widget.embedded && Navigator.canPop(context)
-                ? const BackButton()
-                : null,
+        leading: !widget.embedded && Navigator.canPop(context) ? const BackButton() : null,
         // Beside the back button; embedded, with none, the usual inset from the agents.
         titleSpacing: widget.embedded ? NavigationToolbar.kMiddleSpacing : 0,
         // The terminal isn't content scrolling under the bar: keep the bar's colour when it scrolls.
         notificationPredicate: (_) => false,
         // A step above the terminal's surface, so the current tab stands out joined to the terminal.
         backgroundColor: scheme.surfaceContainerHigh,
-        // The workspace's name and git: tapping it opens the workspaces panel. While finding, the find box,
-        // in the same bar so the terminal keeps its size.
-        title: _find != null
-            ? TextField(
-                controller: _findText,
-                focusNode: _findFocus,
-                decoration: const InputDecoration.collapsed(hintText: 'Find in terminal'),
-                textInputAction: TextInputAction.search,
-                onChanged: _search,
-              )
-            : Tooltip(
+        // The workspace's name and git: tapping it opens the workspaces panel.
+        title: Tooltip(
           message: 'Open workspaces',
           child: InkWell(
             onTap: _openWorkspaces,
@@ -2064,23 +1930,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
             ),
           ),
         ),
-        actions: _find != null
-            ? [
-                if (_find!.isNotEmpty)
-                  Text(_hits.isEmpty ? 'No matches' : '${_hit + 1} of ${_hits.length}',
-                      style: Theme.of(context).textTheme.labelLarge?.copyWith(color: scheme.onSurfaceVariant)),
-                IconButton(
-                  icon: const Icon(Icons.keyboard_arrow_up),
-                  tooltip: 'Previous match',
-                  onPressed: _hits.isEmpty ? null : () => _go(_hit - 1),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.keyboard_arrow_down),
-                  tooltip: 'Next match',
-                  onPressed: _hits.isEmpty ? null : () => _go(_hit + 1),
-                ),
-              ]
-            : [
+        actions: [
           // The agent's usage; a plain shell has none.
           if (currentAgent != null)
             Builder(
@@ -2091,8 +1941,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
                     ? ((1.0 - currentUsage!.highestPercent!).clamp(0.0, 1.0) * 100).round()
                     : null;
                 return Padding(
-                  // The find button's own padding is the gap that follows.
-                  padding: EdgeInsets.zero,
+                  // The Changes button's own padding is the gap when it follows.
+                  padding: EdgeInsets.only(right: workspace?.git != null ? 0 : 8),
                   child: Tooltip(
                     message: 'Usage and quotas',
                     child: Material(
@@ -2129,11 +1979,6 @@ class _TerminalScreenState extends State<TerminalScreen> {
                 );
               },
             ),
-          IconButton(
-            icon: const Icon(Icons.search),
-            tooltip: 'Find in terminal',
-            onPressed: _openFind,
-          ),
           // What the space's checkout changed; a space outside git has nothing to show. Right of
           // the usage, the bar's last action.
           if (workspace?.git != null)

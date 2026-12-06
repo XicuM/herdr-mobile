@@ -11,7 +11,6 @@ const changelog = <(String, List<String>)>[
     [
       'Pin agents to the top and mark them read or unread; the desktop sees the same. Long-press an agent for these, and pick what each swipe does in Settings.',
       'Helpers list under the agent that started them, and fold away under a row that counts them.',
-      'Find in a terminal with its search button.',
       'Tap a file path in a terminal to read the file at that line, or a terminal\'s address (t7) to go to it.',
       'Rename tabs, and panes in a split, from a tab\'s menu.',
       'See a space\'s uncommitted changes from the terminal, and make spaces and tabs without the Herdr desktop app.',
