@@ -1874,67 +1874,70 @@ void main() {
       expect(client.fontSize, equals(14.0));
     });
 
-    test('AgentUsage and UsageLimit parse correctly from JSON', () {
-      final json = {
-        'version': '0.9.3',
-        'protocol': 22,
-        'workspaces': [],
-        'tabs': [],
-        'panes': [],
-        'agents': [
-          {
-            'name': 'claude',
-            'pane_id': 'w1:p1',
-            'agent_status': 'working',
-            'usage': {
-              'tier_label': 'Team',
-              'limits': [
-                {'label': 'Session (5-hour)', 'percent': 0.52, 'resets_at': '2026-10-07T17:39:59Z'},
-                {'label': 'Weekly (7-day)', 'percent': 0.47, 'resets_at': '2026-10-13T07:59:59Z'},
-              ],
-              'today_tokens': 105691105,
-              'today_prompts': 645,
-            }
-          }
-        ],
-      };
+    test('AgentUsage reads a herdr-usage.v1 entry', () {
+      final now = DateTime.now();
+      final agent = AgentModel.fromJson({
+        'name': 'claude',
+        'pane_id': 't1',
+        'usage': {
+          'at': now.millisecondsSinceEpoch,
+          'limitsAt': now.millisecondsSinceEpoch,
+          'usage': {
+            'tier_label': 'Team',
+            'limits': [
+              {'label': 'Session (5-hour)', 'percent': 0.52, 'resets_at': now.add(const Duration(hours: 2)).toIso8601String()},
+              {'label': 'Weekly (7-day)', 'percent': 0.47, 'resets_at': now.add(const Duration(days: 3)).toIso8601String()},
+              // Not the headline: a passed window, extra usage, a balance.
+              {'label': 'Weekly · Opus', 'percent': 0.99, 'resets_at': now.subtract(const Duration(hours: 1)).toIso8601String()},
+              {'label': 'Extra usage', 'percent': 0.95, 'detail': r'$47.50 of $50.00', 'bar': false},
+              {'label': 'Balance', 'percent': 0, 'title': r'$12.34'},
+            ],
+            'today_tokens': 105691105,
+            'today_prompts': 645,
+            'reset_note': '1 limit reset available',
+          },
+        },
+      });
+      final usage = agent.usage!;
+      expect(usage.tierLabel, equals('Team'));
+      expect(usage.limits.length, equals(5));
+      expect(usage.highestPercent, equals(0.52));
+      expect(usage.limits[0].elapsed, closeTo(0.6, 0.01));
+      expect(usage.limits[2].expired, isTrue);
+      expect(usage.limits[3].detail, equals(r'$47.50 of $50.00'));
+      expect(usage.limits[4].title, equals(r'$12.34'));
+      expect(usage.todayTokens, equals(105691105));
+      expect(usage.todayPrompts, equals(645));
+      expect(usage.resetNote, equals('1 limit reset available'));
+      expect(usage.stale, isFalse);
 
-      final snapshot = SessionSnapshot.fromJson(json);
-      final agent = snapshot.agents.first;
-      expect(agent.usage, isNotNull);
-      expect(agent.usage!.tierLabel, equals('Team'));
-      expect(agent.usage!.limits.length, equals(2));
-      expect(agent.usage!.limits.first.label, equals('Session (5-hour)'));
-      expect(agent.usage!.limits.first.percent, equals(0.52));
-      expect(agent.usage!.highestPercent, equals(0.52));
-      expect(agent.usage!.todayTokens, equals(105691105));
-      expect(agent.usage!.todayPrompts, equals(645));
+      // A failed read keeps its last good numbers, dimmed; so does one over 15 minutes old.
+      expect(AgentUsage.fromJson({'failed': true, 'usage': {}}).stale, isTrue);
+      final old = DateTime.now().subtract(const Duration(minutes: 20)).millisecondsSinceEpoch;
+      expect(AgentUsage.fromJson({'at': old, 'usage': {}}).stale, isTrue);
     });
 
-    test('AgentUsage headline ignores secondary Claude/GPT tiers', () {
+    test('AgentUsage headline ignores only limits marked secondary', () {
       final usage = AgentUsage.fromJson({
-        'tier_label': 'Gemini 3.7 Flash',
-        'limits': [
-          {'label': 'Session (5-hour)', 'percent': 0.4, 'primary': true},
-          {'label': 'Weekly (7-day)', 'percent': 0.3, 'primary': true},
-          {'label': 'Claude Models Session', 'percent': 1.0, 'primary': false},
-          {'label': 'GPT Models Weekly', 'percent': 1.0, 'primary': false},
-        ],
+        'usage': {
+          'limits': [
+            {'label': 'Session (5-hour)', 'percent': 0.4, 'primary': true},
+            {'label': 'Claude Models Session', 'percent': 1.0, 'primary': false},
+          ],
+        },
       });
-      expect(usage.limits.length, equals(4));
       expect(usage.highestPercent, equals(0.4));
 
-      // Old bridges send no `primary` flag: infer it from the label.
-      final legacy = AgentUsage.fromJson({
-        'tier_label': 'Gemini 3.7 Flash',
-        'limits': [
-          {'label': 'Session (5-hour)', 'percent': 0.4},
-          {'label': 'Claude Models Session', 'percent': 1.0},
-        ],
+      // Codex's per-model windows name their model, and still count.
+      final codex = AgentUsage.fromJson({
+        'usage': {
+          'limits': [
+            {'label': '5-hour window', 'percent': 0.2},
+            {'label': 'Weekly · gpt-5-codex', 'percent': 0.7},
+          ],
+        },
       });
-      expect(legacy.limits[0].isPrimary, isTrue);
-      expect(legacy.limits[1].isPrimary, isFalse);
-      expect(legacy.highestPercent, equals(0.4));
+      expect(codex.highestPercent, equals(0.7));
     });
 
     testWidgets('TerminalScreen message box has quota bolt button that opens usage sheet', (tester) async {
@@ -1959,10 +1962,14 @@ void main() {
             'name': 'claude',
             'pane_id': 'w1:p1',
             'agent_status': 'working',
-            'usage': {
+            'usage': {'usage': {
               'tier_label': 'Team Plan',
               'limits': [
-                {'label': 'Session (5-hour)', 'percent': 0.85, 'resets_at': '2026-10-07T18:00:00Z'},
+                {
+                  'label': 'Session (5-hour)',
+                  'percent': 0.85,
+                  'resets_at': DateTime.now().add(const Duration(hours: 2)).toIso8601String(),
+                },
                 {
                   'label': 'Weekly (7-day)',
                   'percent': 0.47,
@@ -1976,7 +1983,7 @@ void main() {
               ],
               'today_tokens': 50000,
               'today_prompts': 10,
-            }
+            }}
           }
         ],
       });
@@ -2004,9 +2011,8 @@ void main() {
       expect(find.text('Resets in 3d 23h'), findsOneWidget);
       expect(find.text('Resets in 4d 0h'), findsOneWidget);
       expect(find.text('15% left'), findsOneWidget);
-      expect(find.text('85% used'), findsOneWidget);
-      expect(find.text('50.0k'), findsOneWidget);
-      expect(find.text('10'), findsOneWidget);
+      expect(find.text('85% used · ahead of pace'), findsOneWidget);
+      expect(find.text('Today: 50.0k tokens · 10 prompts'), findsOneWidget);
     });
 
     testWidgets('The history button left of the message box opens recent messages', (tester) async {

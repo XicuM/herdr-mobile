@@ -975,7 +975,7 @@ class HerdrClientService extends ChangeNotifier {
         final name = app.split('-').first;
         agents.add(AgentModel.fromJson({
           'agent': name,
-          'usage': _conns[parentOf(m) ?? m]?.usage[name]?['usage'],
+          'usage': _conns[parentOf(m) ?? m]?.usage[_providerOf(app) ?? _providerOf(fg?['name'])],
           'pane_id': address,
           'status': _statusOf(t),
           'completion_seq': t['turn'],
@@ -1104,6 +1104,21 @@ done''';
     final parts = gitDir.split('/').where((s) => s.isNotEmpty).toList();
     if (parts.length > 1 && (parts.last == '.git' || parts.last == '.bare')) return parts[parts.length - 2];
     return (parts.lastOrNull ?? '').replaceAll(RegExp(r'\.git$'), '');
+  }
+
+  /// The account an agent's usage is kept under in `herdr-usage.v1`, from its app or program: the mod's `providerOf`.
+  static String? _providerOf(Object? name) {
+    final n = '${name ?? ''}'.toLowerCase();
+    if (n.contains('claude') || n.contains('anthropic')) return 'claude';
+    if (n.contains('codex') || n.contains('openai') || n.contains('gpt')) return 'codex';
+    if (n == 'agy' || n.contains('antigravity') || n.contains('gemini')) return 'antigravity';
+    for (final p in ['grok', 'opencode', 'copilot', 'cursor', 'openrouter', 'deepseek']) {
+      if (n.contains(p)) return p;
+    }
+    if (n.contains('github')) return 'copilot';
+    if (n == 'pi' || n.startsWith('pi-')) return 'pi';
+    if (n == 'amp' || n.startsWith('amp-')) return 'amp';
+    return null;
   }
 
   /// Rereads [root]'s usage from the herdr-usage mod, if it has one there, and the agents its new-tab menu offers.

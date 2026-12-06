@@ -166,7 +166,7 @@ class AgentModel {
   /// Bumped by herdr each time the agent's status changes.
   final int? stateChangeSeq;
 
-  /// Optional subscription usage and rate limits attached by the bridge.
+  /// Its account's usage, from the herdr-usage mod on its machine, if it has one.
   final AgentUsage? usage;
 
   /// Pinned to the top of the list, on every Herdr client (`herdr.pinned`).
@@ -194,45 +194,77 @@ class AgentModel {
       status: json['status'] ?? json['agent_status'] ?? 'unknown',
       completionSeq: json['completion_seq'],
       stateChangeSeq: json['state_change_seq'],
-      usage: json['usage'] is Map<String, dynamic> ? AgentUsage.fromJson(json['usage'] as Map<String, dynamic>) : null,
+      usage: json['usage'] is Map ? AgentUsage.fromJson(json['usage']) : null,
       pinned: json['pinned'] == true,
       parent: json['parent'] as String?,
     );
   }
 }
 
+/// An account's usage as the herdr-usage mod keeps it in `shared.json` (`herdr-usage.v1`), by its rules.
 class AgentUsage {
   final String? tierLabel;
   final List<UsageLimit> limits;
   final int? todayTokens;
   final int? todayPrompts;
+  final double? todayCost;
+  final int? weekTokens;
+  final int? weekPrompts;
+  final double? weekCost;
+  final double? monthCost;
+
+  /// "1 limit reset available · expires 22 Oct", when Claude or Codex offers one.
+  final String? resetNote;
+
+  /// When its numbers were read (its limits', when a read lost them), in ms since the epoch.
+  final int? readAt;
+
+  /// The last read failed, so these are the last good numbers.
+  final bool failed;
 
   AgentUsage({
     this.tierLabel,
     this.limits = const [],
     this.todayTokens,
     this.todayPrompts,
+    this.todayCost,
+    this.weekTokens,
+    this.weekPrompts,
+    this.weekCost,
+    this.monthCost,
+    this.resetNote,
+    this.readAt,
+    this.failed = false,
   });
 
-  /// The highest utilization percentage among the primary (Gemini) limits, or
-  /// null if no limits. Secondary tiers (Claude/GPT sharing the Antigravity
-  /// plan) are still listed in the usage sheet but never drive this number;
-  /// when nothing is tagged primary (older bridges), all limits count.
+  /// Dimmed, as the mod's: a failed read, or one over 15 minutes old.
+  bool get stale =>
+      failed || (readAt != null && DateTime.now().millisecondsSinceEpoch - readAt! >= 15 * 60000);
+
+  /// The highest share used among the headline limits, or null. Antigravity's Claude/GPT tiers, extra usage,
+  /// credits and balances aren't the headline, and a window whose reset has passed isn't a reading.
   double? get highestPercent {
-    if (limits.isEmpty) return null;
-    final primary = limits.where((l) => l.isPrimary).toList();
-    final counted = primary.isNotEmpty ? primary : limits;
-    return counted.map((l) => l.percent).reduce((a, b) => a > b ? a : b);
+    final counted = limits.where((l) => l.isPrimary && l.onBar && l.title == null && !l.expired);
+    return counted.isEmpty ? null : counted.map((l) => l.percent).reduce((a, b) => a > b ? a : b);
   }
 
-  factory AgentUsage.fromJson(Map<String, dynamic> json) {
+  /// A `herdr-usage.v1` entry: `{at, usage, limitsAt, failed}`.
+  factory AgentUsage.fromJson(Map json) {
+    final u = json['usage'] as Map? ?? const {};
+    double? money(Object? v) => v is num && v > 0 ? v.toDouble() : null;
     return AgentUsage(
-      tierLabel: json['tier_label'] ?? json['tierLabel'],
-      limits: (json['limits'] as List<dynamic>? ?? [])
-          .map((e) => UsageLimit.fromJson(e as Map<String, dynamic>))
-          .toList(),
-      todayTokens: json['today_tokens'] ?? json['todayTotalTokens'],
-      todayPrompts: json['today_prompts'] ?? json['todayPrompts'],
+      tierLabel: u['tier_label'],
+      limits: [for (final l in u['limits'] as List? ?? const []) if (l is Map && l['percent'] is num) UsageLimit.fromJson(l)],
+      todayTokens: u['today_tokens'],
+      todayPrompts: u['today_prompts'],
+      todayCost: money(u['today_cost']),
+      weekTokens: u['week_tokens'],
+      weekPrompts: u['week_prompts'],
+      weekCost: money(u['week_cost']),
+      monthCost: money(u['month_cost']),
+      resetNote: u['reset_note'],
+      readAt: (json['limitsAt'] ?? json['at']) as int?,
+      failed: json['failed'] == true,
     );
   }
 }
@@ -242,35 +274,60 @@ class UsageLimit {
   final double percent;
   final String? resetsAt;
 
-  /// False for non-Gemini Antigravity tiers (Claude/GPT): shown in the usage
-  /// sheet but excluded from [AgentUsage.highestPercent].
+  /// False for Antigravity's Claude/GPT tiers: shown, but not the headline.
   final bool isPrimary;
+
+  /// False for extra usage and credits: shown in the sheet, but not the headline.
+  final bool onBar;
+
+  /// What it shows in place of a share, for a balance (`$12.34`).
+  final String? title;
+
+  /// "$3.10 of $50", "120 of 300".
+  final String? detail;
+
+  /// The window's length, when known.
+  final Duration? window;
 
   UsageLimit({
     required this.label,
     required this.percent,
     this.resetsAt,
     this.isPrimary = true,
+    this.onBar = true,
+    this.title,
+    this.detail,
+    this.window,
   });
 
-  /// Labels of the secondary tiers sharing an Antigravity plan. Kept in sync
-  /// with the bridge's `antigravity_is_secondary` for limits from old bridges
-  /// that carry no `primary` flag.
-  static bool isPrimaryLabel(String label) {
-    final lower = label.toLowerCase();
-    return !['claude', 'anthropic', 'gpt', 'openai', 'codex'].any(lower.contains);
+  DateTime? get _resets => resetsAt == null ? null : DateTime.tryParse(resetsAt!);
+
+  /// Its reset has passed: unknown until the next reading, never a guessed 0%.
+  bool get expired => _resets?.isBefore(DateTime.now()) ?? false;
+
+  /// How much of the window has passed, from its length and reset, or null.
+  double? get elapsed {
+    final end = _resets;
+    final length = window ?? _windowOf(label);
+    if (end == null || length == null) return null;
+    return (1 - end.difference(DateTime.now()).inSeconds / length.inSeconds).clamp(0.0, 1.0);
   }
 
-  factory UsageLimit.fromJson(Map<String, dynamic> json) {
-    var p = (json['percent'] as num?)?.toDouble() ?? 0.0;
-    if (p > 1.0) p = p / 100.0;
-    final label = json['label'] ?? json['title'] ?? 'Quota';
-    return UsageLimit(
-      label: label,
-      percent: p.clamp(0.0, 1.0),
-      resetsAt: json['resets_at'] ?? json['resetsAt'],
-      isPrimary: json['primary'] is bool ? json['primary'] as bool : isPrimaryLabel(label),
-    );
+  static Duration? _windowOf(String label) {
+    if (RegExp(r'5[- ]?h(our)?\b|session', caseSensitive: false).hasMatch(label)) return const Duration(hours: 5);
+    if (RegExp(r'weekly|7-day', caseSensitive: false).hasMatch(label)) return const Duration(days: 7);
+    return null;
   }
+
+  factory UsageLimit.fromJson(Map json) => UsageLimit(
+        label: json['label'] ?? 'Quota',
+        percent: (json['percent'] as num).toDouble().clamp(0.0, 1.0),
+        resetsAt: json['resets_at'],
+        isPrimary: json['primary'] != false,
+        onBar: json['bar'] != false,
+        title: json['title'],
+        detail: json['detail'],
+        window: json['duration_s'] is num ? Duration(seconds: (json['duration_s'] as num).toInt()) : null,
+      );
 }
 

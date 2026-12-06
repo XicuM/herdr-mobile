@@ -15,6 +15,7 @@ import '../../models/session.dart';
 import '../../services/attached_image.dart';
 import '../../services/herdr_client.dart';
 import '../../services/pty_channel.dart';
+import 'agents_home_screen.dart';
 import '../widgets/agent_avatar.dart';
 import '../widgets/keyboard_accessory_bar.dart';
 import '../widgets/workspaces.dart';
@@ -1089,8 +1090,12 @@ class _TerminalScreenState extends State<TerminalScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(title, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
-                          if (tier != null && tier.isNotEmpty)
-                            Text(tier, style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+                          if ([
+                            if (tier != null && tier.isNotEmpty) tier,
+                            if (usage?.readAt case final at?)
+                              '${usage!.failed ? 'last good reading' : 'updated'} ${AgentsHomeScreen.ago(DateTime.fromMillisecondsSinceEpoch(at))} ago',
+                          ].join(' · ') case final line when line.isNotEmpty)
+                            Text(line, style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
                         ],
                       ),
                     ),
@@ -1109,9 +1114,18 @@ class _TerminalScreenState extends State<TerminalScreen> {
                       ),
                     Builder(builder: (context) {
                       final limit = limits[i];
-                      final leftPct = ((1.0 - limit.percent).clamp(0.0, 1.0) * 100).round();
-                      final usedPct = (limit.percent.clamp(0.0, 1.0) * 100).round();
-                      final statusColor = _quotaColor(scheme, limit.percent);
+                      final leftPct = ((1.0 - limit.percent) * 100).round();
+                      final usedPct = (limit.percent * 100).round();
+                      final statusColor = usage!.stale ? scheme.onSurfaceVariant : _quotaColor(scheme, limit.percent);
+                      final elapsed = limit.elapsed;
+                      final pace = elapsed == null
+                          ? null
+                          : limit.percent > elapsed + 0.1
+                              ? 'ahead of pace'
+                              : limit.percent < elapsed - 0.1
+                                  ? 'room to spare'
+                                  : 'on pace';
+                      final bar = limit.title == null && !limit.expired;
                       return Container(
                         margin: const EdgeInsets.symmetric(vertical: 4),
                         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -1123,46 +1137,69 @@ class _TerminalScreenState extends State<TerminalScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Text(
-                                  limit.label,
-                                  style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                                Expanded(
+                                  child: Text(
+                                    limit.label,
+                                    style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                                  ),
                                 ),
                                 Text(
-                                  '$leftPct% left',
+                                  limit.expired ? '—' : limit.title ?? '$leftPct% left',
                                   style: theme.textTheme.titleSmall?.copyWith(
                                     fontWeight: FontWeight.bold,
-                                    color: statusColor,
+                                    color: bar ? statusColor : scheme.onSurfaceVariant,
                                   ),
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 8),
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(4),
-                              child: LinearProgressIndicator(
-                                value: limit.percent.clamp(0.0, 1.0),
-                                minHeight: 8,
-                                backgroundColor: scheme.surfaceContainerHighest,
-                                valueColor: AlwaysStoppedAnimation<Color>(statusColor),
+                            if (limit.detail case final detail?)
+                              Text(detail, style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+                            if (bar) ...[
+                              const SizedBox(height: 8),
+                              // The share used, and a tick where the window's time stands: a bar past its tick
+                              // is being spent faster than the window.
+                              SizedBox(
+                                height: 12,
+                                child: Stack(
+                                  alignment: Alignment.center,
+                                  children: [
+                                    ClipRRect(
+                                      borderRadius: BorderRadius.circular(4),
+                                      child: LinearProgressIndicator(
+                                        value: limit.percent,
+                                        minHeight: 8,
+                                        backgroundColor: scheme.surfaceContainerHighest,
+                                        valueColor: AlwaysStoppedAnimation<Color>(statusColor),
+                                      ),
+                                    ),
+                                    if (elapsed != null)
+                                      Align(
+                                        alignment: Alignment(elapsed * 2 - 1, 0),
+                                        child: Container(width: 2, color: scheme.onSurface),
+                                      ),
+                                  ],
+                                ),
                               ),
-                            ),
-                            const SizedBox(height: 8),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  '$usedPct% used',
-                                  style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-                                ),
-                                if (limit.resetsAt != null && limit.resetsAt!.isNotEmpty)
-                                  Text(
-                                    'Resets ${_formatResetTime(limit.resetsAt!)}',
-                                    style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-                                  ),
-                              ],
-                            ),
+                            ],
+                            if (bar || limit.resetsAt != null) ...[
+                              const SizedBox(height: 8),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  if (bar)
+                                    Text(
+                                      pace == null ? '$usedPct% used' : '$usedPct% used · $pace',
+                                      style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                                    ),
+                                  if (limit.resetsAt != null && limit.resetsAt!.isNotEmpty)
+                                    Text(
+                                      limit.expired ? 'Reset, not read since' : 'Resets ${_formatResetTime(limit.resetsAt!)}',
+                                      style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                                    ),
+                                ],
+                              ),
+                            ],
                           ],
                         ),
                       );
@@ -1176,39 +1213,27 @@ class _TerminalScreenState extends State<TerminalScreen> {
                       style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
                     ),
                   ),
-                if (usage?.todayTokens != null || usage?.todayPrompts != null) ...[
-                  const SizedBox(height: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    decoration: BoxDecoration(
-                      color: scheme.surfaceContainerLow,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceAround,
-                      children: [
-                        if (usage?.todayTokens case final tokens?)
-                          Column(
-                            children: [
-                              Text(_formatTokens(tokens),
-                                  style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
-                              Text('Tokens today',
-                                  style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
-                            ],
-                          ),
-                        if (usage?.todayPrompts case final prompts?)
-                          Column(
-                            children: [
-                              Text('$prompts',
-                                  style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
-                              Text('Prompts today',
-                                  style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
-                            ],
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
+                ...[
+                  if (usage?.resetNote case final note?) note,
+                  if (usage case final u?) ...[
+                    if ([
+                      if (u.todayTokens case final t?) '${_formatTokens(t)} tokens',
+                      if (u.todayPrompts case final p?) '$p prompts',
+                      if (u.todayCost case final c?) '\$${c.toStringAsFixed(2)}',
+                    ] case final today when today.isNotEmpty)
+                      'Today: ${today.join(' · ')}',
+                    if ([
+                      if (u.weekTokens case final t?) '${_formatTokens(t)} tokens',
+                      if (u.weekPrompts case final p?) '$p prompts',
+                      if (u.weekCost case final c?) '\$${c.toStringAsFixed(2)}',
+                      if (u.monthCost case final c?) 'month \$${c.toStringAsFixed(2)}',
+                    ] case final week when week.isNotEmpty)
+                      '7 days: ${week.join(' · ')}',
+                  ],
+                ].map((line) => Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(line, style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant)),
+                    )),
               ],
             ),
           ),
@@ -1929,7 +1954,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
           if (currentAgent != null)
             Builder(
               builder: (context) {
-                final quotaFg = _quotaColor(scheme, currentUsage?.highestPercent);
+                // Grey while the reading is old or failed, as the mod dims it.
+                final quotaFg = _quotaColor(scheme, currentUsage?.stale == true ? null : currentUsage?.highestPercent);
                 final quotaBg = quotaFg.withAlpha(35);
                 final pct = currentUsage?.highestPercent != null
                     ? ((1.0 - currentUsage!.highestPercent!).clamp(0.0, 1.0) * 100).round()
