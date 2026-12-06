@@ -1,41 +1,74 @@
 # 🐮 Herdr Mobile
 
 <p align="center">
-  <img src="docs/cover.png" alt="Herdr Mobile Cover" width="100%" />
-</p>
-
-<p align="center">
-  <strong>Pocket command center for your AI coding agents.</strong><br>
-  Monitor, prompt, and control your AI agents from anywhere with <a href="https://herdr.dev">Herdr</a>.
+  <strong>Your coding agents, in your pocket.</strong><br>
+  Every agent on every computer running <a href="https://herdr.dev">Herdr</a>, listed like chats: see which need you, open their terminal, answer.
 </p>
 
 <p align="center">
   <a href="https://github.com/XicuM/herdr-mobile/releases"><img src="https://img.shields.io/github/v/release/XicuM/herdr-mobile?color=blue&label=release" alt="Release"></a>
   <img src="https://img.shields.io/badge/Flutter-3.24+-02569B?logo=flutter&logoColor=white" alt="Flutter">
   <img src="https://img.shields.io/badge/Tailscale-Ready-4E73DF?logo=tailscale&logoColor=white" alt="Tailscale">
-  <img src="https://img.shields.io/badge/Platform-Android-3DDC84?logo=android&logoColor=white" alt="Android">
+  <img src="https://img.shields.io/badge/Platform-Android%20%7C%20Linux-3DDC84?logo=android&logoColor=white" alt="Android and Linux">
 </p>
 
 ---
 
 <p align="center">
-  <img src="docs/screenshots/agents_home.png" width="24%" alt="Agents Home Feed" />
-  <img src="docs/screenshots/terminal_view.png" width="24%" alt="Interactive Terminal" />
-  <img src="docs/screenshots/workspaces_drawer.png" width="24%" alt="Workspaces & Tabs" />
-  <img src="docs/screenshots/machines_panel.png" width="24%" alt="Machines Panel" />
+  <img src="docs/screenshots/agents_home.png" width="24%" alt="Every agent, the ones that need you first" />
+  <img src="docs/screenshots/terminal_view.png" width="24%" alt="An agent's terminal, its tabs and the message box" />
+  <img src="docs/screenshots/workspaces_drawer.png" width="24%" alt="Machines and their spaces, with git" />
+  <img src="docs/screenshots/add_machine.png" width="24%" alt="Adding a machine by its SSH target" />
 </p>
 
 ---
 
 ## ✨ Features
 
-- 💬 **WhatsApp-Style Agent Feed**: All your AI coding agents across multiple machines aggregated in a single list, prioritized by urgency (`working`, `needs you`, `done`, `idle`).
-- ⚡ **Interactive Terminal Streaming**: Low-latency PTY streaming with rendered viewports, touch-friendly scrollback, and bracketed paste message input. The terminal's history comes with it, so scrolling back is instant.
-- 🎛️ **Mobile-First Dev Keyboard**: One-tap access to essential terminal keys (`Esc`, `^C`, `Tab`, `⇧Tab`, `Ctrl`, arrow keys) and persistent prompt history / quick replies.
-- 🔔 **Instant Background Alerts**: Native Android background notifications ping you the second an agent requires feedback or completes a task.
-- 🌐 **Multi-Machine & Multi-Agent**: Every computer you add over SSH, and every machine its herdr-core reaches, in one app.
-- 📂 **Spaces & Tabs**: The Herdr app's spaces and tabs, with new, rename, close and drag-and-drop reordering.
-- 📱 **Responsive List-Detail UI**: Optimized for single-hand phone use and side-by-side split screen on tablets and foldable devices.
+- 💬 **Agents like chats**: every agent on every machine in one list, in Herdr's sections (Needs you, Done,
+  Working, Monitoring, Idle), each with its summary and how long ago it changed. Helpers fold under the agent
+  that started them. Search finds agents, spaces, tabs and machines.
+- 👆 **Swipe and select**: swipe a row to mark it read or unread, or to close it (pick what each side does in
+  Settings: read, pin, mute, close). Long-press to select several. Pins and read marks are Herdr's, so the
+  desktop sees them too. Closing is undoable.
+- ⚡ **The real terminal**: each agent's terminal is streamed from herdr-core with its history, so scrolling back
+  is instant. Its tabs, and the panes of a split, sit under the top bar as chips. Tap a link to open it, a file
+  path to read the file at that line, or a terminal's address (`t7`) to go there. Pinch to zoom.
+- ⌨️ **Two ways to type**: a message box with autocorrect and voice, sent as one paste plus Enter, with a draft
+  per terminal, your sent messages and recent slash commands one tap away, and pictures picked, pasted or
+  shared from other apps. Or type straight into the terminal, with a row of keys (`Esc`, `^C`, `Tab`, `⇧Tab`,
+  `Ctrl`, arrows).
+- 🔔 **Alerts**: Android notifications the moment an agent needs you or finishes, from a background service
+  that keeps the machines connected.
+- 🌐 **Many machines**: every computer you add over SSH, and every machine its herdr-core reaches, connected at
+  once. Turn each on or off from the drawer.
+- 📂 **Spaces, tabs and git**: the Herdr app's spaces with their branch and ↑↓ against upstream, worktrees
+  nested under their repo (new, open, remove), a read-only view of a space's changes, and new tabs for the
+  agents installed there. Rename, reorder and close, all undoable.
+- 📊 **Usage**: the agent's quota left, from the [herdr-usage](https://github.com/XicuM/herdr-usage) mod on the
+  desktop.
+- 📱 **Phone, tablet and desktop**: on a tablet the list and the terminal sit side by side. There's a Linux
+  desktop build too. Material You colours, light or dark.
+
+<p align="center">
+  <img src="docs/screenshots/tablet.png" width="80%" alt="On a tablet, the list and the terminal side by side" />
+</p>
+
+---
+
+## 📱 Setup
+
+1. Install the [Herdr app](https://herdr.dev) (or just herdr-core) on each computer, and turn SSH on there.
+2. Make sure the phone reaches it, e.g. both on the same [Tailscale](https://tailscale.com) network.
+3. Get the latest APK from [**Releases**](https://github.com/XicuM/herdr-mobile/releases) (the Linux build,
+   `herdr-mobile-linux-{x86_64,aarch64}.tar.gz`, is there too).
+4. Open the app, tap **☰**, then **+** beside **Machines**, and give the computer's SSH target: `me@laptop`
+   (Tailscale MagicDNS) or `me@100.x.y.z`, with `:port` if SSH isn't on 22.
+5. Tap **Copy login command** and run it once on that computer: it adds the phone's key to
+   `~/.ssh/authorized_keys`. With [Tailscale SSH](https://tailscale.com/kb/1193/tailscale-ssh) on, skip this.
+
+Machines that computer's herdr-core reaches (`hc machine ls`) show up under it by themselves. To add one only
+that computer can reach, pick it under **Connect from** when adding.
 
 ---
 
@@ -53,24 +86,11 @@ The app speaks [herdr-core](https://github.com/herdrdev/herdr-core)'s own API: i
 
 - **Agents** are the terminals whose programs report their status (`hc ls`), live through `events.subscribe`.
 - **Spaces and tabs** are the [Herdr app](https://github.com/herdrdev/herdr-app)'s layout (its `herdr-app` document).
-  Changing them runs `herdr-app do …` on that computer, so it needs the Herdr window open there.
+  Changing them runs `herdr-app do …` on that computer. Without the app's window open there, new tabs and spaces
+  and closing still work through herdr-core alone; renaming and moving need the app.
 - **Terminals** stream with `terminal.attach`: the program's real output, its history included.
-- **Usage** comes from the `herdr-usage` mod's numbers on the desktop, when it's installed.
 
 The last version for herdr-bridge (Herdr TUI) is on the [`bridge`](https://github.com/XicuM/herdr-mobile/tree/bridge) branch.
-
----
-
-## 📱 Setup
-
-1. Install the [Herdr app](https://herdr.dev) (or just herdr-core) on each computer.
-2. Grab the latest APK from the [**Releases**](https://github.com/XicuM/herdr-mobile/releases) page (a Linux desktop build, `herdr-mobile-linux-{x86_64,aarch64}.tar.gz`, is there too).
-3. Open the app, tap the **Machines** icon (top right) ➔ **+**, and give the computer's SSH target, e.g. `me@100.x.y.z` or
-   `me@laptop` (Tailscale MagicDNS); add `:port` if SSH isn't on 22.
-4. Copy **This phone's key** from that page into the computer's `~/.ssh/authorized_keys`. With
-   [Tailscale SSH](https://tailscale.com/kb/1193/tailscale-ssh) on, no key is needed.
-
-Machines that computer's herdr-core reaches (`hc machine ls`) show up under it by themselves.
 
 ---
 
@@ -80,13 +100,20 @@ Machines that computer's herdr-core reaches (`hc machine ls`) show up under it b
 - **Its own key**: an ed25519 key made on the phone, kept in the app's private storage (no Android backups).
 - **Host keys** are trusted on first use and checked after; a changed one stops the connection until you forget it on
   the machine's page.
-- **Tailscale first**: reach your computers over your Tailnet; port forwarding SSH to the internet isn't needed.
+- **Tailscale first**: reach your computers over your Tailnet; exposing SSH to the internet isn't needed.
 
 ---
 
 ## 🤝 Contributing & Development
 
-- `flutter analyze`, `flutter test`, `flutter run`. `test/hc_live_test.dart` talks to this computer's herdr-core when it has one.
+```bash
+flutter pub get
+flutter run
+flutter analyze
+flutter test        # test/hc_live_test.dart talks to this computer's herdr-core when it has one
+```
+
+On Linux, `local` as a machine's target is this computer's own herdr-core, with no SSH.
 
 ---
 

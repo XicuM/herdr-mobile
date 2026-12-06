@@ -281,13 +281,13 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                   'Herdr Mobile is a remote control for Herdr, the app for terminals and AI coding agents.\n\n'
                   '1. Install Herdr (or herdr-core) on each computer, and turn SSH on there.\n'
                   '2. Make sure this phone reaches it, e.g. on the same Tailscale network.\n'
-                  '3. Add each computer here by its SSH target (me@laptop), and put this phone\'s key, shown '
-                  'there, in its ~/.ssh/authorized_keys (Tailscale SSH needs none).\n\n'
+                  '3. Add each computer by its SSH target (me@laptop), then copy the login command shown there '
+                  'and run it once on that computer (Tailscale SSH needs none).\n\n'
                   'Every agent on every machine is listed here, the ones that need you first. Tap one for its '
-                  'terminal, swipe it right to mute it or left to close it, and long-press to pick several. '
-                  'In a terminal, tap the top bar for the workspace\'s actions; the tabs sit under it. Type in '
-                  'the box at the bottom, with autocorrect and voice. Swipe the terminal sideways with two '
-                  'fingers to go from agent to agent, and pinch it to change the font size.',
+                  'terminal. Swipe it right to mark it read, left to close it, and long-press to pick several. '
+                  'The menu (☰) holds your machines and their spaces. In a terminal, its tabs sit under the top '
+                  'bar; type in the box at the bottom, with autocorrect and voice, and pinch to change the font '
+                  'size.',
                 )
               : ChangelogView(entries),
         ),
