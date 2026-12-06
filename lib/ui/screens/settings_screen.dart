@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import '../../changelog.dart';
 import '../../services/herdr_client.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -283,6 +284,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ],
                 selected: {client.enterBehavior},
                 onSelectionChanged: (s) => setState(() => client.setEnterBehavior(s.first)),
+              ),
+            ),
+            const Divider(),
+            ListTile(
+              leading: const Icon(Icons.new_releases_outlined),
+              title: const Text("What's new"),
+              subtitle: Text('Version ${changelog.first.$1}'),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => Scaffold(
+                    appBar: AppBar(title: const Text("What's new")),
+                    body: const SingleChildScrollView(
+                      padding: EdgeInsets.fromLTRB(24, 8, 24, 24),
+                      child: ChangelogView(changelog),
+                    ),
+                  ),
+                ),
               ),
             ),
             const SizedBox(height: 16),

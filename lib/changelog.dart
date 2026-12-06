@@ -1,3 +1,5 @@
+import 'package:flutter/material.dart';
+
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
@@ -465,3 +467,39 @@ const changelog = <(String, List<String>)>[
     ]
   ),
 ];
+
+/// [entries] as the "What's new" dialog and the Settings page show them: each version a heading in the
+/// primary colour, its notes bulleted with a hanging indent so a wrapped line stays clear of the bullet.
+class ChangelogView extends StatelessWidget {
+  final List<(String, List<String>)> entries;
+  const ChangelogView(this.entries, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final (i, (version, notes)) in entries.indexed) ...[
+          Padding(
+            padding: EdgeInsets.only(top: i == 0 ? 0 : 20, bottom: 8),
+            child: Text(version, style: text.titleSmall?.copyWith(color: scheme.primary)),
+          ),
+          for (final n in notes)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('•  ', style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant)),
+                  Expanded(child: Text(n, style: text.bodyMedium)),
+                ],
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+}

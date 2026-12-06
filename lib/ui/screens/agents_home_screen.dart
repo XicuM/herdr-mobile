@@ -289,17 +289,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                   'the box at the bottom, with autocorrect and voice. Swipe the terminal sideways with two '
                   'fingers to go from agent to agent, and pinch it to change the font size.',
                 )
-              : Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    for (final (version, notes) in entries) ...[
-                      Text(version, style: Theme.of(context).textTheme.titleSmall),
-                      for (final n in notes) Text('• $n'),
-                      const SizedBox(height: 12),
-                    ],
-                  ],
-                ),
+              : ChangelogView(entries),
         ),
         actions: [
           if (firstRun)
