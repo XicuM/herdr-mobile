@@ -4,6 +4,7 @@ const changelog = <(String, List<String>)>[
     '2.2.1',
     [
       'The send button, typing into a terminal and scrolling full-screen agents work again.',
+      'Find in a terminal is gone: it didn\'t work.',
     ]
   ),
   (
