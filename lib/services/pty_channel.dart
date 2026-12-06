@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:xterm/xterm.dart';
-import 'package:xterm/src/ui/custom_text_edit.dart' show dbgLog; // DEBUG-LAG
 import 'hc.dart';
 
 /// Streams one terminal from herdr-core into [terminal], sized to it: `terminal.attach` on the machine's
@@ -145,7 +144,6 @@ class PtyChannel {
 
   /// Input typed while reconnecting waits for the stream rather than vanishing.
   void sendInput(String input) {
-    dbgLog('send ${input.length > 40 ? '${input.length} chars' : input.codeUnits}'); // DEBUG-LAG
     final bytes = utf8.encode(input);
     final channel = _channel;
     channel == null ? _pending.addAll(bytes) : _link?.send(channel, HcLink.data, bytes);
