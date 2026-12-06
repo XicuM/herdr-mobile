@@ -18,7 +18,6 @@ import '../../services/pty_channel.dart';
 import '../widgets/agent_avatar.dart';
 import '../widgets/keyboard_accessory_bar.dart';
 import '../widgets/workspaces.dart';
-import 'settings_screen.dart';
 
 class TerminalScreen extends StatefulWidget {
   final HerdrClientService client;
@@ -1981,14 +1980,6 @@ class _TerminalScreenState extends State<TerminalScreen> {
               icon: const Icon(Icons.difference_outlined),
               tooltip: 'Changes',
               onPressed: () => _showChanges(workspace!),
-            ),
-          // Beside the list, the list's own top bar has Settings.
-          if (!widget.embedded)
-            IconButton(
-              icon: const Icon(Icons.settings_outlined),
-              tooltip: 'Settings',
-              onPressed: () =>
-                  Navigator.push(context, MaterialPageRoute(builder: (_) => SettingsScreen(client: widget.client))),
             ),
         ],
         // The workspace's tabs, as Herdr's: M3 input chips (32dp, 8dp corners, label large), as wide as their
