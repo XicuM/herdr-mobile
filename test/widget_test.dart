@@ -489,7 +489,6 @@ void main() {
 
       await tester.tap(find.byTooltip('Workspaces')); // the ☰
       await settle();
-      expect(find.text('Settings'), findsOneWidget);
       expect(find.descendant(of: find.byType(WorkspaceList), matching: find.text('backend')), findsOneWidget);
       // Each machine's name carries its own +, in place of a FAB.
       expect(find.byTooltip('New workspace on 100.1.2.3:7788'), findsOneWidget);
@@ -655,14 +654,14 @@ void main() {
       // The workspace's name, with its branch under it, opens the panel; the terminal stays.
       await tester.tap(find.text('backend'));
       await settle();
-      expect(find.text('Spaces'), findsOneWidget);
+      expect(find.text('Machines'), findsOneWidget);
       expect(find.byType(TerminalScreen), findsOneWidget);
 
       // Picking another workspace switches this terminal to it, closing only the panel.
       await tester.tap(find.descendant(of: find.byType(WorkspaceList), matching: find.text('frontend')));
       await settle();
       expect(client.selectedPaneId, 'w2:p4');
-      expect(find.text('Spaces'), findsNothing);
+      expect(find.text('Machines'), findsNothing);
       expect(find.byType(TerminalScreen), findsOneWidget);
     });
 
@@ -714,25 +713,30 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       expect(find.byType(WorkspaceList), findsOneWidget);
 
-      // In landscape, tapping a machine opens MachineScreen on the right side instead of full screen.
+      // Tapping a machine opens its dialog, as on a phone.
       await tester.tap(find.descendant(of: find.byType(WorkspaceList), matching: find.text(m)));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
-      expect(find.byType(MachineScreen), findsOneWidget);
-      expect(find.byType(TerminalScreen), findsNothing);
-
-      // Closing the machine detail restores the terminal on the right.
-      await tester.tap(find.descendant(of: find.byType(MachineScreen), matching: find.byTooltip('Close')));
+      expect(find.text('Save'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
-      expect(find.byType(MachineScreen), findsNothing);
+
+      // Add machine is the same dialog, over the terminal beside the list.
+      await tester.tap(find.byTooltip('Add machine'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Add'), findsOneWidget);
       expect(find.byType(TerminalScreen), findsOneWidget);
-
-      // In landscape, opening Settings from the drawer opens SettingsScreen on the right side.
-      await tester.tap(find.byTooltip('Workspaces'));
+      await tester.tap(find.text('Cancel'));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
-      await tester.tap(find.text('Settings'));
+      tester.state<ScaffoldState>(find.byType(Scaffold).first).closeDrawer();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      // In landscape, the top bar's Settings opens SettingsScreen on the right side.
+      await tester.tap(find.byTooltip('Settings'));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       expect(find.byType(SettingsScreen), findsOneWidget);
@@ -904,17 +908,18 @@ void main() {
 
       await tester.tap(find.descendant(of: find.byType(WorkspaceList), matching: find.text('laptop')));
       await settle();
-      expect(find.text('Save'), findsOneWidget); // its page
-      expect(find.text('Remove machine', skipOffstage: false), findsOneWidget);
-      await tester.tap(find.byType(CloseButton));
+      expect(find.text('Save'), findsOneWidget); // its dialog
+      expect(find.text('Remove'), findsOneWidget);
+      expect(find.text('Copy login command'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
       await settle();
 
-      await tester.tap(find.text('Add machine'));
+      await tester.tap(find.byTooltip('Add machine')); // the + beside Machines
       await settle();
       expect(find.text('Add'), findsOneWidget);
 
-      // A machine is its SSH target; the phone's key to authorize there is on the page.
-      expect(find.text("This phone's key"), findsOneWidget);
+      // A machine is its SSH target; the phone's key to authorize there is a tap away.
+      expect(find.text('Copy login command'), findsOneWidget);
       await tester.enterText(find.widgetWithText(TextField, 'SSH target'), 'me@100.64.0.7');
       await tester.enterText(find.widgetWithText(TextField, 'Name'), 'pi');
       await tester.tap(find.text('Add'));
@@ -1007,10 +1012,12 @@ void main() {
       // Machines are connected, so a new one can be dialed from this phone (the default, with its key) or
       // from one of them, which adds it to its herdr-core.
       expect(find.text('Connect from'), findsOneWidget);
-      expect(find.text("This phone's key"), findsOneWidget);
-      await tester.tap(find.widgetWithText(ListTile, 'bridge1:7788'));
+      expect(find.text('Copy login command'), findsOneWidget);
+      await tester.tap(find.text('This phone'));
       await tester.pumpAndSettle();
-      expect(find.text("This phone's key"), findsNothing);
+      await tester.tap(find.text('bridge1:7788').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Copy login command'), findsNothing);
       expect(find.widgetWithText(TextField, 'SSH target'), findsOneWidget);
 
       await tester.enterText(find.widgetWithText(TextField, 'SSH target'), 'dev@remote');

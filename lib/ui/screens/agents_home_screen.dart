@@ -45,11 +45,6 @@ sealed class _Detail {}
 
 class _SettingsDetail extends _Detail {}
 
-class _MachineDetail extends _Detail {
-  final String? machine;
-  _MachineDetail([this.machine]);
-}
-
 class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
   HerdrClientService get client => widget.client;
 
@@ -314,7 +309,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
         ],
       ),
     );
-    if (addMachine == true && mounted) _addMachine();
+    if (addMachine == true && mounted) showMachinePage(context, client);
   }
 
   void _toggle((String, String) agent) =>
@@ -437,15 +432,6 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     });
   }
 
-  /// Adds a machine: its page, beside the list on a wide screen.
-  void _addMachine() {
-    if (_isWide(context)) {
-      setState(() => _detail = _MachineDetail());
-      return;
-    }
-    showMachinePage(context, client);
-  }
-
   /// To the drawer, where the machines are, each with its switch.
   void _openMachines() {
     if (_scaffold.currentState?.isDrawerOpen == true) {
@@ -518,14 +504,6 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
           _detail = null;
           if (d is _SettingsDetail) {
             Navigator.push(context, MaterialPageRoute(builder: (_) => SettingsScreen(client: client)));
-          } else if (d is _MachineDetail) {
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                fullscreenDialog: true,
-                builder: (_) => MachineScreen(client: client, machine: d.machine),
-              ),
-            );
           }
         } else if (showing && ModalRoute.of(context)?.isCurrent == true) {
           _openTerminal(context);
@@ -687,7 +665,16 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                         onPressed: () => _scaffold.currentState?.openDrawer(),
                       ),
                 titleSpacing: 0,
-                actions: const [SizedBox(width: 56)],
+                actions: [
+                  SizedBox(
+                    width: 56,
+                    child: IconButton(
+                      tooltip: 'Settings',
+                      icon: const Icon(Icons.settings_outlined),
+                      onPressed: () => _openSettings(context),
+                    ),
+                  ),
+                ],
                 // A pill with its text centred, which M3's SearchBar can't do: the search icon on the left
                 // and as wide a slot on the right, for the clear button.
                 title: Container(
@@ -741,7 +728,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                     'No machines',
                     'Add a computer running Herdr, by its SSH target, to see its agents.',
                     FilledButton.icon(
-                      onPressed: _addMachine,
+                      onPressed: () => showMachinePage(context, client),
                       icon: const Icon(Icons.add),
                       label: const Text('Add a machine'),
                     ),
@@ -806,7 +793,6 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                 client: client,
                 showCurrent: wide && _detail == null && showing,
                 open: () => _fromDrawer(_openTerminal),
-                onSettings: () => _fromDrawer(_openSettings),
               ),
               appBar: wide ? null : bar,
               body: wide
@@ -818,13 +804,6 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                           child: switch (_detail) {
                             _SettingsDetail() => SettingsScreen(
                                 client: client,
-                                onClose: () => setState(() => _detail = null),
-                              ),
-                            _MachineDetail(:final machine) => MachineScreen(
-                                // Its fields are filled in once: another machine (or + after one) needs its own.
-                                key: ValueKey(machine),
-                                client: client,
-                                machine: machine,
                                 onClose: () => setState(() => _detail = null),
                               ),
                             null => showing
@@ -854,16 +833,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
             ),
           );
 
-        return wide
-            ? MachineDetailScope(
-                onOpenDetail: (m) {
-                  _scaffold.currentState?.closeEndDrawer();
-                  _scaffold.currentState?.closeDrawer();
-                  setState(() => _detail = _MachineDetail(m));
-                },
-                child: scaffold,
-              )
-            : scaffold;
+        return scaffold;
       },
     );
   }

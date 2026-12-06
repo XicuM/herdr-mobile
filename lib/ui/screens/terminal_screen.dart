@@ -18,7 +18,6 @@ import '../../services/pty_channel.dart';
 import '../widgets/agent_avatar.dart';
 import '../widgets/keyboard_accessory_bar.dart';
 import '../widgets/workspaces.dart';
-import 'settings_screen.dart';
 
 class TerminalScreen extends StatefulWidget {
   final HerdrClientService client;
@@ -119,6 +118,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
   static const _defaultTheme = TerminalThemes.defaultTheme;
   static final _palette = PaletteBuilder(_defaultTheme).build();
   Color? _background;
+  TerminalTheme? _termTheme;
+  TerminalStyle? _termStyle;
 
   @override
   void initState() {
@@ -551,12 +552,6 @@ class _TerminalScreenState extends State<TerminalScreen> {
     } else {
       _scaffold.currentState?.openDrawer();
     }
-  }
-
-  /// Settings from this screen's workspaces panel; the terminal is still there on the way back.
-  void _openSettings() {
-    _scaffold.currentState?.closeDrawer();
-    Navigator.push(context, MaterialPageRoute(builder: (_) => SettingsScreen(client: widget.client)));
   }
 
   /// Everything typed or tapped reaches the pane here, with an armed CTRL applied once. Typing while
@@ -1891,7 +1886,6 @@ class _TerminalScreenState extends State<TerminalScreen> {
         drawer: WorkspacesDrawer(
           client: widget.client,
           open: () => _scaffold.currentState?.closeDrawer(),
-          onSettings: _openSettings,
         ),
       appBar: AppBar(
         // The workspaces drawer would otherwise take the implied back button's place.
@@ -2224,36 +2218,43 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                       onSecondaryTapDown: (details, _) => _showTerminalMenu(details),
                                       backgroundOpacity: 1.0,
                                       // xterm's default colours, on the app's surface.
-                                      theme: TerminalTheme(
-                                        cursor: _defaultTheme.cursor,
-                                        selection: _defaultTheme.selection,
-                                        foreground: scheme.onSurface,
-                                        background: scheme.surface,
-                                        black: _defaultTheme.black,
-                                        white: _defaultTheme.white,
-                                        red: _defaultTheme.red,
-                                        green: _defaultTheme.green,
-                                        yellow: _defaultTheme.yellow,
-                                        blue: _defaultTheme.blue,
-                                        magenta: _defaultTheme.magenta,
-                                        cyan: _defaultTheme.cyan,
-                                        brightBlack: _defaultTheme.brightBlack,
-                                        brightRed: _defaultTheme.brightRed,
-                                        brightGreen: _defaultTheme.brightGreen,
-                                        brightYellow: _defaultTheme.brightYellow,
-                                        brightBlue: _defaultTheme.brightBlue,
-                                        brightMagenta: _defaultTheme.brightMagenta,
-                                        brightCyan: _defaultTheme.brightCyan,
-                                        brightWhite: _defaultTheme.brightWhite,
-                                        searchHitBackground: _defaultTheme.searchHitBackground,
-                                        searchHitBackgroundCurrent: _defaultTheme.searchHitBackgroundCurrent,
-                                        searchHitForeground: _defaultTheme.searchHitForeground,
-                                      ),
-                                      textStyle: TerminalStyle(
-                                        fontSize: client.fontSize,
-                                        fontFamily: 'MesloLGS Nerd Font Mono',
-                                        height: 1.1,
-                                      ),
+                                      // Kept while unchanged: xterm compares them by identity, and a new one
+                                      // drops its whole glyph cache, so every cell is laid out again.
+                                      theme: _termTheme = _termTheme?.foreground == scheme.onSurface &&
+                                              _termTheme?.background == scheme.surface
+                                          ? _termTheme!
+                                          : TerminalTheme(
+                                              cursor: _defaultTheme.cursor,
+                                              selection: _defaultTheme.selection,
+                                              foreground: scheme.onSurface,
+                                              background: scheme.surface,
+                                              black: _defaultTheme.black,
+                                              white: _defaultTheme.white,
+                                              red: _defaultTheme.red,
+                                              green: _defaultTheme.green,
+                                              yellow: _defaultTheme.yellow,
+                                              blue: _defaultTheme.blue,
+                                              magenta: _defaultTheme.magenta,
+                                              cyan: _defaultTheme.cyan,
+                                              brightBlack: _defaultTheme.brightBlack,
+                                              brightRed: _defaultTheme.brightRed,
+                                              brightGreen: _defaultTheme.brightGreen,
+                                              brightYellow: _defaultTheme.brightYellow,
+                                              brightBlue: _defaultTheme.brightBlue,
+                                              brightMagenta: _defaultTheme.brightMagenta,
+                                              brightCyan: _defaultTheme.brightCyan,
+                                              brightWhite: _defaultTheme.brightWhite,
+                                              searchHitBackground: _defaultTheme.searchHitBackground,
+                                              searchHitBackgroundCurrent: _defaultTheme.searchHitBackgroundCurrent,
+                                              searchHitForeground: _defaultTheme.searchHitForeground,
+                                            ),
+                                      textStyle: _termStyle = _termStyle?.fontSize == client.fontSize
+                                          ? _termStyle!
+                                          : TerminalStyle(
+                                              fontSize: client.fontSize,
+                                              fontFamily: 'MesloLGS Nerd Font Mono',
+                                              height: 1.1,
+                                            ),
                                       focusNode: _termFocus,
                                       // Not on the focus node: xterm's own Focus widgets replace a handler set there.
                                       onKeyEvent: _onTermKeyEvent,

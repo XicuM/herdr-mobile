@@ -132,148 +132,87 @@ Widget? machineStatusIcon(HerdrClientService client, String m, ColorScheme schem
             ),
           );
 
-/// How [m] is doing (the whole reason when it fails) beside its switch, on a card: the top of its page.
-Widget machineStatusCard(HerdrClientService client, String m, ThemeData theme) => Card.filled(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
-        child: Row(
-          children: [
-            SizedBox(width: 24, height: 20, child: machineStatusIcon(client, m, theme.colorScheme)),
-            const SizedBox(width: 12),
-            Expanded(
-              child: SelectableText(machineStatus(client, m),
-                  style: theme.textTheme.bodyMedium
-                      ?.copyWith(color: client.errorOf(m) != null ? theme.colorScheme.error : null)),
-            ),
-            if (client.approvalOf(m) case final url?) ...[
-              const SizedBox(width: 8),
-              FilledButton(onPressed: () => client.openUrl(url), child: const Text('Approve')),
-            ],
-            const SizedBox(width: 8),
-            Switch(
-              value: !client.isOff(m),
-              onChanged: (on) => on ? client.connect(m) : client.disconnect(m),
-            ),
-          ],
-        ),
-      ),
-    );
+/// A saved machine [m]'s settings, or with none Add machine: one dialog for both, on every screen.
+void showMachinePage(BuildContext context, HerdrClientService client, [String? m]) =>
+    showDialog<void>(context: context, builder: (_) => _MachineDialog(client: client, machine: m));
 
-typedef MachineDetailCallback = void Function(String? m);
-
-class MachineDetailScope extends InheritedWidget {
-  final MachineDetailCallback onOpenDetail;
-
-  const MachineDetailScope({super.key, required this.onOpenDetail, required super.child});
-
-  static MachineDetailCallback? of(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<MachineDetailScope>()?.onOpenDetail;
-
-  @override
-  bool updateShouldNotify(MachineDetailScope oldWidget) => onOpenDetail != oldWidget.onOpenDetail;
-}
-
-/// Adds a bridge when [m] is null, else shows it to edit or remove: how it's doing, its switch, its
-/// settings, and for a bridge the remote machines saved in its herdr. A remote machine is added under its
-/// bridge or edited to change its name and SSH target.
-void showMachinePage(BuildContext context, HerdrClientService client, [String? m]) {
-  final openDetail = MachineDetailScope.of(context);
-  if (openDetail != null) {
-    openDetail(m);
-    return;
-  }
-  Navigator.push(
-    context,
-    MaterialPageRoute(
-      fullscreenDialog: true,
-      builder: (_) => MachineScreen(client: client, machine: m),
-    ),
-  );
-}
-
-class MachineScreen extends StatefulWidget {
+/// A machine in a dialog over the drawer. A saved one: its status dot by its name, why it fails (with Copy)
+/// when it does, while its switch is the drawer's; its SSH target and name, the command that lets this phone log in there, Forget
+/// its host key when that's why it fails, and Remove. A new one (no [machine]): where it's dialed from (this
+/// phone, or a connected machine whose herdr-core adds it with `hc machine add`), its target, name and the
+/// key. Remote machines are the drawer's own sections.
+class _MachineDialog extends StatefulWidget {
   final HerdrClientService client;
   final String? machine;
-  final VoidCallback? onClose;
 
-  const MachineScreen({super.key, required this.client, this.machine, this.onClose});
+  const _MachineDialog({required this.client, this.machine});
 
   @override
-  State<MachineScreen> createState() => _MachineScreenState();
+  State<_MachineDialog> createState() => _MachineDialogState();
 }
 
-class _MachineScreenState extends State<MachineScreen> {
+class _MachineDialogState extends State<_MachineDialog> {
   HerdrClientService get client => widget.client;
   String? get m => widget.machine;
+  late final bool reached = m != null && HerdrClientService.parentOf(m!) != null;
 
-  late bool reached;
-  late List<String> bridges;
-
-  /// Where a new machine is dialed from: null for this phone, else the connected machine whose herdr-core
-  /// adds it (`hc machine add`) and reaches it.
+  /// Where a new one is dialed from: null for this phone, else a connected machine.
   String? via;
+  late final TextEditingController target =
+      TextEditingController(text: m == null ? '' : reached ? client.targetOf(m!) ?? '' : m);
+  late final TextEditingController name =
+      TextEditingController(text: m == null || client.nameOf(m!) == m ? '' : client.nameOf(m!));
   var busy = false;
-  late final TextEditingController name;
-  late final TextEditingController address;
-  late final TextEditingController target;
 
   @override
   void initState() {
     super.initState();
-    client.discoverMachines();
-    reached = m != null && HerdrClientService.parentOf(m!) != null;
-    bridges = client.machines.where((x) => HerdrClientService.parentOf(x) == null).toList();
-    name = TextEditingController(text: m == null || client.nameOf(m!) == m ? '' : client.nameOf(m!));
-    address = TextEditingController(text: m ?? '');
-    target = TextEditingController(text: reached ? client.targetOf(m!) ?? '' : '');
+    if (m == null) client.discoverMachines();
   }
 
   @override
   void dispose() {
-    name.dispose();
-    address.dispose();
     target.dispose();
+    name.dispose();
     super.dispose();
   }
 
-  void _close() {
-    if (widget.onClose != null) {
-      widget.onClose!();
-    } else {
-      Navigator.maybePop(context);
-    }
+  void _copy(String text) {
+    Clipboard.setData(ClipboardData(text: text));
+    if (!client.systemShowsCopies) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Copied')));
   }
 
   Future<void> _save() async {
-    if (via != null || reached) {
-      if (target.text.trim().isEmpty || (!reached && via == null)) return;
+    final to = target.text.trim().replaceFirst(RegExp(r'^ssh://'), '');
+    // Through another machine's herdr-core: it adds it, or adds it again under its new target.
+    if (reached || via != null) {
+      if (to.isEmpty) return;
       setState(() => busy = true);
       final done = reached
-          ? await client.editSshMachine(m!, target.text.trim(), name.text.trim())
-          : await client.addSshMachine(via!, target.text.trim(), name.text.trim());
+          ? await client.editSshMachine(m!, to, name.text.trim())
+          : await client.addSshMachine(via!, to, name.text.trim());
       if (!mounted) return;
-      if (done) return _close();
+      if (done) return Navigator.pop(context);
       return setState(() => busy = false);
     }
-    final to = address.text.trim().replaceFirst(RegExp(r'^ssh://'), '');
     if (!(Platform.isLinux && to == 'local') && !RegExp(r'^[^@\s/]+@[^@\s/]+$').hasMatch(to)) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('Give the SSH target as user@host, or user@host:port')));
       return;
     }
-    _close();
-    if (m != null) return client.updateMachine(m!, to: to, name: name.text.trim());
-    client.configure(to, name: name.text.trim());
+    Navigator.pop(context);
+    m == null ? client.configure(to, name: name.text.trim()) : client.updateMachine(m!, to: to, name: name.text.trim());
   }
 
+  /// Asks first, then removes it: from herdr-core on its parent when that reaches it, else from this phone.
   Future<void> _remove() async {
+    final parent = HerdrClientService.parentOf(m!);
     final ok = await showDialog<bool>(
       context: context,
       builder: (confirmContext) => AlertDialog(
         title: const Text('Remove machine?'),
-        content: Text(reached
-            ? '"${client.nameOf(m!)}" will be removed from herdr-core on ${client.nameOf(HerdrClientService.parentOf(m!)!)}. Its terminals keep running there.'
+        content: Text(parent != null
+            ? '"${client.nameOf(m!)}" will be removed from herdr-core on ${client.nameOf(parent)}. Its terminals keep running there.'
             : '"${client.nameOf(m!)}" ($m) will be forgotten.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(confirmContext, false), child: const Text('Cancel')),
@@ -286,292 +225,154 @@ class _MachineScreenState extends State<MachineScreen> {
       ),
     );
     if (ok != true || !mounted) return;
-    _close();
-    reached ? client.removeSshMachine(m!) : client.removeMachine(m!);
-  }
-
-  Future<void> _addRemoteMachine(BuildContext context) async {
-    final targetCtrl = TextEditingController();
-    final nameCtrl = TextEditingController();
-    var adding = false;
-    await showDialog<void>(
-      context: context,
-      builder: (dialogCtx) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Add remote machine'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: targetCtrl,
-                autofocus: true,
-                enabled: !adding,
-                keyboardType: TextInputType.url,
-                decoration: InputDecoration(
-                  labelText: 'SSH target',
-                  prefixIcon: const Icon(Icons.terminal),
-                  helperText: 'user@host, added to herdr-core on ${client.nameOf(m!)}',
-                  border: const OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: nameCtrl,
-                enabled: !adding,
-                decoration: InputDecoration(
-                  labelText: 'Name',
-                  prefixIcon: const Icon(Icons.label_outline),
-                  hintText: targetCtrl.text,
-                  helperText: 'Optional label',
-                  border: const OutlineInputBorder(),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: adding ? null : () => Navigator.pop(dialogCtx),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: adding
-                  ? null
-                  : () async {
-                      final t = targetCtrl.text.trim();
-                      if (t.isEmpty) return;
-                      setDialogState(() => adding = true);
-                      final ok = await client.addSshMachine(m!, t, nameCtrl.text.trim());
-                      if (!dialogCtx.mounted) return;
-                      if (ok) {
-                        Navigator.pop(dialogCtx);
-                      } else {
-                        setDialogState(() => adding = false);
-                      }
-                    },
-              child: adding
-                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Text('Add'),
-            ),
-          ],
-        ),
-      ),
-    );
-    targetCtrl.dispose();
-    nameCtrl.dispose();
+    Navigator.pop(context);
+    parent != null ? client.removeSshMachine(m!) : client.removeMachine(m!);
   }
 
   @override
-  Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: client,
-      builder: (context, _) {
-        final theme = Theme.of(context);
-        final scheme = theme.colorScheme;
-        // Gone meanwhile (e.g. its bridge was removed): nothing left to edit.
-        if (m != null && !client.machines.contains(m)) return const Scaffold();
-        Widget section(String title) => Padding(
-              padding: const EdgeInsets.fromLTRB(4, 24, 4, 12),
-              child: Text(title, style: theme.textTheme.titleSmall?.copyWith(color: scheme.primary)),
-            );
-        final children = m == null || reached
-            ? const <String>[]
-            : client.machines.where((x) => HerdrClientService.parentOf(x) == m).toList();
-        return Scaffold(
-          appBar: AppBar(
-            automaticallyImplyLeading: widget.onClose == null,
-            leading: widget.onClose != null
-                ? IconButton(
-                    icon: const Icon(Icons.close),
-                    tooltip: 'Close',
-                    onPressed: _close,
-                  )
-                : null,
-            title: Text(m == null ? 'Add machine' : client.nameOf(m!)),
-            actions: [
-              TextButton(
-                onPressed: busy ? null : _save,
-                child: Text(m == null ? 'Add' : 'Save'),
-              ),
-              const SizedBox(width: 8),
-            ],
-            bottom: busy
-                ? const PreferredSize(preferredSize: Size.fromHeight(4), child: LinearProgressIndicator())
-                : null,
-          ),
-          body: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
-            children: [
-              if (m != null) machineStatusCard(client, m!, theme),
-              // Who dials it: this phone, or a machine the phone is connected to, which then reaches it for the phone
-              // (and for Herdr there).
-              if (m == null && bridges.any(client.isConnected)) ...[
-                section('Connect from'),
-                for (final b in [null, ...bridges.where(client.isConnected)])
-                  ListTile(
-                    enabled: !busy,
-                    selected: via == b,
-                    leading: Icon(b == null ? Icons.phone_android : Icons.desktop_windows_outlined),
-                    title: Text(b == null ? 'This phone' : client.nameOf(b)),
-                    trailing: via == b ? const Icon(Icons.check) : null,
-                    onTap: () => setState(() => via = b),
-                  ),
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: client,
+        builder: (context, _) {
+          final theme = Theme.of(context);
+          final m = this.m;
+          // Gone meanwhile (e.g. its parent was removed): nothing left to edit.
+          if (m != null && !client.machines.contains(m)) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) Navigator.pop(context);
+            });
+            return const SizedBox.shrink();
+          }
+          final parent = m == null ? via : HerdrClientService.parentOf(m);
+          final bridges = [
+            for (final x in client.machines)
+              if (HerdrClientService.parentOf(x) == null && client.isConnected(x)) x
+          ];
+          return AlertDialog(
+            title: Row(
+              children: [
+                if (m != null)
+                  if (machineStatusIcon(client, m, theme.colorScheme) case final icon?) ...[
+                    SizedBox(width: 24, height: 24, child: icon),
+                    const SizedBox(width: 12),
+                  ],
+                Expanded(
+                    child: Text(m == null ? 'Add machine' : client.nameOf(m),
+                        maxLines: 1, overflow: TextOverflow.ellipsis)),
               ],
-              section('Connection'),
-              if (reached)
+            ),
+            scrollable: true,
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (m != null)
+                  if (client.errorOf(m) case final error?) ...[
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.only(top: 12),
+                            child: SelectableText(error,
+                                style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.error)),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Copy the error',
+                          icon: const Icon(Icons.copy),
+                          onPressed: () => _copy(error),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                  ],
+                if (m != null)
+                  if (client.approvalOf(m) case final url?) ...[
+                    FilledButton(onPressed: () => client.openUrl(url), child: const Text('Approve')),
+                    const SizedBox(height: 16),
+                  ],
+                if (m == null && bridges.isNotEmpty) ...[
+                  DropdownButtonFormField<String?>(
+                    value: via,
+                    decoration: const InputDecoration(labelText: 'Connect from', border: OutlineInputBorder()),
+                    items: [
+                      for (final b in [null, ...bridges])
+                        DropdownMenuItem(value: b, child: Text(b == null ? 'This phone' : client.nameOf(b))),
+                    ],
+                    onChanged: busy ? null : (b) => setState(() => via = b),
+                  ),
+                  const SizedBox(height: 16),
+                ],
                 TextField(
                   controller: target,
-                  enabled: !busy,
-                  keyboardType: TextInputType.url,
-                  decoration: InputDecoration(
-                    labelText: 'SSH target',
-                    prefixIcon: const Icon(Icons.terminal),
-                    helperText:
-                        'Added to herdr-core on ${client.nameOf(HerdrClientService.parentOf(m!)!)}; changing it adds it there again',
-                    helperMaxLines: 2,
-                    border: const OutlineInputBorder(),
-                  ),
-                )
-              else if (via != null) ...[
-                TextField(
-                  controller: target,
-                  autofocus: true,
-                  enabled: !busy,
-                  keyboardType: TextInputType.url,
-                  decoration: InputDecoration(
-                    labelText: 'SSH target',
-                    prefixIcon: const Icon(Icons.terminal),
-                    helperText: 'user@host as ${client.nameOf(via ?? '')} reaches it over SSH, with its own keys; '
-                        'added to its herdr-core (hc machine add)',
-                    helperMaxLines: 2,
-                    border: const OutlineInputBorder(),
-                  ),
-                ),
-              ] else ...[
-                TextField(
-                  controller: address,
                   autofocus: m == null,
+                  enabled: !busy,
                   keyboardType: TextInputType.url,
                   autocorrect: false,
+                  onChanged: (_) => setState(() {}),
                   decoration: InputDecoration(
                     labelText: 'SSH target',
-                    prefixIcon: const Icon(Icons.terminal),
                     hintText: 'user@host',
-                    helperText: 'user@host (Tailscale IP or name), :port if not 22. It needs herdr-core, and this '
-                        "phone's key below in its ~/.ssh/authorized_keys, unless it has Tailscale SSH"
-                        '${Platform.isLinux ? '. "local" is this computer, with no SSH' : ''}',
-                    helperMaxLines: 3,
+                    helperText: parent != null
+                        ? 'As ${client.nameOf(parent)} reaches it, with its own keys'
+                        : 'user@host, :port if not 22${Platform.isLinux ? '; "local" is this computer' : ''}',
+                    helperMaxLines: 2,
                     border: const OutlineInputBorder(),
                   ),
                 ),
                 const SizedBox(height: 16),
-                if (m != 'local' && address.text.trim() != 'local') _PhoneKeyCard(client: client),
-                if (m != null && (client.errorOf(m!)?.contains('host key') ?? false))
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed: () => client.forgetHostKey(m!),
-                      icon: const Icon(Icons.key_off_outlined),
-                      label: const Text('Forget its host key'),
-                    ),
-                  ),
-              ],
-              section('Display'),
-              TextField(
-                controller: name,
-                enabled: !busy,
-                decoration: InputDecoration(
-                  labelText: 'Name',
-                  prefixIcon: const Icon(Icons.label_outline),
-                  hintText: reached || via != null ? target.text : address.text,
-                  helperText: 'Optional; the SSH target is shown without one',
-                  border: const OutlineInputBorder(),
-                ),
-                onSubmitted: (_) => _save(),
-              ),
-              if (m != null && !reached) ...[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(4, 24, 0, 4),
-                  child: Row(
-                    children: [
-                      Text('Remote machines', style: theme.textTheme.titleSmall?.copyWith(color: scheme.primary)),
-                      const Spacer(),
-                      IconButton(
-                        icon: const Icon(Icons.add),
-                        color: scheme.primary,
-                        tooltip: 'Add remote machine',
-                        onPressed: () => _addRemoteMachine(context),
-                      ),
-                    ],
-                  ),
-                ),
-                if (children.isNotEmpty) MachineList(client: client, only: children),
-              ],
-              if (m != null) ...[
-                const SizedBox(height: 24),
-                const Divider(),
-                const SizedBox(height: 8),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
+                TextField(
+                  controller: name,
                   enabled: !busy,
-                  iconColor: scheme.error,
-                  textColor: scheme.error,
-                  leading: const Icon(Icons.delete_outline),
-                  title: Text(reached ? 'Remove from herdr-core' : 'Remove machine'),
-                  subtitle: Text(reached
-                      ? 'Forgets it in herdr-core on ${client.nameOf(HerdrClientService.parentOf(m!)!)}'
-                      : 'Forgets it on this phone'),
-                  onTap: _remove,
+                  decoration: InputDecoration(
+                    labelText: 'Name',
+                    hintText: target.text,
+                    border: const OutlineInputBorder(),
+                  ),
+                  onSubmitted: (_) => _save(),
                 ),
-              ],
-            ],
-          ),
-        );
-      },
-    );
-  }
-}
-
-/// This phone's public SSH key, to copy into a machine's `~/.ssh/authorized_keys`.
-class _PhoneKeyCard extends StatelessWidget {
-  final HerdrClientService client;
-
-  const _PhoneKeyCard({required this.client});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final key = client.publicKey;
-    // Ready to paste into a terminal on the computer.
-    final command = "mkdir -p ~/.ssh && echo '$key' >> ~/.ssh/authorized_keys";
-    return Card.outlined(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 8, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(child: Text("This phone's key", style: theme.textTheme.titleSmall)),
-                IconButton(
-                  icon: const Icon(Icons.copy),
-                  tooltip: 'Copy the command',
-                  onPressed: () {
-                    Clipboard.setData(ClipboardData(text: command));
-                    if (!client.systemShowsCopies) {
-                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Copied')));
-                    }
-                  },
-                ),
+                // Dialed from this phone, it needs this key in its ~/.ssh/authorized_keys (unless Tailscale SSH).
+                if (parent == null && m != 'local' && target.text.trim() != 'local') ...[
+                  const SizedBox(height: 8),
+                  TextButton.icon(
+                    icon: const Icon(Icons.copy),
+                    label: const Text('Copy login command'),
+                    onPressed: () =>
+                        _copy("mkdir -p ~/.ssh && echo '${client.publicKey}' >> ~/.ssh/authorized_keys"),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Text(
+                        "Run it on that computer once so it lets this phone log in: it adds this phone's key "
+                        'to ~/.ssh/authorized_keys. Not needed with Tailscale SSH.',
+                        style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                  ),
+                ],
+                if (m != null && (client.errorOf(m)?.contains('host key') ?? false))
+                  TextButton.icon(
+                    onPressed: () => client.forgetHostKey(m),
+                    icon: const Icon(Icons.key_off_outlined),
+                    label: const Text('Forget its host key'),
+                  ),
+                if (busy) ...[const SizedBox(height: 16), const LinearProgressIndicator()],
               ],
             ),
-            SelectableText(key, style: theme.textTheme.bodySmall?.copyWith(fontFamily: 'monospace')),
-            const SizedBox(height: 8),
-            Text('Copy gives the command to run on the computer, which adds this key to ~/.ssh/authorized_keys',
-                style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-          ],
-        ),
-      ),
-    );
-  }
+            actions: [
+              Row(
+                children: [
+                  if (m != null)
+                    TextButton(
+                      style: TextButton.styleFrom(foregroundColor: theme.colorScheme.error),
+                      onPressed: busy ? null : _remove,
+                      child: const Text('Remove'),
+                    ),
+                  const Spacer(),
+                  TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+                  TextButton(onPressed: busy ? null : _save, child: Text(m == null ? 'Add' : 'Save')),
+                ],
+              ),
+            ],
+          );
+        },
+      );
 }

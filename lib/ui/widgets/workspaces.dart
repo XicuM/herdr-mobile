@@ -24,7 +24,7 @@ const _mark = {
 
 /// The home screen's drawer, modelled on Herdr's spaces sidebar in M3's navigation drawer: every machine under a
 /// section header (its icon, name, a + for a new space while connected, the arrow that hides its spaces, and
-/// its switch, coloured as it is, at the right; hold it to move it); "Add machine" is at the foot, above Settings; and the connected ones' spaces in the Herdr app's order, each with its coloured initial
+/// its switch, coloured as it is, at the right; hold it to move it); and the connected ones' spaces in the Herdr app's order, each with its coloured initial
 /// and under its name its branch ([gitTail]); a linked worktree is nested under its repo's
 /// main checkout. Tap one
 /// to open its terminal ([open]); hold it and lift for its actions (or right-click), hold it and drag to
@@ -128,12 +128,12 @@ class WorkspaceList extends StatelessWidget {
                   // while connected a + for a new space, else how it is in a word, then the arrow that hides its
                   // spaces, and last its switch, coloured as it is (green connected, the error colour on error,
                   // grey otherwise). Tap its icon, name or word for its page, with the whole error; hold it and lift (or
-                  // right-click) to move it among its siblings. A hairline across the drawer above each; the drawer's
-                  // foot draws the one after the last.
-                  Padding(
-                    padding: EdgeInsets.only(top: m == client.machines.first ? 0 : 8),
-                    child: Divider(height: 1, thickness: 1, color: scheme.outlineVariant),
-                  ),
+                  // right-click) to move it among its siblings. A hairline across the drawer between them.
+                  if (m != client.machines.first)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Divider(height: 1, thickness: 1, color: scheme.outlineVariant),
+                    ),
                   HoldMenu(
                     onMenu: (p) => machineMenu(context, client, m, p),
                     child: Padding(
@@ -201,8 +201,7 @@ class WorkspaceList extends StatelessWidget {
                               ),
                             ),
                             fold(m, 'spaces', setState),
-                          ] else
-                            const SizedBox(width: 80),
+                          ],
                           // Smaller than M3's to sit in the header, but still a 48dp target.
                           SizedBox(
                             width: 48,
@@ -324,12 +323,12 @@ Widget? gitTail(WorkspaceModel ws, bool tree, ColorScheme scheme, {bool selected
       maxLines: 1, overflow: TextOverflow.ellipsis, style: selected ? null : TextStyle(color: scheme.outline));
 }
 
-/// A drawer's items as M3's navigation drawer draws them, but 48dp (the touch minimum) rather than 56 to fit
-/// more, with a second line in it: 12dp in from its sides (each row's own padding), a pill when selected, the
-/// icon 16dp into it and the label 12dp after, in label large. The spaces' drawer and [MachineList].
+/// A drawer's items as M3's navigation drawer draws them, 56dp, with a second line in it: 12dp in from its
+/// sides (each row's own padding), a pill when selected, the icon 16dp into it and the label 12dp after, in
+/// label large. The spaces' drawer and [MachineList].
 ListTileThemeData drawerTiles(ThemeData theme) => ListTileThemeData(
-      minTileHeight: 48,
-      minVerticalPadding: 4,
+      minTileHeight: 56,
+      minVerticalPadding: 8,
       shape: const StadiumBorder(),
       contentPadding: const EdgeInsets.only(left: 16, right: 24),
       horizontalTitleGap: 12,
@@ -343,17 +342,15 @@ ListTileThemeData drawerTiles(ThemeData theme) => ListTileThemeData(
     );
 
 /// The workspaces panel, as the home screen's ☰ and the terminal's header open it: every machine that's on
-/// with its workspaces above, Add machine and Settings at the foot. [open] runs once one is picked, to show it; [onSettings]
-/// opens Settings.
+/// with its workspaces. [open] runs once one is picked, to show it.
 class WorkspacesDrawer extends StatefulWidget {
   final HerdrClientService client;
   final VoidCallback open;
-  final VoidCallback onSettings;
 
   final bool showCurrent;
 
   const WorkspacesDrawer(
-      {super.key, required this.client, required this.open, required this.onSettings, this.showCurrent = true});
+      {super.key, required this.client, required this.open, this.showCurrent = true});
 
   @override
   State<WorkspacesDrawer> createState() => _WorkspacesDrawerState();
@@ -370,12 +367,8 @@ class _WorkspacesDrawerState extends State<WorkspacesDrawer> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
     return Drawer(
       child: SafeArea(
-        // Its items as M3's navigation drawer draws them, but 48dp (the touch minimum) rather than 56 to fit
-        // more spaces, with a second line in it: 12dp in from its sides, a pill when selected, the icon 16dp
-        // into it and the label 12dp after, in label large.
         child: ListTileTheme(
           data: drawerTiles(theme),
           child: Shortcuts(
@@ -390,30 +383,25 @@ class _WorkspacesDrawerState extends State<WorkspacesDrawer> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  // A + adds inside what it's beside: this one a machine, a machine's a space there. At the
+                  // header's right, centred over the machines' switches.
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(28, 16, 16, 18),
-                    child: Text('Spaces', style: theme.textTheme.titleLarge),
-                  ),
-                  Expanded(
-                      child: WorkspaceList(client: widget.client, open: widget.open, showCurrent: widget.showCurrent)),
-                  Divider(height: 1, thickness: 1, color: scheme.outlineVariant),
-                  Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Column(
+                    padding: const EdgeInsets.fromLTRB(28, 20, 20, 6),
+                    child: Row(
                       children: [
-                        ListTile(
-                          leading: const Icon(Icons.add),
-                          title: const Text('Add machine'),
-                          onTap: () => showMachinePage(context, widget.client),
-                        ),
-                        ListTile(
-                          leading: const Icon(Icons.settings_outlined),
-                          title: const Text('Settings'),
-                          onTap: widget.onSettings,
+                        Expanded(child: Text('Machines', style: theme.textTheme.titleLarge)),
+                        IconButton(
+                          tooltip: 'Add machine',
+                          visualDensity: VisualDensity.compact,
+                          color: theme.colorScheme.onSurface,
+                          icon: const Icon(Icons.add),
+                          onPressed: () => showMachinePage(context, widget.client),
                         ),
                       ],
                     ),
                   ),
+                  Expanded(
+                      child: WorkspaceList(client: widget.client, open: widget.open, showCurrent: widget.showCurrent)),
                 ],
               ),
             ),
