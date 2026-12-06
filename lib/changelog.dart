@@ -1,6 +1,12 @@
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
+    '2.2.1',
+    [
+      'The send button, typing into a terminal and scrolling full-screen agents work again.',
+    ]
+  ),
+  (
     '2.2.0',
     [
       'Pin agents to the top and mark them read or unread; the desktop sees the same. Long-press an agent for these, and pick what each swipe does in Settings.',
