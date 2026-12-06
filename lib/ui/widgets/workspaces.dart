@@ -84,13 +84,14 @@ class WorkspaceList extends StatelessWidget {
             leading: tree
                 ? const SizedBox(width: 24, child: Icon(Icons.call_split, size: 18))
                 : Container(
-                    width: 24,
-                    height: 24,
+                    width: 32,
+                    height: 32,
                     alignment: Alignment.center,
                     decoration: BoxDecoration(color: Color(palette.get(dark ? 80 : 40)), shape: BoxShape.circle),
                     child: Text(ws.displayName.characters.firstOrNull?.toUpperCase() ?? '?',
-                        style: theme.textTheme.labelMedium?.copyWith(color: Color(palette.get(dark ? 20 : 100)))),
+                        style: theme.textTheme.titleSmall?.copyWith(color: Color(palette.get(dark ? 20 : 100)))),
                   ),
+            titleTextStyle: theme.textTheme.titleMedium?.copyWith(color: isCurrent ? scheme.onSecondaryContainer : scheme.onSurfaceVariant),
             title: Text(ws.displayName, maxLines: 1, overflow: TextOverflow.ellipsis),
             subtitle: git,
             trailing: trailing,
@@ -331,8 +332,8 @@ ListTileThemeData drawerTiles(ThemeData theme) => ListTileThemeData(
       minVerticalPadding: 8,
       shape: const StadiumBorder(),
       contentPadding: const EdgeInsets.only(left: 16, right: 24),
-      horizontalTitleGap: 12,
-      minLeadingWidth: 24,
+      horizontalTitleGap: 16,
+      minLeadingWidth: 32,
       iconColor: theme.colorScheme.onSurfaceVariant,
       textColor: theme.colorScheme.onSurfaceVariant,
       selectedColor: theme.colorScheme.onSecondaryContainer,
