@@ -135,7 +135,18 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
 
   KeyEventResult _onKeyEvent(FocusNode focusNode, KeyEvent event) {
     if (_currentEditingState.composing.isCollapsed) {
-      return widget.onKeyEvent(focusNode, event);
+      final result = widget.onKeyEvent(focusNode, event);
+      // A hardware Enter goes to the terminal, never the input method, whose text would otherwise grow
+      // with everything typed since the pane opened, all of it sent back and forth on every key.
+      if (result == KeyEventResult.handled &&
+          event.logicalKey == LogicalKeyboardKey.enter &&
+          hasInputConnection &&
+          _sentText != _initEditingState.text) {
+        _stale = _sentText;
+        setEditingState(_initEditingState);
+        _sentText = _initEditingState.text;
+      }
+      return result;
     }
 
     return KeyEventResult.skipRemainingHandlers;
@@ -211,6 +222,10 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   // The committed text the terminal was last sent, as the input method held it.
   late var _sentText = _initEditingState.text;
 
+  // The text before the last reset after Enter: an update the input method sent before the reset reached it
+  // still extends it, and only what it adds is new.
+  String? _stale;
+
   // herdr-mobile: each committed value is diffed against the last one, and the input method's text is never
   // reset while it types. Upstream reset it after every insert and sent everything past the initial state, so
   // an input method faster than that round trip (Voxtype through wtype, Gboard's streaming voice typing)
@@ -230,6 +245,12 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
     widget.onComposing(null);
 
     final text = _currentEditingState.text;
+    final stale = _stale;
+    if (stale != null && text.length > stale.length && text.startsWith(stale)) {
+      widget.onInsert(text.substring(stale.length));
+      return;
+    }
+    _stale = null;
     var common = 0;
     while (common < text.length &&
         common < _sentText.length &&
