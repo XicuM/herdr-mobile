@@ -3,6 +3,15 @@ import 'package:flutter/material.dart';
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
+    '2.3.0',
+    [
+      'The usage sheet shows everything the herdr-usage mod knows: cost, the week\'s totals, balances, a limit reset on offer, and whether you\'re ahead of pace in each window.',
+      'Agents\' summaries and times are easier to read, especially in the light theme.',
+      'What\'s new reads more easily, and Settings has it, with every version.',
+      'A machine that refuses this phone\'s key says where to find the login command.',
+    ]
+  ),
+  (
     '2.2.4',
     [
       'Spaces in the drawer have a larger name and icon, with more room between them.',
