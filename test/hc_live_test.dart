@@ -27,6 +27,12 @@ void main() {
     await Future.delayed(const Duration(milliseconds: 500));
     expect(got, isNotEmpty);
     await expectLater(link.call('terminal.get', {'terminal': 'zz9'}), throwsA(isA<HcError>().having((e) => e.kind, 'kind', 'not_found')));
+    // A file a tap opens (HerdrClientService.readFile): from a folder, its first lines and how many it has.
+    final file = await link.call('file.read', {'path': 'pubspec.yaml', 'cwd': Directory.current.path, 'limit': 2}) as Map;
+    expect(file['text'], startsWith('name: herdr_mobile'));
+    expect('\n'.allMatches(file['text']).length, 2);
+    expect(file['lines'], greaterThan(2));
+    await expectLater(link.call('file.read', {'path': 'no/such.dart', 'cwd': Directory.current.path}), throwsA(isA<HcError>()));
     link.dispose();
   }, skip: !local);
 

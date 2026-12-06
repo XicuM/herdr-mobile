@@ -1988,6 +1988,37 @@ done''';
     _rebuild(on);
   }
 
+  /// The folder [paneId] on [m] is in: its foreground program's, else its own.
+  String? cwdOf(String m, String paneId) {
+    final t = _conns[m]?.terminals[paneId];
+    return (t?['foreground'] as Map?)?['cwd'] as String? ?? t?['cwd'] as String?;
+  }
+
+  /// The pane a terminal's [address] names, as one shown on [m] would mean it (`t7` there, `vps/t7` on a
+  /// machine its core reaches): its machine and local address, while the screens show it.
+  (String, String)? terminalAt(String m, String address) {
+    final (on, local) = address.contains('/') ? _local(parentOf(m) ?? m, address) : (m, address);
+    return snapshotOf(on)?.panes.any((p) => p.id == local) == true ? (on, local) : null;
+  }
+
+  /// Reads [path] on [m], from [cwd] when it's relative: at most [limit] lines of its text, and how many it
+  /// has; null when it's no text file there.
+  Future<({String text, int lines})?> readFile(String m, String path, {String? cwd, int limit = 10000}) async {
+    final (link, prefix) = _route(m);
+    if (link == null) return null;
+    try {
+      final res = await link.call('file.read', {
+        'path': path,
+        if (cwd != null && cwd.isNotEmpty) 'cwd': cwd,
+        if (prefix.isNotEmpty) 'on': prefix.substring(0, prefix.length - 1),
+        'limit': limit,
+      }) as Map;
+      return (text: res['text'] as String, lines: res['lines'] as int);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// The id of the layout block showing [terminal].
   static String? _blockOf(Map? layout, String terminal) {
     String? find(Object? node) {

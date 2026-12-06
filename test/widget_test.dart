@@ -308,6 +308,34 @@ void main() {
       await tester.pump(const Duration(seconds: 1)); // xterm's double-tap timer
     });
 
+    testWidgets("Tapping a terminal's address switches to it; a path that's no file is just a click", (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      const root = 'me@laptop';
+      final client = HerdrClientService()..setMachines([root], []);
+      Map term(String address) => {'address': address, 'state': 'live', 'cwd': '/w', 'turn': 0};
+      client
+        ..resetForTesting(root, [term('t1'), term('t2')])
+        ..selectPane('t1');
+      expect(client.terminalAt(root, 't2'), (root, 't2'));
+      expect(client.terminalAt(root, 't9'), isNull);
+      await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
+      tester.widget<TerminalView>(find.byType(TerminalView)).terminal.write('see lib/x.dart:3 and t2');
+      await tester.pump();
+      final view = tester.state<TerminalViewState>(find.byType(TerminalView)).renderTerminal;
+      final cell = view.cellSize;
+      Offset at(int col) => view.localToGlobal(Offset(cell.width * (col + 0.5), cell.height / 2));
+
+      // Not connected, the path reads as no file: it stays a click, and nothing opens.
+      await tester.tapAt(at(6));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(TerminalView), findsOneWidget);
+      expect(client.selectedPaneId, 't1');
+
+      await tester.tapAt(at(21));
+      await tester.pump(const Duration(seconds: 1));
+      expect(client.selectedPaneId, 't2');
+    });
+
     testWidgets("A selection's handles adjust it, and Copy takes what they cover", (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
       String? copied;

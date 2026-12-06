@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -1543,6 +1544,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
   }
 
   /// A tap (or a left click) is a click for the pane's program, which xterm drops unless it asked for the mouse.
+  /// On a link it opens it instead: an https URL in the browser, a terminal's address (`t7`, `vps/t7`) in
+  /// place, a file's path (`lib/main.dart:42`) read-only at its line, or a click after all if it's no file.
   /// A tap that clears a selection does only that. xterm selects a word on a double-tap, which isn't wanted
   /// here, so its second tap clears that once the gesture arena has run (which is after this, at the lift).
   void _onTap(PointerUpEvent e) {
@@ -1553,18 +1556,96 @@ class _TerminalScreenState extends State<TerminalScreen> {
     final render = _view.currentState?.renderTerminal;
     if (render == null) return;
     final cell = render.getCellOffset(render.globalToLocal(e.position));
+    final client = widget.client;
     if (_urlAt(cell.x, cell.y) case final url?) {
-      widget.client.openUrl(url);
+      client.openUrl(url);
       return;
     }
     // xterm counts rows from the buffer's top; the program, from the screen's.
     final at = CellOffset(cell.x, (cell.y - (_terminal.buffer.height - _terminal.viewHeight)).clamp(0, _terminal.viewHeight - 1));
+    final m = client.machine;
+    final word = _pathAt(cell.x, cell.y);
+    if (word != null && RegExp(r'^([\w.-]+/)?t\d+$').hasMatch(word)) {
+      if (client.terminalAt(m, word) case (final on, final pane)) {
+        if (on != m) client.switchMachine(on);
+        client.selectPane(pane);
+        return;
+      }
+    }
+    if (word != null) {
+      final [path, ...nums] = word.split(':');
+      final line = nums.isEmpty ? null : int.tryParse(nums.first);
+      // A word that might be a file: with a folder, an extension of two letters or more, or a line.
+      if (path.isNotEmpty && (path.contains('/') || RegExp(r'\.[A-Za-z]\w+$').hasMatch(path) || line != null)) {
+        _openFile(m, path, line, at);
+        return;
+      }
+    }
+    _click(at);
+  }
+
+  void _click(CellOffset at) {
     _terminal.mouseInput(TerminalMouseButton.left, TerminalMouseButtonState.down, at);
     _terminal.mouseInput(TerminalMouseButton.left, TerminalMouseButtonState.up, at);
   }
 
+  /// Opens [path] on [m], from the pane's folder, at [line]; a click at [at] instead when it's no file.
+  Future<void> _openFile(String m, String path, int? line, CellOffset at) async {
+    final client = widget.client;
+    final file = await client.readFile(m, path, cwd: client.cwdOf(m, client.selectedPaneId ?? ''));
+    if (!mounted) return;
+    if (file == null) return _click(at);
+    Navigator.of(context).push(MaterialPageRoute(
+      fullscreenDialog: true,
+      builder: (_) => _FileView(path: path, text: file.text, lines: file.lines, line: line),
+    ));
+  }
+
+  /// The stretch of path characters (with any `:line:col`) the tap at ([col], [row]) is in, if any, joining
+  /// wrapped terminal lines: `lib/main.dart:42` out of `Update(lib/main.dart:42)`, or `t7`.
+  String? _pathAt(int col, int row) {
+    final (token, at) = _tokenAt(col, row) ?? ('', -1);
+    for (final m in RegExp(r'[\w.@+/-]+(:\d+)*').allMatches(token)) {
+      if (at >= m.start && at < m.end) return m.group(0)!.replaceAll(RegExp(r'\.+$'), '');
+    }
+    return null;
+  }
+
   /// The https URL under the cell at ([col], [row]), if any, joining wrapped terminal lines.
   String? _urlAt(int col, int row) {
+    final (candidate, tapOffset) = _tokenAt(col, row) ?? ('', -1);
+    final matches = RegExp(r"https://[^\s<>'`]+", caseSensitive: false).allMatches(candidate);
+    for (final m in matches) {
+      if (tapOffset >= m.start && tapOffset < m.end) {
+        var url = m.group(0)!.replaceAll(RegExp(r'''[.,;:!?'"]+$'''), '');
+        while (url.endsWith(')') || url.endsWith(']')) {
+          final openParen = '('.allMatches(url).length;
+          final closeParen = ')'.allMatches(url).length;
+          if (closeParen > openParen && url.endsWith(')')) {
+            url = url.substring(0, url.length - 1);
+            continue;
+          }
+          final openBracket = '['.allMatches(url).length;
+          final closeBracket = ']'.allMatches(url).length;
+          if (closeBracket > openBracket && url.endsWith(']')) {
+            url = url.substring(0, url.length - 1);
+            continue;
+          }
+          break;
+        }
+        url = url.replaceAll(RegExp(r'''[.,;:!?'"]+$'''), '');
+        final uri = Uri.tryParse(url);
+        if (uri != null && uri.scheme.toLowerCase() == 'https' && uri.hasAuthority) {
+          return url;
+        }
+      }
+    }
+    return null;
+  }
+
+  /// The run of non-blanks under the cell at ([col], [row]), joining wrapped terminal lines, and where in it
+  /// the cell is; null on a blank.
+  (String, int)? _tokenAt(int col, int row) {
     final lines = _terminal.buffer.lines;
     if (row < 0 || row >= lines.length || col < 0 || col >= _terminal.viewWidth) return null;
     final line = lines[row].getText();
@@ -1611,34 +1692,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
       }
     }
 
-    final candidate = chunks.join('');
-    final matches = RegExp(r"https://[^\s<>'`]+", caseSensitive: false).allMatches(candidate);
-    for (final m in matches) {
-      if (tapOffset >= m.start && tapOffset < m.end) {
-        var url = m.group(0)!.replaceAll(RegExp(r'''[.,;:!?'"]+$'''), '');
-        while (url.endsWith(')') || url.endsWith(']')) {
-          final openParen = '('.allMatches(url).length;
-          final closeParen = ')'.allMatches(url).length;
-          if (closeParen > openParen && url.endsWith(')')) {
-            url = url.substring(0, url.length - 1);
-            continue;
-          }
-          final openBracket = '['.allMatches(url).length;
-          final closeBracket = ']'.allMatches(url).length;
-          if (closeBracket > openBracket && url.endsWith(']')) {
-            url = url.substring(0, url.length - 1);
-            continue;
-          }
-          break;
-        }
-        url = url.replaceAll(RegExp(r'''[.,;:!?'"]+$'''), '');
-        final uri = Uri.tryParse(url);
-        if (uri != null && uri.scheme.toLowerCase() == 'https' && uri.hasAuthority) {
-          return url;
-        }
-      }
-    }
-    return null;
+    return (chunks.join(''), tapOffset);
   }
 
   /// Opens the soft keyboard into the terminal, from the keyboard button beside the control keys.
@@ -2551,5 +2605,108 @@ class _TerminalScreenState extends State<TerminalScreen> {
         ),
       ),
     ));
+  }
+}
+
+/// A file a tap found in the terminal, read-only, opened at its [line] (marked) when it has one. Its rows
+/// are one height, so that line is scrolled to without laying out the ones before it.
+class _FileView extends StatefulWidget {
+  const _FileView({required this.path, required this.text, required this.lines, this.line});
+
+  final String path;
+  final String text;
+  final int lines;
+  final int? line;
+
+  @override
+  State<_FileView> createState() => _FileViewState();
+}
+
+class _FileViewState extends State<_FileView> {
+  late final List<String> _rows = (widget.text.endsWith('\n')
+          ? widget.text.substring(0, widget.text.length - 1)
+          : widget.text)
+      .split('\n')
+      .map((r) => r.replaceAll('\r', '').replaceAll('\t', '    '))
+      .toList();
+  ScrollController? _scroll;
+
+  @override
+  void dispose() {
+    _scroll?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final mono = TextStyle(fontFamily: 'MesloLGS Nerd Font Mono', fontSize: 13, height: 1.4, color: scheme.onSurface);
+    final cell = TextPainter(
+      text: TextSpan(text: 'M', style: mono),
+      textDirection: TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout();
+    final height = cell.height;
+    // The line a few rows down from the top, so what led to it shows too.
+    _scroll ??= ScrollController(initialScrollOffset: math.max(0, ((widget.line ?? 1) - 4) * height));
+    final gutter = '${_rows.length}'.length;
+    final longest = _rows.fold(0, (n, r) => math.max(n, r.length)).clamp(0, 1000);
+    final slash = widget.path.lastIndexOf('/');
+    return Scaffold(
+      appBar: AppBar(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(widget.path.substring(slash + 1), maxLines: 1, overflow: TextOverflow.ellipsis),
+            if (slash > 0)
+              Text(widget.path.substring(0, slash),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(color: scheme.outline)),
+          ],
+        ),
+      ),
+      body: Column(
+        children: [
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, box) => SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: SizedBox(
+                  width: math.max(box.maxWidth, (gutter + 2 + longest) * cell.width + 32),
+                  child: SelectionArea(
+                    child: ListView.builder(
+                      controller: _scroll,
+                      itemExtent: height,
+                      itemCount: _rows.length,
+                      itemBuilder: (context, i) => Container(
+                        color: i + 1 == widget.line ? scheme.secondaryContainer : null,
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: Row(
+                          children: [
+                            SelectionContainer.disabled(
+                              child: Text('${'${i + 1}'.padLeft(gutter)}  ',
+                                  style: mono.copyWith(color: scheme.outline), softWrap: false),
+                            ),
+                            Expanded(child: Text(_rows[i], style: mono, softWrap: false, overflow: TextOverflow.clip)),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (widget.lines > _rows.length)
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Text('The first ${_rows.length} of ${widget.lines} lines',
+                  style: theme.textTheme.bodySmall?.copyWith(color: scheme.outline)),
+            ),
+        ],
+      ),
+    );
   }
 }
