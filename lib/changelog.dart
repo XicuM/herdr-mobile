@@ -1,6 +1,12 @@
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
+    '2.2.3',
+    [
+      'Settings leaves the terminal\'s top bar: it is on the agents list and in the drawer.',
+    ]
+  ),
+  (
     '2.2.2',
     [
       'A machine that is connected no longer shows an error on its page.',
