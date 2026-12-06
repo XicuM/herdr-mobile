@@ -792,7 +792,7 @@ class HerdrClientService extends ChangeNotifier {
     if (low.contains('hostkey') || low.contains('host key')) {
       return "$host's host key changed. If it was reinstalled, forget its key on its page and connect again";
     }
-    if (low.contains('auth')) return "$host didn't accept this phone's key: add it to ~/.ssh/authorized_keys there (Settings shows it)";
+    if (low.contains('auth')) return "$host didn't accept this phone's key: copy the login command from its page and run it there";
     if (low.contains('not installed')) return 'herdr-core is not installed on $host';
     if (e is SocketException) {
       final os = '${e.message} ${e.osError?.message}'.toLowerCase();
