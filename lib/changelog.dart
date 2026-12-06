@@ -3,6 +3,12 @@ import 'package:flutter/material.dart';
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
+    '2.3.1',
+    [
+      'The status bar has the top bar\'s colour again after you leave and reopen the app.',
+    ]
+  ),
+  (
     '2.3.0',
     [
       'The usage sheet shows everything the herdr-usage mod knows: cost, the week\'s totals, balances, a limit reset on offer, and whether you\'re ahead of pace in each window.',
