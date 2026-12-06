@@ -146,8 +146,14 @@ class HcLink {
 
   bool _framed = false;
 
+  // Bytes the next frame needs before it's worth reading again: a big one (a first paint with its history)
+  // comes in many chunks, and taking the buffer for each would copy it over and over.
+  var _need = 0;
+
   void _read(Uint8List bytes) {
     _buf.add(bytes);
+    if (_buf.length < _need) return;
+    _need = 0;
     var all = _buf.takeBytes();
     var at = 0;
     if (!_framed) {
@@ -160,7 +166,10 @@ class HcLink {
     while (all.length - at >= 9) {
       final head = ByteData.sublistView(all, at, at + 9);
       final len = head.getUint32(5, Endian.little);
-      if (all.length - at - 9 < len) break;
+      if (all.length - at - 9 < len) {
+        _need = 9 + len;
+        break;
+      }
       final channel = head.getUint32(0, Endian.little);
       final payload = Uint8List.sublistView(all, at + 9, at + 9 + len);
       at += 9 + len;
@@ -178,7 +187,7 @@ class HcLink {
         }
       }
     }
-    if (at < all.length) _buf.add(Uint8List.fromList(all.sublist(at)));
+    if (at < all.length) _buf.add(all.sublist(at));
   }
 
   void _message(String text) {
