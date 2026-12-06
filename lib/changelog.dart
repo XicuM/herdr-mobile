@@ -1,6 +1,18 @@
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
+    '2.2.0',
+    [
+      'Pin agents to the top and mark them read or unread; the desktop sees the same. Long-press an agent for these, and pick what each swipe does in Settings.',
+      'Helpers list under the agent that started them, and fold away under a row that counts them.',
+      'Find in a terminal with its search button.',
+      'Tap a file path in a terminal to read the file at that line, or a terminal\'s address (t7) to go to it.',
+      'Rename tabs, and panes in a split, from a tab\'s menu.',
+      'See a space\'s uncommitted changes from the terminal, and make spaces and tabs without the Herdr desktop app.',
+      'An agent that finishes while you\'re on the list now shows as Done.',
+    ]
+  ),
+  (
     '2.1.0',
     [
       'The new-tab button offers the agents installed on that computer, as Herdr does.',
