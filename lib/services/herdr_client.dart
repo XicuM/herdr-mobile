@@ -1362,7 +1362,7 @@ done''';
         c.connected = up;
         if (up) _fetchLayout('$m/m/${f['name']}');
       }
-      c.failure = up ? null : (f['why'] as String?) ?? '${f['name']} is ${'${f['state']}'.replaceAll('_', ' ')}';
+      c.failure = up || f['state'] == 'connected' ? null : (f['why'] as String?) ?? '${f['name']} is ${'${f['state']}'.replaceAll('_', ' ')}';
     }
     final removed = _machines.where((x) => parentOf(x) == m && !children.containsKey(x)).toList();
     final kept = _machines.where((x) => parentOf(x) == m && children.containsKey(x)).toList();
