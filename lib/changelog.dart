@@ -1,6 +1,15 @@
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
+    '2.2.2',
+    [
+      'A machine that is connected no longer shows an error on its page.',
+      'Settings is back on the terminal\'s top bar.',
+      'Typing Enter on a hardware keyboard no longer slows the terminal down or repeats text.',
+      'Large terminal repaints load faster.',
+    ]
+  ),
+  (
     '2.2.1',
     [
       'The send button, typing into a terminal and scrolling full-screen agents work again.',
