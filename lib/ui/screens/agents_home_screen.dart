@@ -545,7 +545,8 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
         final machines = client.machines;
         final on = machines.where((m) => !client.isOff(m)).toList();
         final connected = on.where(client.isConnected).toList();
-        final rows = client.agentRows();
+        final tree = client.agentTree();
+        final rows = [for (final n in tree) n.row];
         // Agents that have gone drop out of the selection.
         _selected.retainWhere((a) => rows.any((r) => r.$1 == a.$1 && r.$3.paneId == a.$2));
         final selecting = _selected.isNotEmpty;
@@ -762,11 +763,11 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                                 child: ListView(
                                   padding: const EdgeInsets.only(bottom: 16),
                                   children: [
-                                    for (final (i, r) in rows.indexed) ...[
-                                      if (i == 0 || _section(rows[i - 1]) != _section(r))
-                                        _sectionTitle(context, _section(r),
-                                            rows.where((x) => _section(x) == _section(r)).length, first: i == 0),
-                                      _tile(context, r, machines.length > 1),
+                                    for (final (i, n) in tree.indexed) ...[
+                                      if (i == 0 || tree[i - 1].section != n.section)
+                                        _sectionTitle(context, _section(n.section),
+                                            tree.where((x) => x.section == n.section).length, first: i == 0),
+                                      _tile(context, n.row, machines.length > 1, depth: n.depth),
                                     ],
                                   ],
                                 ),
@@ -936,7 +937,10 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
   );
   }
 
-  Widget _tile(BuildContext context, (String, SessionSnapshot, AgentModel, PaneModel?) row, bool showMachine) {
+  /// An agent's row; a sub-agent's ([depth] > 0) is a dense one under its agent's, indented a step each
+  /// level, with only its summary (its place is its agent's) and its status mark on its one line.
+  Widget _tile(BuildContext context, (String, SessionSnapshot, AgentModel, PaneModel?) row, bool showMachine,
+      {int depth = 0}) {
     final (machine, snapshot, agent, pane) = row;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
@@ -1003,7 +1007,52 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
       rightAction: swipe(client.swipeLeft),
       child: GestureDetector(
         onSecondaryTapUp: (d) => _agentMenu(d, machine, agent),
-        child: ListTile(
+        child: depth > 0
+            ? ListTile(
+                dense: true,
+                selected: current,
+                selectedTileColor: scheme.secondaryContainer,
+                selectedColor: scheme.onSecondaryContainer,
+                tileColor: tileColor,
+                contentPadding: EdgeInsetsDirectional.only(start: 16.0 + 32 * depth, end: 24),
+                leading: GestureDetector(
+                  onTap: () => _toggle(key),
+                  child: selected
+                      ? CircleAvatar(
+                          radius: 12, backgroundColor: scheme.primary, child: Icon(Icons.check, size: 16, color: scheme.onPrimary))
+                      : SizedBox.square(dimension: 24, child: Center(child: AgentIcon(name: agent.name, size: 18))),
+                ),
+                minLeadingWidth: 24,
+                title: Row(
+                  children: [
+                    Expanded(
+                      child: Text(summary.isEmpty ? agent.name : summary,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontWeight: unread ? FontWeight.bold : null)),
+                    ),
+                    if (muted) ...[
+                      const SizedBox(width: 4),
+                      Icon(Icons.notifications_off_outlined, size: 16, color: scheme.outline),
+                    ],
+                    if (at != null) ...[
+                      const SizedBox(width: 8),
+                      Text(AgentsHomeScreen.ago(at), style: theme.textTheme.labelSmall?.copyWith(color: scheme.outline)),
+                    ],
+                    const SizedBox(width: 8),
+                    StatusGlyph(agent.status),
+                  ],
+                ),
+                onTap: () {
+                  if (_openKey != null) {
+                    setState(() => _openKey = null);
+                    return;
+                  }
+                  _selected.isEmpty ? _openAgent(context, machine, agent.paneId) : _toggle(key);
+                },
+                onLongPress: () => _toggle(key),
+              )
+            : ListTile(
         // On a wide screen, the agent whose terminal is beside the list is marked, as the drawer marks its space.
         selected: current,
         selectedTileColor: scheme.secondaryContainer,
@@ -1078,10 +1127,10 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     );
   }
 
-  /// A row's section: null while pinned, else its status, idle when it reports none.
-  static AgentStatus? _section((String, SessionSnapshot, AgentModel, PaneModel?) row) => row.$3.pinned
+  /// A section ([HerdrClientService.agentTree]'s): null for the pinned, else its status, idle for none.
+  static AgentStatus? _section(String section) => section == 'pinned'
       ? null
-      : switch (AgentStatus.fromString(row.$3.status)) { AgentStatus.unknown => AgentStatus.idle, final s => s };
+      : switch (AgentStatus.fromString(section)) { AgentStatus.unknown => AgentStatus.idle, final s => s };
 
   /// A section's title, as Herdr's: the status in its colour (Pinned in the plain one), then how many, dim.
   Widget _sectionTitle(BuildContext context, AgentStatus? status, int count, {required bool first}) {

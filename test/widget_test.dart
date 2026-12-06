@@ -2652,6 +2652,36 @@ void main() {
       expect(HerdrClientService.canRenameTab(s.tabs.firstWhere((t) => t.id != 'tb1').id), isFalse); // t3's own
     });
 
+    test("Sub-agents list under their agent, in its section; a helper's done doesn't move it", () {
+      const root = 'me@laptop';
+      final client = HerdrClientService()..setMachines([root], []);
+      Map term(String address, String state, {String? parent, int ms = 1000}) => {
+            'address': address,
+            'state': 'live',
+            'cwd': '/w',
+            'turn': 1,
+            'status_ms': ms,
+            'labels': {'herdr.seen': '0'},
+            if (parent != null) 'parent': parent,
+            'status': {'app': 'claude-code', 'state': state},
+          };
+      client.resetForTesting(root, [
+        term('t1', 'working', ms: 3000),
+        term('t2', 'idle', parent: 't1', ms: 2000), // a turn not read: done, its own news
+        term('t3', 'working', ms: 4000),
+        term('t4', 'blocked', parent: 't3'), // needs you: so does its agent's place
+        term('t5', 'working', parent: 't4'), // a helper's helper
+      ]);
+      expect([for (final n in client.agentTree()) (n.row.$3.paneId, n.depth, n.section)], [
+        ('t3', 0, 'blocked'),
+        ('t4', 1, 'blocked'),
+        ('t5', 2, 'blocked'),
+        ('t1', 0, 'working'),
+        ('t2', 1, 'working'),
+      ]);
+      expect(client.agentRows().map((r) => r.$3.paneId), ['t3', 't4', 't5', 't1', 't2']);
+    });
+
     test('Pins (herdr.pinned) come first, and herdr.seen says what can be marked read or unread', () {
       const root = 'me@laptop';
       final client = HerdrClientService()..setMachines([root], []);

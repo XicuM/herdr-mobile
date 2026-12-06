@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:material_color_utilities/material_color_utilities.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -980,6 +981,8 @@ class HerdrClientService extends ChangeNotifier {
           'completion_seq': t['turn'],
           'state_change_seq': t['status_ms'],
           'pinned': '${(t['labels'] as Map?)?['herdr.pinned'] ?? ''}'.isNotEmpty,
+          // The agent that started it, on its machine: `t1`, or `vps/t1` as this core names it.
+          if (t['parent'] case final String parent) 'parent': parent.substring(parent.lastIndexOf('/') + 1),
         }));
       }
     }
@@ -1504,10 +1507,15 @@ done''';
   /// The agents page's sections, in order, as Herdr's: what needs you, what's done, then what runs.
   static const sections = ['blocked', 'done', 'working', 'monitoring', 'idle'];
 
-  /// All agents across active machines, ordered as displayed on the agents page:
-  /// pinned ones first, then by [sections] (no status counts as idle), then by change timestamp (most recent
-  /// first), then by sequence.
-  List<(String, SessionSnapshot, AgentModel, PaneModel?)> agentRows() {
+  /// All agents across active machines, in the agents page's order ([agentTree]).
+  List<(String, SessionSnapshot, AgentModel, PaneModel?)> agentRows() => [for (final r in agentTree()) r.row];
+
+  /// The agents page, as Herdr's agents list: each agent followed by its sub-agents (those it started,
+  /// `parent`, on its machine), a level deeper each, unless they're pinned. Pinned ones come first, then by
+  /// [sections] (no status counts as idle), then most recently changed first. An agent's [section] is its
+  /// own status or a helper's more urgent one, where a helper's done is its own news (idle for its parent),
+  /// and its helpers are in it too; pinned ones are in `pinned`.
+  List<({(String, SessionSnapshot, AgentModel, PaneModel?) row, int depth, String section})> agentTree() {
     final rows = <(String, SessionSnapshot, AgentModel, PaneModel?)>[];
     for (final m in _machines) {
       if (_off.contains(m)) continue;
@@ -1518,17 +1526,48 @@ done''';
         rows.add((m, s, a, pane[a.paneId]));
       }
     }
-    int rank(AgentModel a) => a.pinned
-        ? -1
-        : switch (sections.indexOf(a.status.toLowerCase())) { -1 => sections.length - 1, final i => i };
-    DateTime at(String m, AgentModel a) => changedAt(a.paneId, m) ?? DateTime(0);
-    rows.sort((x, y) => rank(x.$3) != rank(y.$3)
-        ? rank(x.$3) - rank(y.$3)
-        : switch (at(y.$1, y.$3).compareTo(at(x.$1, x.$3))) {
-            0 => (y.$3.stateChangeSeq ?? 0) - (x.$3.stateChangeSeq ?? 0),
-            final c => c,
-          });
-    return rows;
+    String key((String, SessionSnapshot, AgentModel, PaneModel?) r) => '${r.$1}/${r.$3.paneId}';
+    final byKey = {for (final r in rows) key(r): r};
+    final kids = <String, List<(String, SessionSnapshot, AgentModel, PaneModel?)>>{};
+    final tops = <(String, SessionSnapshot, AgentModel, PaneModel?)>[];
+    for (final r in rows) {
+      final parent = r.$3.parent == null ? null : '${r.$1}/${r.$3.parent}';
+      if (parent != null && parent != key(r) && byKey.containsKey(parent) && !r.$3.pinned) {
+        (kids[parent] ??= []).add(r);
+      } else {
+        tops.add(r);
+      }
+    }
+    int rank(String status) => switch (sections.indexOf(status.toLowerCase())) { -1 => sections.length - 1, final i => i };
+    // The most urgent of its own status and its helpers', each helper's done as idle (a few levels deep at most).
+    int urgency((String, SessionSnapshot, AgentModel, PaneModel?) r, {bool own = true, int depth = 0}) => [
+          rank(!own && r.$3.status == 'done' ? 'idle' : r.$3.status),
+          if (depth < 8)
+            for (final k in kids[key(r)] ?? const <(String, SessionSnapshot, AgentModel, PaneModel?)>[])
+              urgency(k, own: false, depth: depth + 1),
+        ].reduce(math.min);
+    DateTime at((String, SessionSnapshot, AgentModel, PaneModel?) r) => changedAt(r.$3.paneId, r.$1) ?? DateTime(0);
+    int recent((String, SessionSnapshot, AgentModel, PaneModel?) x, (String, SessionSnapshot, AgentModel, PaneModel?) y) =>
+        switch (at(y).compareTo(at(x))) { 0 => (y.$3.stateChangeSeq ?? 0) - (x.$3.stateChangeSeq ?? 0), final c => c };
+    int order((String, SessionSnapshot, AgentModel, PaneModel?) r) => r.$3.pinned ? -1 : urgency(r);
+    tops.sort((x, y) => order(x) != order(y) ? order(x) - order(y) : recent(x, y));
+    final out = <({(String, SessionSnapshot, AgentModel, PaneModel?) row, int depth, String section})>[];
+    void add((String, SessionSnapshot, AgentModel, PaneModel?) r, int depth, String section) {
+      out.add((row: r, depth: depth, section: section));
+      final mine = [...?kids[key(r)]]..sort((x, y) => rank(x.$3.status) != rank(y.$3.status)
+          ? rank(x.$3.status) - rank(y.$3.status)
+          : recent(x, y));
+      if (depth < 8) {
+        for (final k in mine) {
+          add(k, depth + 1, section);
+        }
+      }
+    }
+
+    for (final r in tops) {
+      add(r, 0, r.$3.pinned ? 'pinned' : sections[urgency(r)]);
+    }
+    return out;
   }
 
   /// The agent (machine, pane) [step] places from the one on screen, wrapping around,

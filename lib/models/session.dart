@@ -172,6 +172,9 @@ class AgentModel {
   /// Pinned to the top of the list, on every Herdr client (`herdr.pinned`).
   final bool pinned;
 
+  /// The terminal (its local address) of the agent that started this one, for a sub-agent.
+  final String? parent;
+
   AgentModel({
     required this.name,
     required this.paneId,
@@ -180,6 +183,7 @@ class AgentModel {
     this.stateChangeSeq,
     this.usage,
     this.pinned = false,
+    this.parent,
   });
 
   factory AgentModel.fromJson(Map<String, dynamic> json) {
@@ -192,6 +196,7 @@ class AgentModel {
       stateChangeSeq: json['state_change_seq'],
       usage: json['usage'] is Map<String, dynamic> ? AgentUsage.fromJson(json['usage'] as Map<String, dynamic>) : null,
       pinned: json['pinned'] == true,
+      parent: json['parent'] as String?,
     );
   }
 }
