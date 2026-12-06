@@ -59,6 +59,9 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
   /// The key (`machine/pane_id`) of the agent row currently slid open, if any.
   String? _openKey;
 
+  /// The agents (`machine/pane_id`) whose helpers are folded away, for the session.
+  static final _folded = <String>{};
+
   final _scaffold = GlobalKey<ScaffoldState>();
 
   /// What's searched for; null while the search is closed.
@@ -547,6 +550,15 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
         final connected = on.where(client.isConnected).toList();
         final tree = client.agentTree();
         final rows = [for (final n in tree) n.row];
+        // The tree's rows on show, by index: a folded agent's helpers (the rows deeper than it, up to the
+        // next that isn't) are left out, its fold row standing for them.
+        final visible = <int>[];
+        int? hideBelow;
+        for (final (i, n) in tree.indexed) {
+          if (hideBelow != null && n.depth > hideBelow) continue;
+          hideBelow = _folded.contains('${n.row.$1}/${n.row.$3.paneId}') ? n.depth : null;
+          visible.add(i);
+        }
         // Agents that have gone drop out of the selection.
         _selected.retainWhere((a) => rows.any((r) => r.$1 == a.$1 && r.$3.paneId == a.$2));
         final selecting = _selected.isNotEmpty;
@@ -763,11 +775,15 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                                 child: ListView(
                                   padding: const EdgeInsets.only(bottom: 16),
                                   children: [
-                                    for (final (i, n) in tree.indexed) ...[
-                                      if (i == 0 || tree[i - 1].section != n.section)
-                                        _sectionTitle(context, _section(n.section),
-                                            tree.where((x) => x.section == n.section).length, first: i == 0),
-                                      _tile(context, n.row, machines.length > 1, depth: n.depth),
+                                    for (final (j, i) in visible.indexed) ...[
+                                      if (j == 0 || tree[visible[j - 1]].section != tree[i].section)
+                                        _sectionTitle(context, _section(tree[i].section),
+                                            tree.where((x) => x.section == tree[i].section).length, first: j == 0),
+                                      _tile(context, tree[i].row, machines.length > 1, depth: tree[i].depth),
+                                      if (tree.skip(i + 1).takeWhile((x) => x.depth > tree[i].depth).toList()
+                                          case final helpers when helpers.isNotEmpty)
+                                        _foldRow(context, '${tree[i].row.$1}/${tree[i].row.$3.paneId}', helpers,
+                                            tree[i].depth + 1),
                                     ],
                                   ],
                                 ),
@@ -1122,6 +1138,36 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
           _selected.isEmpty ? _openAgent(context, machine, agent.paneId) : _toggle(key);
         },
         onLongPress: () => _toggle(key),
+        ),
+      ),
+    );
+  }
+
+  /// The row between an agent and its [helpers], at their [depth]: how many, and a tap folds them away or
+  /// back. Folded, it carries the most urgent one's status mark, so a helper that needs you still shows.
+  Widget _foldRow(BuildContext context, String key, List<({(String, SessionSnapshot, AgentModel, PaneModel?) row, int depth, String section})> helpers, int depth) {
+    final scheme = Theme.of(context).colorScheme;
+    final folded = _folded.contains(key);
+    int rank(String s) => switch (HerdrClientService.sections.indexOf(s)) { -1 => 99, final i => i };
+    final urgent = helpers.map((h) => h.row.$3.status).reduce((a, b) => rank(a) <= rank(b) ? a : b);
+    return InkWell(
+      onTap: () => setState(() => folded ? _folded.remove(key) : _folded.add(key)),
+      child: Container(
+        height: 40,
+        padding: EdgeInsetsDirectional.only(start: 16.0 + 32 * depth, end: 24),
+        child: Row(
+          children: [
+            SizedBox.square(
+              dimension: 24,
+              child: Icon(folded ? Icons.chevron_right : Icons.expand_more, size: 20, color: scheme.outline),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Text('${helpers.length} ${helpers.length == 1 ? 'helper' : 'helpers'}',
+                  style: Theme.of(context).textTheme.labelLarge?.copyWith(color: scheme.outline)),
+            ),
+            if (folded) StatusGlyph(urgent),
+          ],
         ),
       ),
     );

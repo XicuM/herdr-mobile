@@ -1195,6 +1195,46 @@ void main() {
 
 
 
+    testWidgets("An agent's helpers fold away under a row that counts them, and back", (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      const root = 'me@laptop';
+      final client = HerdrClientService()..setMachines([root], []);
+      Map term(String address, String state, String title, {String? parent}) => {
+            'address': address,
+            'state': 'live',
+            'cwd': '/w',
+            'turn': 0,
+            'title': title,
+            'status_ms': 1000,
+            if (parent != null) 'parent': parent,
+            'status': {'app': 'claude-code', 'state': state},
+          };
+      client.resetForTesting(root, [
+        term('t1', 'working', 'Main task'),
+        term('t2', 'blocked', 'Helper task', parent: 't1'),
+        term('t3', 'working', 'Deep task', parent: 't2'),
+      ]);
+      await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: client)));
+      await tester.pump();
+      expect(find.text('2 helpers'), findsOneWidget); // t1's, all the way down
+      expect(find.text('1 helper'), findsOneWidget); // t2's
+      expect(find.text('Deep task'), findsOneWidget);
+
+      await tester.tap(find.text('2 helpers'));
+      await tester.pump();
+      expect(find.text('Main task'), findsOneWidget);
+      for (final gone in ['Helper task', 'Deep task', '1 helper']) {
+        expect(find.text(gone), findsNothing);
+      }
+      expect(find.byType(StatusGlyph), findsNWidgets(2)); // t1's own, and its folded helpers' most urgent
+
+      await tester.tap(find.text('2 helpers'));
+      await tester.pump();
+      expect(find.text('Helper task'), findsOneWidget);
+      expect(find.text('Deep task'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+    });
+
     testWidgets('AgentsHomeScreen displays machines, agents sorted by urgency, and opens terminal on tap',
         (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
