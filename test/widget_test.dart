@@ -1234,7 +1234,9 @@ void main() {
 
       expect(find.text('Connecting…'), findsOneWidget);
 
-      // Swiping it right reveals Mute, and pressing Mute mutes it
+      // With Mute picked for it in Settings, swiping it right reveals Mute, and pressing Mute mutes it
+      client.setSwipe(right: SwipeAction.mute);
+      await tester.pump();
       await tester.drag(find.text('antigravity-refactor'), const Offset(500, 0));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
@@ -1646,7 +1648,7 @@ void main() {
       await tester.pumpAndSettle();
 
       final switchTile = find.widgetWithText(SwitchListTile, 'Hide message bar');
-      await tester.drag(find.byType(ListView), const Offset(0, -300));
+      await tester.scrollUntilVisible(switchTile, 200);
       await tester.pumpAndSettle();
       expect(switchTile, findsOneWidget);
       expect(client.hideMessageTerminal, isFalse);
@@ -2588,6 +2590,38 @@ void main() {
       expect(alerts.single.arguments['title'], 'Claude finished');
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(const MethodChannel('herdr/android'), null);
+    });
+
+    test('Pins (herdr.pinned) come first, and herdr.seen says what can be marked read or unread', () {
+      const root = 'me@laptop';
+      final client = HerdrClientService()..setMachines([root], []);
+      Map term(String address, String state, int turn, Map labels) => {
+            'address': address,
+            'state': 'live',
+            'cwd': '/w',
+            'turn': turn,
+            'status_ms': 1000,
+            'labels': labels,
+            'status': {'app': 'claude-code', 'state': state},
+          };
+      client.resetForTesting(root, [
+        term('t1', 'idle', 2, {'herdr.seen': '2'}), // its last turn read
+        term('t2', 'working', 0, {'herdr.pinned': '1'}),
+        term('t3', 'idle', 1, {'herdr.seen': '0'}), // a turn not yet read: done
+      ]);
+      expect([for (final r in client.agentRows()) r.$3.paneId], ['t2', 't3', 't1']);
+      expect(client.isPinned('t2', root), isTrue);
+      expect(client.isRead('t1', root), isTrue);
+      expect(client.isRead('t3', root), isFalse);
+      expect(client.isRead('t2', root), isNull); // working: nothing to read yet
+
+      // Unpinned elsewhere (an empty label is none), it takes its status's place again.
+      client.handleNotificationForTesting(root, {
+        'method': 'event',
+        'params': {'type': 'labels', 'terminal': 't2', 'data': {'labels': {'herdr.pinned': ''}}},
+      });
+      expect(client.isPinned('t2', root), isFalse);
+      expect([for (final r in client.agentRows()) r.$3.paneId], ['t3', 't2', 't1']);
     });
 
     test('HerdrClientService tab and workspace navigation and jumpToAttention', () {

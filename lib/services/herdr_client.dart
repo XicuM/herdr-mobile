@@ -12,6 +12,18 @@ import 'hc.dart';
 /// What the volume keys do on the terminal screen; [volume] leaves them to the system.
 enum VolumeKeys { fontSize, arrows, volume }
 
+/// What swiping an agent's row one way reveals (prefs `swipe_right`, `swipe_left`).
+enum SwipeAction {
+  read('Mark read / unread'),
+  pin('Pin'),
+  mute('Mute'),
+  close('Close'),
+  none('Nothing');
+
+  const SwipeAction(this.label);
+  final String label;
+}
+
 /// What Enter does in the message box; [newline] inserts a new line (Ctrl+Enter sends),
 /// [send] sends the message (Shift+Enter inserts a new line).
 enum EnterBehavior { newline, send }
@@ -107,6 +119,7 @@ class HerdrClientService extends ChangeNotifier {
 
   bool _keyBar = false;
   VolumeKeys _volumeKeys = VolumeKeys.fontSize;
+  SwipeAction _swipeRight = SwipeAction.read, _swipeLeft = SwipeAction.close;
   bool _pinchZoom = true;
   bool _hideMessageTerminal = false;
   EnterBehavior _enterBehavior = EnterBehavior.newline;
@@ -510,6 +523,42 @@ class HerdrClientService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Whether the agent in [paneId] on [machine] (or the active machine) is pinned: its `herdr.pinned`
+  /// label, so every Herdr client shows it first.
+  bool isPinned(String paneId, [String? machine]) =>
+      snapshotOf(machine ?? this.machine)?.agentOf(paneId)?.pinned ?? false;
+
+  /// Pins [paneId] on [machine] (or the active machine) to the top of the list, or unpins it (an empty
+  /// label is no label).
+  void setPinned(String paneId, bool on, [String? machine]) {
+    final m = machine ?? this.machine;
+    _label(m, paneId, 'herdr.pinned', on ? '1' : '');
+    _rebuild(m);
+    notifyListeners();
+  }
+
+  /// Whether the agent in [paneId] on [machine] (or the active machine) has its last turn read (true) or
+  /// not (false, done); null while there's no finished turn to read or mark unread.
+  bool? isRead(String paneId, [String? machine]) {
+    final m = machine ?? this.machine;
+    final t = _conns[m]?.terminals[paneId];
+    final status = snapshotOf(m)?.agentOf(paneId)?.status;
+    if (status == 'done') return false;
+    if (status == 'idle' && t?['turn'] is int && t!['turn'] > 0) return true;
+    return null;
+  }
+
+  /// Marks [paneId]'s last turn on [machine] (or the active machine) read, or unread: `herdr.seen` at
+  /// its turn, or one below it, as Herdr's mark unread does.
+  void setRead(String paneId, bool read, [String? machine]) {
+    final m = machine ?? this.machine;
+    final turn = _conns[m]?.terminals[paneId]?['turn'];
+    if (turn is! int) return;
+    _label(m, paneId, 'herdr.seen', '${read ? turn : turn - 1}');
+    _rebuild(m);
+    notifyListeners();
+  }
+
   /// Opens the system notification settings for this application on Android.
   void openNotificationSettings() => _native('openNotificationSettings');
 
@@ -537,6 +586,19 @@ class HerdrClientService extends ChangeNotifier {
   }
 
   VolumeKeys get volumeKeys => _volumeKeys;
+
+  /// What swiping an agent's row right, or left, reveals.
+  SwipeAction get swipeRight => _swipeRight;
+  SwipeAction get swipeLeft => _swipeLeft;
+
+  void setSwipe({SwipeAction? right, SwipeAction? left}) {
+    _swipeRight = right ?? _swipeRight;
+    _swipeLeft = left ?? _swipeLeft;
+    SharedPreferences.getInstance().then((p) => p
+      ..setString('swipe_right', _swipeRight.name)
+      ..setString('swipe_left', _swipeLeft.name));
+    notifyListeners();
+  }
 
   void setVolumeKeys(VolumeKeys v) {
     _volumeKeys = v;
@@ -578,6 +640,8 @@ class HerdrClientService extends ChangeNotifier {
     _brightness = Brightness.values.asNameMap()[p.getString('theme_mode')];
     _keyBar = p.getBool('show_keys') ?? false;
     _volumeKeys = VolumeKeys.values.asNameMap()[p.getString('volume_keys')] ?? VolumeKeys.fontSize;
+    _swipeRight = SwipeAction.values.asNameMap()[p.getString('swipe_right')] ?? SwipeAction.read;
+    _swipeLeft = SwipeAction.values.asNameMap()[p.getString('swipe_left')] ?? SwipeAction.close;
     _pinchZoom = p.getBool('pinch_zoom') ?? true;
     _hideMessageTerminal = p.getBool('hide_message_terminal') ?? false;
     _enterBehavior = EnterBehavior.values.asNameMap()[p.getString('enter_behavior')] ?? EnterBehavior.newline;
@@ -914,6 +978,7 @@ class HerdrClientService extends ChangeNotifier {
           'status': _statusOf(t),
           'completion_seq': t['turn'],
           'state_change_seq': t['status_ms'],
+          'pinned': '${(t['labels'] as Map?)?['herdr.pinned'] ?? ''}'.isNotEmpty,
         }));
       }
     }
@@ -1093,12 +1158,17 @@ done''';
   /// Marks [paneId]'s last turn viewed (`herdr.seen`), as Herdr does for the terminal on screen.
   void _markSeen(String m, String paneId) {
     final t = _conns[m]?.terminals[paneId];
+    if (t == null || t['turn'] is! int || (t['labels'] as Map?)?['herdr.seen'] == '${t['turn']}') return;
+    _label(m, paneId, 'herdr.seen', '${t['turn']}');
+  }
+
+  /// Sets [paneId]'s label [key] on [m], here at once and in herdr-core, whose `labels` event follows.
+  void _label(String m, String paneId, String key, String value) {
+    final t = _conns[m]?.terminals[paneId];
     final link = linkOf(m);
-    if (t == null || link == null || t['turn'] is! int) return;
-    final labels = t['labels'] = Map.of(t['labels'] as Map? ?? const {});
-    if (labels['herdr.seen'] == '${t['turn']}') return;
-    labels['herdr.seen'] = '${t['turn']}';
-    link.call('terminal.label', {'terminal': addressOf(m, paneId), 'labels': {'herdr.seen': '${t['turn']}'}}).catchError((_) {});
+    if (t == null || link == null) return;
+    t['labels'] = {...?(t['labels'] as Map?), key: value};
+    link.call('terminal.label', {'terminal': addressOf(m, paneId), 'labels': {key: value}}).catchError((_) {});
   }
 
   /// The terminals of a layout node's blocks, in order.
@@ -1434,7 +1504,8 @@ done''';
   static const sections = ['blocked', 'done', 'working', 'monitoring', 'idle'];
 
   /// All agents across active machines, ordered as displayed on the agents page:
-  /// by [sections] (no status counts as idle), then by change timestamp (most recent first), then by sequence.
+  /// pinned ones first, then by [sections] (no status counts as idle), then by change timestamp (most recent
+  /// first), then by sequence.
   List<(String, SessionSnapshot, AgentModel, PaneModel?)> agentRows() {
     final rows = <(String, SessionSnapshot, AgentModel, PaneModel?)>[];
     for (final m in _machines) {
@@ -1446,7 +1517,9 @@ done''';
         rows.add((m, s, a, pane[a.paneId]));
       }
     }
-    int rank(AgentModel a) => switch (sections.indexOf(a.status.toLowerCase())) { -1 => sections.length - 1, final i => i };
+    int rank(AgentModel a) => a.pinned
+        ? -1
+        : switch (sections.indexOf(a.status.toLowerCase())) { -1 => sections.length - 1, final i => i };
     DateTime at(String m, AgentModel a) => changedAt(a.paneId, m) ?? DateTime(0);
     rows.sort((x, y) => rank(x.$3) != rank(y.$3)
         ? rank(x.$3) - rank(y.$3)

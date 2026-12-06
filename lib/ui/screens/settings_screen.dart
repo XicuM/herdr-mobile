@@ -187,6 +187,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
             ],
             const Divider(),
+            section('Agent list'),
+            for (final (right, icon, title) in [
+              (true, Icons.swipe_right_outlined, 'Swipe right'),
+              (false, Icons.swipe_left_outlined, 'Swipe left'),
+            ])
+              ListTile(
+                leading: Icon(icon),
+                title: Text(title),
+                trailing: DropdownButton<SwipeAction>(
+                  value: right ? client.swipeRight : client.swipeLeft,
+                  underline: const SizedBox.shrink(),
+                  items: [for (final a in SwipeAction.values) DropdownMenuItem(value: a, child: Text(a.label))],
+                  onChanged: (a) => setState(() => right ? client.setSwipe(right: a) : client.setSwipe(left: a)),
+                ),
+              ),
+            const Divider(),
             section('Terminal'),
             ListTile(
               leading: const Icon(Icons.format_size),

@@ -14,8 +14,10 @@ import 'terminal_screen.dart';
 /// The home screen, like a chat list: every agent on every connected machine, most urgent first and
 /// within that most recently changed first. Each row shows, as its terminal's top bar does, the summary
 /// the agent's terminal title gives, and under it its workspace, tab and status.
-/// Tap one for its terminal; swipe right to reveal Mute, left to reveal Close. Long-press one, or
-/// tap its avatar, to select it, as in Gmail: then taps select more and the top bar mutes or closes them all.
+/// Tap one for its terminal; swipe either way to reveal the action Settings gives that side (by default
+/// right marks it read or unread, left closes it). Long-press one, or tap its avatar, to select it, as in
+/// Gmail: then taps select more and the top bar pins, mutes or closes them all, and under ⋮ marks them
+/// read or unread. Pinned agents (`herdr.pinned`, shared with Herdr) come first, under Pinned.
 /// The top bar is Gmail's: ☰ opens the workspaces (and Settings), the search finds agents, workspaces,
 /// tabs and machines, a section each, and the machines' icon, green while one is connected, opens them.
 class AgentsHomeScreen extends StatefulWidget {
@@ -315,21 +317,49 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
   void _toggle((String, String) agent) =>
       setState(() => _selected.contains(agent) ? _selected.remove(agent) : _selected.add(agent));
 
-  /// Desktop right-click on an agent row: the swipe actions (mute/close) as a menu, plus open/select.
+  /// What [action] does to [agent] now: its icon, its label and the deed; null when it does nothing to it
+  /// (marking read an agent with no finished turn, or [SwipeAction.none]).
+  (IconData, String, VoidCallback)? _actionFor(SwipeAction action, String machine, AgentModel agent) {
+    final id = agent.paneId;
+    switch (action) {
+      case SwipeAction.read:
+        return switch (client.isRead(id, machine)) {
+          true => (Icons.mark_chat_unread_outlined, 'Mark unread', () => client.setRead(id, false, machine)),
+          false => (Icons.mark_chat_read_outlined, 'Mark read', () => client.setRead(id, true, machine)),
+          null => null,
+        };
+      case SwipeAction.pin:
+        final on = client.isPinned(id, machine);
+        return (on ? Icons.push_pin : Icons.push_pin_outlined, on ? 'Unpin' : 'Pin', () => client.setPinned(id, !on, machine));
+      case SwipeAction.mute:
+        final on = client.isMuted(id, machine);
+        return (
+          on ? Icons.notifications_outlined : Icons.notifications_off_outlined,
+          on ? 'Unmute' : 'Mute',
+          () => client.setMuted(id, !on, machine)
+        );
+      case SwipeAction.close:
+        return (Icons.close, 'Close', () => _close([(machine, id)]));
+      case SwipeAction.none:
+        return null;
+    }
+  }
+
+  /// Desktop right-click on an agent row: every action as a menu, plus open/select.
   Future<void> _agentMenu(TapUpDetails details, String machine, AgentModel agent) async {
     final key = (machine, agent.paneId);
-    final muted = client.isMuted(agent.paneId, machine);
     final at = details.globalPosition;
-    final picked = await showMenu<String>(
+    final actions = [
+      for (final a in [SwipeAction.pin, SwipeAction.mute, SwipeAction.read])
+        if (_actionFor(a, machine, agent) case final action?) action,
+    ];
+    final picked = await showMenu<Object>(
       context: context,
       position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
       items: [
         const PopupMenuItem(value: 'open', child: ListTile(leading: Icon(Icons.terminal), title: Text('Open terminal'))),
-        PopupMenuItem(
-            value: 'mute',
-            child: ListTile(
-                leading: Icon(muted ? Icons.notifications_outlined : Icons.notifications_off_outlined),
-                title: Text(muted ? 'Unmute' : 'Mute'))),
+        for (final (icon, label, run) in actions)
+          PopupMenuItem(value: run, child: ListTile(leading: Icon(icon), title: Text(label))),
         PopupMenuItem(
             value: 'select',
             child: ListTile(
@@ -353,8 +383,8 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
           _toggle(key);
           _openAgent(context, machine, agent.paneId);
         }
-      case 'mute':
-        client.setMuted(agent.paneId, !muted, machine);
+      case final VoidCallback run:
+        run();
       case 'select':
         _toggle(key);
       case 'close':
@@ -367,6 +397,23 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     final on = _selected.any((a) => !client.isMuted(a.$2, a.$1));
     for (final (m, id) in _selected) {
       client.setMuted(id, on, m);
+    }
+    setState(_selected.clear);
+  }
+
+  /// Pins them all, or unpins them when all already are.
+  void _pinSelected() {
+    final on = _selected.any((a) => !client.isPinned(a.$2, a.$1));
+    for (final (m, id) in _selected) {
+      client.setPinned(id, on, m);
+    }
+    setState(_selected.clear);
+  }
+
+  /// Marks those of them that can be read, or unread.
+  void _readSelected(bool read) {
+    for (final (m, id) in _selected) {
+      if (client.isRead(id, m) == !read) client.setRead(id, read, m);
     }
     setState(_selected.clear);
   }
@@ -503,6 +550,9 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
         _selected.retainWhere((a) => rows.any((r) => r.$1 == a.$1 && r.$3.paneId == a.$2));
         final selecting = _selected.isNotEmpty;
         final allMuted = _selected.every((a) => client.isMuted(a.$2, a.$1));
+        final allPinned = _selected.every((a) => client.isPinned(a.$2, a.$1));
+        final anyUnread = _selected.any((a) => client.isRead(a.$2, a.$1) == false);
+        final anyRead = _selected.any((a) => client.isRead(a.$2, a.$1) == true);
 
         // Each word must be somewhere in what a result shows or is known by.
         final searching = _query != null;
@@ -579,11 +629,12 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                   onPressed: () => setState(_selected.clear),
                 ),
                 title: Text('${_selected.length}'),
+                // The most used as icons, the rest under ⋮, as Gmail's and Messages' selection bars.
                 actions: [
                   IconButton(
-                    tooltip: 'Select all',
-                    icon: const Icon(Icons.select_all),
-                    onPressed: () => setState(() => _selected.addAll([for (final r in shown) (r.$1, r.$3.paneId)])),
+                    tooltip: allPinned ? 'Unpin' : 'Pin',
+                    icon: Icon(allPinned ? Icons.push_pin : Icons.push_pin_outlined),
+                    onPressed: _pinSelected,
                   ),
                   IconButton(
                     tooltip: allMuted ? 'Unmute' : 'Mute',
@@ -594,6 +645,18 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                     tooltip: 'Close',
                     icon: const Icon(Icons.close),
                     onPressed: () => _close(_selected.toList()),
+                  ),
+                  PopupMenuButton<VoidCallback>(
+                    tooltip: 'More',
+                    onSelected: (run) => run(),
+                    itemBuilder: (_) => [
+                      if (anyUnread) PopupMenuItem(value: () => _readSelected(true), child: const Text('Mark read')),
+                      if (anyRead) PopupMenuItem(value: () => _readSelected(false), child: const Text('Mark unread')),
+                      PopupMenuItem(
+                        value: () => setState(() => _selected.addAll([for (final r in shown) (r.$1, r.$3.paneId)])),
+                        child: const Text('Select all'),
+                      ),
+                    ],
                   ),
                 ],
               )
@@ -894,7 +957,34 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
 
     final rowKeyStr = '$machine/${agent.paneId}';
 
-    // Slide right to reveal Mute, left to reveal Close. Pressing the revealed button performs the action.
+    // Slide right, or left, to reveal the action Settings gives that side. Pressing it performs it.
+    Widget? swipe(SwipeAction action) {
+      final (icon, label, run) = _actionFor(action, machine, agent) ?? (null, null, null);
+      if (run == null) return null;
+      final bg = action == SwipeAction.close ? scheme.error : scheme.secondaryContainer;
+      final fg = action == SwipeAction.close ? scheme.onError : scheme.onSecondaryContainer;
+      return Material(
+        color: bg,
+        child: InkWell(
+          onTap: () {
+            setState(() => _openKey = null);
+            run();
+          },
+          child: SizedBox(
+            width: 84,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, color: fg, size: 22),
+                const SizedBox(height: 4),
+                Text(label!, style: theme.textTheme.labelMedium?.copyWith(color: fg, fontWeight: FontWeight.bold)),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     return _SlideActionRow(
       key: ValueKey(rowKeyStr),
       isOpen: _openKey == rowKeyStr,
@@ -909,62 +999,8 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
         if (_openKey != null && _openKey != rowKeyStr) setState(() => _openKey = rowKeyStr);
       },
       tileColor: tileColor,
-      leftAction: Material(
-        color: scheme.secondaryContainer,
-        child: InkWell(
-          onTap: () {
-            setState(() => _openKey = null);
-            client.setMuted(agent.paneId, !muted, machine);
-          },
-          child: SizedBox(
-            width: 84,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  muted ? Icons.notifications_outlined : Icons.notifications_off_outlined,
-                  color: scheme.onSecondaryContainer,
-                  size: 22,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  muted ? 'Unmute' : 'Mute',
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    color: scheme.onSecondaryContainer,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-      rightAction: Material(
-        color: scheme.error,
-        child: InkWell(
-          onTap: () {
-            setState(() => _openKey = null);
-            _close([key]);
-          },
-          child: SizedBox(
-            width: 84,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(Icons.close, color: scheme.onError, size: 22),
-                const SizedBox(height: 4),
-                Text(
-                  'Close',
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    color: scheme.onError,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+      leftAction: swipe(client.swipeRight),
+      rightAction: swipe(client.swipeLeft),
       child: GestureDetector(
         onSecondaryTapUp: (d) => _agentMenu(d, machine, agent),
         child: ListTile(
@@ -1015,6 +1051,10 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
               const SizedBox(width: 4),
               Icon(Icons.notifications_off_outlined, size: 16, color: scheme.outline),
             ],
+            if (agent.pinned) ...[
+              const SizedBox(width: 4),
+              Icon(Icons.push_pin, size: 16, color: scheme.outline),
+            ],
             if (hasDraft) ...[
               const SizedBox(width: 4),
               Text('Draft',
@@ -1038,21 +1078,22 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     );
   }
 
-  /// A row's section: its status, idle when it reports none.
-  static AgentStatus _section((String, SessionSnapshot, AgentModel, PaneModel?) row) =>
-      switch (AgentStatus.fromString(row.$3.status)) { AgentStatus.unknown => AgentStatus.idle, final s => s };
+  /// A row's section: null while pinned, else its status, idle when it reports none.
+  static AgentStatus? _section((String, SessionSnapshot, AgentModel, PaneModel?) row) => row.$3.pinned
+      ? null
+      : switch (AgentStatus.fromString(row.$3.status)) { AgentStatus.unknown => AgentStatus.idle, final s => s };
 
-  /// A section's title, as Herdr's: the status in its colour, then how many, dim.
-  Widget _sectionTitle(BuildContext context, AgentStatus status, int count, {required bool first}) {
+  /// A section's title, as Herdr's: the status in its colour (Pinned in the plain one), then how many, dim.
+  Widget _sectionTitle(BuildContext context, AgentStatus? status, int count, {required bool first}) {
     final theme = Theme.of(context);
     return Padding(
       padding: EdgeInsets.fromLTRB(16, first ? 8 : 16, 16, 4),
       child: Text.rich(
         TextSpan(children: [
-          TextSpan(text: status.label.replaceAll('…', '')),
+          TextSpan(text: status?.label.replaceAll('…', '') ?? 'Pinned'),
           TextSpan(text: '  $count', style: TextStyle(color: theme.colorScheme.outline)),
         ]),
-        style: theme.textTheme.titleSmall?.copyWith(color: status.on(context)),
+        style: theme.textTheme.titleSmall?.copyWith(color: status?.on(context) ?? theme.colorScheme.onSurfaceVariant),
       ),
     );
   }
@@ -1089,8 +1130,8 @@ class _SlideActionRow extends StatefulWidget {
   final VoidCallback onOpen;
   final VoidCallback onClose;
   final VoidCallback? onDragStart;
-  final Widget leftAction;
-  final Widget rightAction;
+  final Widget? leftAction;
+  final Widget? rightAction;
   final Color tileColor;
   final Widget child;
 
@@ -1159,7 +1200,9 @@ class _SlideActionRowState extends State<_SlideActionRow> with SingleTickerProvi
   void _onDragUpdate(DragUpdateDetails details) {
     if (!widget.enabled) return;
     final delta = details.primaryDelta ?? 0.0;
-    _dragExtent = (_dragExtent + delta).clamp(-_SlideActionRow.actionWidth, _SlideActionRow.actionWidth);
+    _dragExtent = (_dragExtent + delta).clamp(
+        widget.rightAction == null ? 0.0 : -_SlideActionRow.actionWidth,
+        widget.leftAction == null ? 0.0 : _SlideActionRow.actionWidth);
     _controller.value = _dragExtent / _SlideActionRow.actionWidth;
   }
 
@@ -1215,7 +1258,7 @@ class _SlideActionRowState extends State<_SlideActionRow> with SingleTickerProvi
                             alignment: Alignment.center,
                             minWidth: _SlideActionRow.actionWidth,
                             maxWidth: _SlideActionRow.actionWidth,
-                            child: widget.rightAction,
+                            child: widget.rightAction ?? const SizedBox.shrink(),
                           ),
                         ),
                       ),
@@ -1232,7 +1275,7 @@ class _SlideActionRowState extends State<_SlideActionRow> with SingleTickerProvi
                             alignment: Alignment.center,
                             minWidth: _SlideActionRow.actionWidth,
                             maxWidth: _SlideActionRow.actionWidth,
-                            child: widget.leftAction,
+                            child: widget.leftAction ?? const SizedBox.shrink(),
                           ),
                         ),
                       ),

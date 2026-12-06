@@ -164,6 +164,9 @@ class AgentModel {
   /// Optional subscription usage and rate limits attached by the bridge.
   final AgentUsage? usage;
 
+  /// Pinned to the top of the list, on every Herdr client (`herdr.pinned`).
+  final bool pinned;
+
   AgentModel({
     required this.name,
     required this.paneId,
@@ -171,6 +174,7 @@ class AgentModel {
     this.completionSeq,
     this.stateChangeSeq,
     this.usage,
+    this.pinned = false,
   });
 
   factory AgentModel.fromJson(Map<String, dynamic> json) {
@@ -182,6 +186,7 @@ class AgentModel {
       completionSeq: json['completion_seq'],
       stateChangeSeq: json['state_change_seq'],
       usage: json['usage'] is Map<String, dynamic> ? AgentUsage.fromJson(json['usage'] as Map<String, dynamic>) : null,
+      pinned: json['pinned'] == true,
     );
   }
 }
