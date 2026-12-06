@@ -179,6 +179,10 @@ class HerdrClientService extends ChangeNotifier {
     // retry timer frozen or backed off; try again right away instead of waiting on either.
     AppLifecycleListener(
       onResume: () {
+        // A new activity on the engine this app keeps (HerdrApp's) starts with Flutter's dark status-bar
+        // scrim, and SystemChrome never resends the style it sent last: send an empty one (Android skips
+        // its nulls), so the next frame sends the app bar's again, its transparent bar and icon colours.
+        SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle());
         _sleep?.cancel();
         _asleep = false;
         _loadSystemSeed();
