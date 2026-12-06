@@ -177,6 +177,8 @@ class HerdrClientService extends ChangeNotifier {
         }
         discoverMachines();
         _startDiscoveryTimer();
+        final pane = selectedPaneId;
+        if (pane != null && _watching(machine)) _markSeen(machine, pane);
         notifyListeners();
       },
       onPause: _sleepSoon,
@@ -840,10 +842,7 @@ class HerdrClientService extends ChangeNotifier {
             t['reported'] = data['reported'];
           case 'turn' when t != null:
             t['turn'] = data['turn'];
-            if (m == machine && local == c.selectedPaneId &&
-                WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
-              _markSeen(m, local);
-            }
+            if (local == c.selectedPaneId && _watching(m)) _markSeen(m, local);
           case 'title' when t != null:
             t['title'] = data['title'];
           case 'labels' when t != null || data['record'] != null:
@@ -1075,6 +1074,21 @@ done''';
     }
     return state == null ? 'unknown' : (state == 'error' ? 'blocked' : '$state');
   }
+
+  /// How many [TerminalScreen]s are up: the selected pane is only looked at while one is, since it stays
+  /// selected on the list.
+  int _viewers = 0;
+
+  /// A terminal screen came up ([on]) or went away; one coming up has its pane seen.
+  void viewing(bool on) {
+    _viewers += on ? 1 : -1;
+    final pane = selectedPaneId;
+    if (pane != null && _watching(machine)) _markSeen(machine, pane);
+  }
+
+  /// Whether [m]'s selected pane is really in front of someone: on screen, with the app in the foreground.
+  bool _watching(String m) =>
+      _viewers > 0 && m == machine && WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
 
   /// Marks [paneId]'s last turn viewed (`herdr.seen`), as Herdr does for the terminal on screen.
   void _markSeen(String m, String paneId) {
@@ -1347,7 +1361,7 @@ done''';
 
   void selectPane(String paneId) {
     _conns.putIfAbsent(machine, _Conn.new).selectedPaneId = paneId;
-    _markSeen(machine, paneId);
+    if (_watching(machine)) _markSeen(machine, paneId);
     _native('cancel', {'key': '$machine/$paneId'});
     notifyListeners();
   }
@@ -1641,7 +1655,7 @@ done''';
   /// from `completion_seq`, which herdr bumps on every completion: `done` only lasts until the pane is
   /// viewed, so an agent whose pane is on screen goes straight from working to idle.
   void _alertChanges(String m, SessionSnapshot before, SessionSnapshot now) {
-    final watching = m == machine && WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    final watching = _watching(m);
     final completions = _conns[m]!.completions;
     for (final pane in now.panes) {
       final was = before.panes.where((p) => p.id == pane.id).firstOrNull;

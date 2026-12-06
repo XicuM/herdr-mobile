@@ -122,6 +122,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
   @override
   void initState() {
     super.initState();
+    widget.client.viewing(true);
     _terminal.onOutput = _send;
     _terminal.onResize = (cols, rows, _, __) => _ptyChannel?.sendResize(cols, rows);
     _terminal.addListener(_findBackground);
@@ -1738,6 +1739,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
 
   @override
   void dispose() {
+    widget.client.viewing(false);
     _termScroll.dispose();
     _onMessageChanged();
     _message.removeListener(_onMessageChanged);
