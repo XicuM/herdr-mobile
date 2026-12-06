@@ -336,6 +336,42 @@ void main() {
       expect(client.selectedPaneId, 't2');
     });
 
+    testWidgets('Find in the terminal marks every match, newest first, on its cells', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = HerdrClientService()
+        ..setMachines(['100.1.2.3:7788'], [])
+        ..setSnapshotForTesting(twoWorkspaces())
+        ..selectPane('w1:p1');
+      await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
+      final view = tester.widget<TerminalView>(find.byType(TerminalView));
+      view.terminal.write('Alpha one\r\n日本 alpha two\r\nbeta');
+      await tester.pump();
+
+      await tester.tap(find.byTooltip('Find in terminal'));
+      await tester.pump();
+      final box = find.byWidgetPredicate((w) => w is TextField && w.decoration?.hintText == 'Find in terminal');
+      await tester.enterText(box, 'ALPHA');
+      await tester.pump();
+      expect(find.text('2 of 2'), findsOneWidget);
+      // Both matches, and the current one (the newest) marked again: past the wide characters, at cell 5.
+      final marks = view.controller!.highlights;
+      expect(marks.length, 3);
+      expect((marks.last.range!.begin.x, marks.last.range!.end.x), (5, 10));
+      await tester.tap(find.byTooltip('Previous match'));
+      await tester.pump();
+      expect(find.text('1 of 2'), findsOneWidget);
+      expect(view.controller!.highlights.last.range!.begin.x, 0);
+      await tester.enterText(box, 'gamma');
+      await tester.pump();
+      expect(find.text('No matches'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Close find'));
+      await tester.pump();
+      expect(view.controller!.highlights, isEmpty);
+      expect(find.byTooltip('Find in terminal'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+    });
+
     testWidgets("A selection's handles adjust it, and Copy takes what they cover", (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
       String? copied;
