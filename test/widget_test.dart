@@ -1293,6 +1293,13 @@ void main() {
       // The first snapshot's agents changed before the app saw them: no time.
       expect(client.changedAt('w1:p2'), isNull);
 
+      // The agent logo is vertically centered with the two-line text block.
+      final agyTile = find.ancestor(of: find.text('antigravity-refactor'), matching: find.byType(ListTile));
+      final iconCenterY = tester.getCenter(find.descendant(of: agyTile, matching: find.byType(AgentIcon))).dy;
+      final placeTop = tester.getTopLeft(find.descendant(of: agyTile, matching: find.text('cohort-soc'))).dy;
+      final summaryBottom = tester.getBottomLeft(find.text('antigravity-refactor')).dy;
+      expect((iconCenterY - (placeTop + summaryBottom) / 2).abs(), lessThan(1.0));
+
       // Tap on antigravity agent opens the terminal screen
       await tester.tap(find.text('antigravity-refactor'));
       await tester.pump();

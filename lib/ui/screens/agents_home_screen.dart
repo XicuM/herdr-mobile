@@ -765,7 +765,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                                     for (final (j, i) in visible.indexed) ...[
                                       if (j == 0 || tree[visible[j - 1]].section != tree[i].section)
                                         _sectionTitle(context, _section(tree[i].section),
-                                            tree.where((x) => x.section == tree[i].section).length, first: j == 0),
+                                            tree.where((x) => x.section == tree[i].section).length),
                                       _tile(context, tree[i].row, machines.length > 1, depth: tree[i].depth),
                                       if (tree.skip(i + 1).takeWhile((x) => x.depth > tree[i].depth).toList()
                                           case final helpers when helpers.isNotEmpty)
@@ -1023,7 +1023,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                     ],
                     if (at != null) ...[
                       const SizedBox(width: 8),
-                      Text(AgentsHomeScreen.ago(at), style: theme.textTheme.labelSmall?.copyWith(color: scheme.outline)),
+                      Text(AgentsHomeScreen.ago(at), style: theme.textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant)),
                     ],
                     const SizedBox(width: 8),
                     StatusGlyph(agent.status),
@@ -1044,6 +1044,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
         selectedTileColor: scheme.secondaryContainer,
         selectedColor: scheme.onSecondaryContainer,
         tileColor: tileColor,
+        minVerticalPadding: 14,
         leading: GestureDetector(
           onTap: () => _toggle(key),
           child: selected
@@ -1055,49 +1056,60 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
               // The bare logo, in the check's 40dp so selecting doesn't move the row.
               : SizedBox.square(dimension: 40, child: Center(child: AgentIcon(name: agent.name, size: 28))),
         ),
-        // Its name's line, with when it last changed status on the right.
-        title: Row(
+        // Both lines in one Column so ListTile centers the leading icon against the text block rather than
+        // offsetting title/subtitle to fixed baselines.
+        title: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: Text.rich(
-                TextSpan(children: [
-                  TextSpan(text: place.isEmpty ? agent.name : place),
-                  if (showMachine) TextSpan(text: ' · ${client.nameOf(machine)}', style: dim),
-                ]),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontWeight: unread ? FontWeight.bold : null),
+            // Its name's line, with when it last changed status on the right.
+            Row(
+              children: [
+                Expanded(
+                  child: Text.rich(
+                    TextSpan(children: [
+                      TextSpan(text: place.isEmpty ? agent.name : place),
+                      if (showMachine) TextSpan(text: ' · ${client.nameOf(machine)}', style: dim),
+                    ]),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontWeight: unread ? FontWeight.bold : null),
+                  ),
+                ),
+                if (at != null) ...[
+                  const SizedBox(width: 8),
+                  Text(AgentsHomeScreen.ago(at), style: theme.textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant)),
+                ],
+              ],
+            ),
+            // Its last message's line, with its status on the right where a chat has its unread count.
+            DefaultTextStyle.merge(
+              style: theme.textTheme.bodyMedium,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(summary.isEmpty ? agent.name : summary,
+                        maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: scheme.onSurfaceVariant)),
+                  ),
+                  if (muted) ...[
+                    const SizedBox(width: 4),
+                    Icon(Icons.notifications_off_outlined, size: 16, color: scheme.outline),
+                  ],
+                  if (agent.pinned) ...[
+                    const SizedBox(width: 4),
+                    Icon(Icons.push_pin, size: 16, color: scheme.outline),
+                  ],
+                  if (hasDraft) ...[
+                    const SizedBox(width: 4),
+                    Text('Draft',
+                        style: theme.textTheme.labelMedium
+                            ?.copyWith(color: AgentStatus.draftColor, fontWeight: FontWeight.w600)),
+                  ],
+                  const SizedBox(width: 8),
+                  StatusGlyph(agent.status),
+                ],
               ),
             ),
-            if (at != null) ...[
-              const SizedBox(width: 8),
-              Text(AgentsHomeScreen.ago(at), style: theme.textTheme.labelSmall?.copyWith(color: scheme.outline)),
-            ],
-          ],
-        ),
-        // Its last message's line, with its status on the right where a chat has its unread count.
-        subtitle: Row(
-          children: [
-            Expanded(
-              child: Text(summary.isEmpty ? agent.name : summary,
-                  maxLines: 1, overflow: TextOverflow.ellipsis, style: dim),
-            ),
-            if (muted) ...[
-              const SizedBox(width: 4),
-              Icon(Icons.notifications_off_outlined, size: 16, color: scheme.outline),
-            ],
-            if (agent.pinned) ...[
-              const SizedBox(width: 4),
-              Icon(Icons.push_pin, size: 16, color: scheme.outline),
-            ],
-            if (hasDraft) ...[
-              const SizedBox(width: 4),
-              Text('Draft',
-                  style: theme.textTheme.labelMedium
-                      ?.copyWith(color: AgentStatus.draftColor, fontWeight: FontWeight.w600)),
-            ],
-            const SizedBox(width: 8),
-            StatusGlyph(agent.status),
           ],
         ),
         onTap: () {
@@ -1134,7 +1146,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
             const SizedBox(width: 16),
             Expanded(
               child: Text('${helpers.length} ${helpers.length == 1 ? 'helper' : 'helpers'}',
-                  style: Theme.of(context).textTheme.labelLarge?.copyWith(color: scheme.outline)),
+                  style: Theme.of(context).textTheme.labelLarge?.copyWith(color: scheme.onSurfaceVariant)),
             ),
             if (folded) StatusGlyph(urgent),
           ],
@@ -1149,10 +1161,10 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
       : switch (AgentStatus.fromString(section)) { AgentStatus.unknown => AgentStatus.idle, final s => s };
 
   /// A section's title, as Herdr's: the status in its colour (Pinned in the plain one), then how many, dim.
-  Widget _sectionTitle(BuildContext context, AgentStatus? status, int count, {required bool first}) {
+  Widget _sectionTitle(BuildContext context, AgentStatus? status, int count) {
     final theme = Theme.of(context);
     return Padding(
-      padding: EdgeInsets.fromLTRB(16, first ? 8 : 16, 16, 4),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
       child: Text.rich(
         TextSpan(children: [
           TextSpan(text: status?.label.replaceAll('…', '') ?? 'Pinned'),
