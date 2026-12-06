@@ -18,7 +18,7 @@ import 'terminal_screen.dart';
 /// right marks it read or unread, left closes it). Long-press one, or tap its avatar, to select it, as in
 /// Gmail: then taps select more and the top bar pins, mutes or closes them all, and under ⋮ marks them
 /// read or unread. Pinned agents (`herdr.pinned`, shared with Herdr) come first, under Pinned.
-/// The top bar is Gmail's: ☰ opens the workspaces (and Settings), the search finds agents, workspaces,
+/// The top bar is Gmail's: ☰ opens the workspaces, Settings is on the right, the search finds agents, workspaces,
 /// tabs and machines, a section each, and the machines' icon, green while one is connected, opens them.
 class AgentsHomeScreen extends StatefulWidget {
   final HerdrClientService client;

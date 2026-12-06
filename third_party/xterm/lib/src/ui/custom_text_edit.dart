@@ -143,6 +143,8 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
           hasInputConnection &&
           _sentText != _initEditingState.text) {
         _stale = _sentText;
+        _staleSince.reset();
+        _staleSince.start();
         setEditingState(_initEditingState);
         _sentText = _initEditingState.text;
       }
@@ -225,6 +227,7 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   // The text before the last reset after Enter: an update the input method sent before the reset reached it
   // still extends it, and only what it adds is new.
   String? _stale;
+  final _staleSince = Stopwatch();
 
   // herdr-mobile: each committed value is diffed against the last one, and the input method's text is never
   // reset while it types. Upstream reset it after every insert and sent everything past the initial state, so
@@ -246,7 +249,11 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
 
     final text = _currentEditingState.text;
     final stale = _stale;
-    if (stale != null && text.length > stale.length && text.startsWith(stale)) {
+    // Only what was in flight when the reset went out: later, the same prefix is the user typing again.
+    if (stale != null &&
+        _staleSince.elapsedMilliseconds < 300 &&
+        text.length > stale.length &&
+        text.startsWith(stale)) {
       widget.onInsert(text.substring(stale.length));
       return;
     }
