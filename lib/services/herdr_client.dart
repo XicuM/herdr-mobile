@@ -956,7 +956,7 @@ class HerdrClientService extends ChangeNotifier {
     final live = {for (final e in c.terminals.entries) if (e.value['state'] != 'finished') e.key: e.value};
     final workspaces = <WorkspaceModel>[], tabs = <TabModel>[], panes = <PaneModel>[], agents = <AgentModel>[];
 
-    void add(String address, String space, String tab) {
+    void add(String address, String space, String tab, [String? name]) {
       final t = live[address]!;
       final fg = t['foreground'] as Map?;
       panes.add(PaneModel.fromJson({
@@ -966,6 +966,7 @@ class HerdrClientService extends ChangeNotifier {
         'title': t['title'] ?? '',
         'cwd': fg?['cwd'] ?? t['cwd'] ?? '',
         'agent_status': _statusOf(t),
+        'name': name,
       }));
       final status = t['status'];
       if (status is Map) {
@@ -992,7 +993,7 @@ class HerdrClientService extends ChangeNotifier {
     final spaces = ((c.layout?['spaces'] as List?) ?? const []).cast<Map>();
     final inTabs = {
       for (final s in spaces)
-        for (final Map t in (s['tabs'] as List?) ?? const []) ..._terminalsIn(t['root'])
+        for (final Map t in (s['tabs'] as List?) ?? const []) for (final (a, _) in _terminalsIn(t['root'])) a
     };
     String? spaceOf(String a) => (live[a]!['labels'] as Map?)?[spaceLabel] as String?;
     final unplaced = [for (final a in live.keys) if (!inTabs.contains(a)) a];
@@ -1009,9 +1010,9 @@ class HerdrClientService extends ChangeNotifier {
         for (final a in mine) {'id': '$termTab$a', 'root': {'content': {'terminal': a}}},
       ].indexed) {
         final start = panes.length;
-        for (final address in _terminalsIn(tab['root'])) {
+        for (final (address, name) in _terminalsIn(tab['root'])) {
           if (!live.containsKey(address) || !placed.add(address)) continue;
-          add(address, space['id'], tab['id']);
+          add(address, space['id'], tab['id'], name);
         }
         tabs.add(TabModel(
             id: tab['id'],
@@ -1171,10 +1172,10 @@ done''';
     link.call('terminal.label', {'terminal': addressOf(m, paneId), 'labels': {key: value}}).catchError((_) {});
   }
 
-  /// The terminals of a layout node's blocks, in order.
-  static Iterable<String> _terminalsIn(Object? node) sync* {
+  /// The terminals of a layout node's blocks, in order, each with its block's name (its `title`).
+  static Iterable<(String, String?)> _terminalsIn(Object? node) sync* {
     if (node is! Map) return;
-    if (node['content']?['terminal'] case final String t) yield t;
+    if (node['content']?['terminal'] case final String t) yield (t, node['title'] as String?);
     for (final child in (node['children'] as List?) ?? const []) {
       yield* _terminalsIn(child);
     }
@@ -2153,6 +2154,22 @@ xargs -0 -r -n1 sh -c 'git diff --no-color --src-prefix=a/ --dst-prefix=b/ --no-
 
   Future<void> renameWorkspace(String workspaceId, String label, {String? on}) async {
     if (workspaceId != looseSpace) await _app('rename workspace', 'space.rename', {'id': workspaceId, 'name': label}, on: on);
+  }
+
+  /// Whether [tabId] is one of the Herdr app's tabs, which it can rename; the phone's own ([termTab]) aren't.
+  static bool canRenameTab(String tabId) => !tabId.startsWith(termTab);
+
+  /// Renames a tab in the Herdr app; an empty name goes back to its number.
+  Future<void> renameTab(String tabId, String name, {String? on}) async {
+    if (canRenameTab(tabId)) await _app('rename tab', 'tab.rename', {'id': tabId, 'name': name}, on: on);
+  }
+
+  /// Names the pane showing [paneId] in the Herdr app; an empty name unnames it.
+  Future<void> renamePane(String paneId, String name, {String? on}) async {
+    final m = on ?? machine;
+    if (_blockOf(_conns[m]?.layout, paneId) case final block?) {
+      await _app('rename pane', 'pane.rename', {'pane': block, 'name': name}, on: m);
+    }
   }
 
   /// Moves [ids] (a workspace) before [beforeId], or to the end when null. Reorders the local snapshot

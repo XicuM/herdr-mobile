@@ -2592,6 +2592,38 @@ void main() {
           .setMockMethodCallHandler(const MethodChannel('herdr/android'), null);
     });
 
+    test("A pane's name is its block's title, and the phone's own tabs can't be renamed", () {
+      const root = 'me@laptop';
+      final client = HerdrClientService()..setMachines([root], []);
+      Map term(String address) => {'address': address, 'state': 'live', 'cwd': '/w', 'turn': 0};
+      client.resetForTesting(root, [term('t1'), term('t2'), term('t3')], {
+        'spaces': [
+          {
+            'id': 'spc1',
+            'tabs': [
+              {
+                'id': 'tb1',
+                'name': 'servers',
+                'root': {
+                  'type': 'row',
+                  'children': [
+                    {'type': 'block', 'id': 'p1', 'title': 'api', 'content': {'terminal': 't1'}},
+                    {'type': 'block', 'id': 'p2', 'content': {'terminal': 't2'}},
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      });
+      final s = client.snapshotOf(root)!;
+      expect(s.panes.firstWhere((p) => p.id == 't1').name, 'api');
+      expect(s.panes.firstWhere((p) => p.id == 't2').name, '');
+      expect(s.tabs.first.displayName, 'servers');
+      expect(HerdrClientService.canRenameTab('tb1'), isTrue);
+      expect(HerdrClientService.canRenameTab(s.tabs.firstWhere((t) => t.id != 'tb1').id), isFalse); // t3's own
+    });
+
     test('Pins (herdr.pinned) come first, and herdr.seen says what can be marked read or unread', () {
       const root = 'me@laptop';
       final client = HerdrClientService()..setMachines([root], []);

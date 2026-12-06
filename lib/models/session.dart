@@ -123,6 +123,9 @@ class PaneModel {
   final String terminalTitle;
   final String agentStatus;
 
+  /// The name a person gave its pane (`pane.rename`), else empty.
+  final String name;
+
   PaneModel({
     required this.id,
     required this.workspaceId,
@@ -130,6 +133,7 @@ class PaneModel {
     required this.focused,
     required this.terminalTitle,
     required this.agentStatus,
+    this.name = '',
   });
 
   factory PaneModel.fromJson(Map<String, dynamic> json) {
@@ -145,6 +149,7 @@ class PaneModel {
       focused: json['focused'] ?? false,
       terminalTitle: title == 'Claude Code' || cwd.isNotEmpty && title == cwd.split('/').last ? '' : title,
       agentStatus: json['agent_status'] ?? 'unknown',
+      name: json['name'] ?? '',
     );
   }
 }

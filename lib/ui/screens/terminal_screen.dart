@@ -1299,8 +1299,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
     await client.createTab(workspaceId, picked.isEmpty ? null : picked);
   }
 
-  /// A chip's menu, from a hold or a right-click ([HoldMenu]): open its pane, move its tab, or close it as its
-  /// × does.
+  /// A chip's menu, from a hold or a right-click ([HoldMenu]): open its pane, rename its tab (and, in a split,
+  /// its pane), move its tab, or close it as its × does.
   Future<void> _showTabMenu(Offset at, TabModel tab, PaneModel? pane, bool split, List<TabModel> tabs, int index) async {
     final client = widget.client;
     final scheme = Theme.of(context).colorScheme;
@@ -1311,6 +1311,13 @@ class _TerminalScreenState extends State<TerminalScreen> {
         if (pane == null ? tab.id != client.selectedPane?.tabId : pane.id != client.selectedPaneId)
           PopupMenuItem(
               value: 'open', child: ListTile(leading: const Icon(Icons.tab), title: Text(split ? 'Open pane' : 'Open tab'))),
+        if (HerdrClientService.canRenameTab(tab.id)) ...[
+          if (split && pane != null)
+            const PopupMenuItem(
+                value: 'pane', child: ListTile(leading: Icon(Icons.edit_outlined), title: Text('Rename pane'))),
+          const PopupMenuItem(
+              value: 'tab', child: ListTile(leading: Icon(Icons.edit_outlined), title: Text('Rename tab'))),
+        ],
         if (index > 0)
           const PopupMenuItem(
               value: 'left', child: ListTile(leading: Icon(Icons.arrow_back), title: Text('Move left'))),
@@ -1327,9 +1334,18 @@ class _TerminalScreenState extends State<TerminalScreen> {
       ],
     );
     if (!mounted) return;
+    final m = client.machine;
     switch (picked) {
       case 'open':
         pane == null ? client.selectTab(tab.id) : client.selectPane(pane.id);
+      // Empty goes back to what it was called before: its number, or its terminal's title.
+      case 'tab':
+        final name = await prompt(context, 'Rename tab', 'Tab name', initial: tab.label, hint: 'Tab ${tab.number}');
+        if (name != null) await client.renameTab(tab.id, name, on: m);
+      case 'pane':
+        final name = await prompt(context, 'Rename pane', 'Pane name',
+            initial: pane!.name, hint: pane.terminalTitle.isEmpty ? null : pane.terminalTitle);
+        if (name != null) await client.renamePane(pane.id, name, on: m);
       case 'left':
         if (index > 0) client.moveTab(tab.id, tabs[index - 1].id);
       case 'right':
@@ -1978,9 +1994,14 @@ class _TerminalScreenState extends State<TerminalScreen> {
                               final chip = BorderRadius.circular(8);
                               Widget chipOf(PaneModel? p) {
                                 final agent = p == null ? null : snapshot.agentOf(p.id);
-                                final summary = p != null && p.terminalTitle.isNotEmpty
-                                    ? p.terminalTitle
-                                    : agent?.name ?? t.displayName;
+                                // A name a person gave first: its pane's, or its tab's when it's the tab's only one.
+                                final summary = p != null && p.name.isNotEmpty
+                                    ? p.name
+                                    : !split && t.label.isNotEmpty
+                                        ? t.label
+                                        : p != null && p.terminalTitle.isNotEmpty
+                                            ? p.terminalTitle
+                                            : agent?.name ?? t.displayName;
                                 final current = p == null ? j == i : p.id == client.selectedPaneId;
                                 final status = AgentStatus.fromString(p?.agentStatus ?? t.agentStatus);
                                 // Held and lifted, its menu; held and dragged, its tab moves.
