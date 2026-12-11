@@ -3,6 +3,14 @@ import 'package:flutter/material.dart';
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
+    '2.4.0',
+    [
+      'Spaces in the drawer take one line each, as in the Herdr desktop app: a coloured square, the name, and the branch on the right, so long names show in full.',
+      'Give a space a colour from its menu, which now follows the desktop app\'s order. New spaces get the colour used least so far.',
+      'Closing a space\'s last tab hides the space along with it until Undo goes away.',
+    ]
+  ),
+  (
     '2.3.2',
     [
       'New spaces made without the Herdr desktop app are now their own folder-named spaces instead of landing in Loose terminals, and can be renamed.',
