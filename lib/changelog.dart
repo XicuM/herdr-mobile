@@ -3,6 +3,13 @@ import 'package:flutter/material.dart';
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
+    '2.3.2',
+    [
+      'New spaces made without the Herdr desktop app are now their own folder-named spaces instead of landing in Loose terminals, and can be renamed.',
+      'The app version is now shown directly in Settings\' top bar (tap it to open What\'s new).',
+    ]
+  ),
+  (
     '2.3.1',
     [
       'The status bar has the top bar\'s colour again after you leave and reopen the app.',
