@@ -1754,6 +1754,21 @@ void main() {
       expect(find.byTooltip('Control keys'), findsOneWidget);
     });
 
+    testWidgets('SettingsScreen shows the app version in its top bar and opens What\'s new on tap', (tester) async {
+      final client = HerdrClientService();
+      await tester.pumpWidget(MaterialApp(home: SettingsScreen(client: client)));
+      await tester.pumpAndSettle();
+
+      final versionButton = find.descendant(
+        of: find.byType(AppBar),
+        matching: find.text('v${changelog.first.$1}'),
+      );
+      expect(versionButton, findsOneWidget);
+      await tester.tap(versionButton);
+      await tester.pumpAndSettle();
+      expect(find.byType(ChangelogView), findsOneWidget);
+    });
+
     testWidgets('SettingsScreen displays notification options when alerts are enabled', (tester) async {
       final client = HerdrClientService();
       client.setAlerts(true);
@@ -2642,6 +2657,66 @@ void main() {
           ['spc1/tb1', 'spc1/${HerdrClientService.termTab}t2', 'loose/${HerdrClientService.termTab}t3', 'loose/${HerdrClientService.termTab}t4']);
       expect(s.panes.map((p) => '${p.id}:${p.tabId}'),
           ['t1:tb1', 't2:term:t2', 't3:term:t3', 't4:term:t4', 't5:']); // the helper shell shows nowhere
+    });
+
+    test('Phone-made spaces without the Herdr app derive their name from their folder and support custom names', () {
+      const root = 'me@server';
+      final client = HerdrClientService()..setMachines([root], []);
+      Map term(String address, String cwd, {Map? labels}) =>
+          {'address': address, 'state': 'live', 'cwd': cwd, 'turn': 0, 'labels': labels};
+      const spcHome = '${HerdrClientService.phoneSpace}1';
+      const spcProj = '${HerdrClientService.phoneSpace}2';
+      client.resetForTesting(root, [
+        term('t1', '/home/me', labels: {HerdrClientService.spaceLabel: spcHome}),
+        term('t2', '/home/me/herdr-mobile', labels: {HerdrClientService.spaceLabel: spcProj}),
+        term('t3', '/home/me/herdr-mobile', labels: {HerdrClientService.spaceLabel: spcProj}),
+        term('t4', '/tmp'), // an external unlabelled shell still lands in Loose terminals
+      ], null);
+      var s = client.snapshotOf(root)!;
+      expect(s.workspaces.map((w) => '${w.id}:${w.displayName}'), [
+        '$spcHome:~',
+        '$spcProj:herdr-mobile',
+        '${HerdrClientService.looseSpace}:Loose terminals',
+      ]);
+      expect(s.tabs.map((t) => '${t.workspaceId}/${t.id}'), [
+        '$spcHome/${HerdrClientService.termTab}t1',
+        '$spcProj/${HerdrClientService.termTab}t2',
+        '$spcProj/${HerdrClientService.termTab}t3',
+        '${HerdrClientService.looseSpace}/${HerdrClientService.termTab}t4',
+      ]);
+
+      // Renaming via spaceNameLabel overrides the folder name; clearing it falls back to the folder name.
+      client.handleNotificationForTesting(root, {
+        'method': 'event',
+        'params': {
+          'type': 'labels',
+          'terminal': 't2',
+          'data': {'labels': {HerdrClientService.spaceLabel: spcProj, HerdrClientService.spaceNameLabel: 'Backend'}},
+        },
+      });
+      s = client.snapshotOf(root)!;
+      expect(s.workspaces.firstWhere((w) => w.id == spcProj).displayName, 'Backend');
+      expect(s.workspaces.firstWhere((w) => w.id == spcProj).name, 'Backend');
+
+      client.handleNotificationForTesting(root, {
+        'method': 'event',
+        'params': {
+          'type': 'labels',
+          'terminal': 't2',
+          'data': {'labels': {HerdrClientService.spaceLabel: spcProj, HerdrClientService.spaceNameLabel: ''}},
+        },
+      });
+      s = client.snapshotOf(root)!;
+      expect(s.workspaces.firstWhere((w) => w.id == spcProj).displayName, 'herdr-mobile');
+      expect(s.workspaces.firstWhere((w) => w.id == spcProj).name, '');
+
+      // Changing foreground cwd updates the derived folder name, as herdr-app does.
+      client.handleNotificationForTesting(root, {
+        'method': 'event',
+        'params': {'type': 'foreground', 'terminal': 't1', 'data': {'cwd': '/home/me/notes'}},
+      });
+      s = client.snapshotOf(root)!;
+      expect(s.workspaces.firstWhere((w) => w.id == spcHome).displayName, 'notes');
     });
 
     test("An agent's finished turn alerts once", () {

@@ -52,6 +52,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
           padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
           child: Text(title, style: Theme.of(context).textTheme.titleSmall?.copyWith(color: scheme.primary)),
         );
+    void openChangelog() => Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => Scaffold(
+              appBar: AppBar(title: const Text("What's new")),
+              body: const SingleChildScrollView(
+                padding: EdgeInsets.fromLTRB(24, 8, 24, 24),
+                child: ChangelogView(changelog),
+              ),
+            ),
+          ),
+        );
 
     return ListenableBuilder(
       listenable: client,
@@ -66,6 +78,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 )
               : null,
           title: const Text('Settings'),
+          actions: [
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: TextButton(
+                onPressed: openChangelog,
+                child: Text(
+                  'v${changelog.first.$1}',
+                  style: Theme.of(context).textTheme.labelLarge?.copyWith(color: scheme.onSurfaceVariant),
+                ),
+              ),
+            ),
+          ],
         ),
         body: ListView(
           children: [
@@ -291,18 +315,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               leading: const Icon(Icons.new_releases_outlined),
               title: const Text("What's new"),
               subtitle: Text('Version ${changelog.first.$1}'),
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => Scaffold(
-                    appBar: AppBar(title: const Text("What's new")),
-                    body: const SingleChildScrollView(
-                      padding: EdgeInsets.fromLTRB(24, 8, 24, 24),
-                      child: ChangelogView(changelog),
-                    ),
-                  ),
-                ),
-              ),
+              onTap: openChangelog,
             ),
             const SizedBox(height: 16),
           ],
