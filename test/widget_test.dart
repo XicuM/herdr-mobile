@@ -190,6 +190,17 @@ void main() {
       expect(closed, isFalse);
       expect(client.snapshot!.tabs.map((t) => t.id), contains('w1:t1'));
 
+      // A space's last tab, or its last tab's last pane: the space goes with it, as the Herdr app closes it.
+      for (final key in ['$m/w2:t1', '$m/w2:p4']) {
+        final undo = Completer<bool>();
+        final done = client.closeUnlessUndone([key], undo.future, () async {});
+        expect(client.snapshot!.workspaces.map((w) => w.id), ['w1'], reason: key);
+        expect(client.snapshot!.tabs.map((t) => t.id), isNot(contains('w2:t1')), reason: key);
+        undo.complete(true);
+        await done;
+        expect(client.snapshot!.workspaces.map((w) => w.id), ['w1', 'w2'], reason: key);
+      }
+
       // A workspace, not undone: closed, then shown as herdr has it.
       await client.closeUnlessUndone(['$m/w2'], Future.value(false), () async => closed = true);
       expect(closed, isTrue);

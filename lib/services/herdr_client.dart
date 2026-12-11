@@ -1747,14 +1747,25 @@ done''';
     final s = c.raw!;
     bool hidden(String id) => _hidden.contains('$m/$id');
     final before = c.snapshot;
-    final tabs = s.tabs.where((t) => !hidden(t.id) && !hidden(t.workspaceId)).toList();
+    // What closing takes with it goes too, as the Herdr app closes it: a tab with its last pane, a space
+    // with its last tab.
+    bool emptied(String tab) {
+      final own = s.panes.where((p) => p.tabId == tab);
+      return own.isNotEmpty && own.every((p) => hidden(p.id));
+    }
+
+    final tabs = s.tabs.where((t) => !hidden(t.id) && !hidden(t.workspaceId) && !emptied(t.id)).toList();
     // Agents outside any tab (sub-agents, `hc run`) stay: only a hidden tab hides its panes.
     final panes = s.panes.where((p) => !hidden(p.id) && (p.tabId.isEmpty || tabs.any((t) => t.id == p.tabId))).toList();
     final now = c.snapshot = _hidden.isEmpty
         ? s
         : SessionSnapshot(
             focusedPaneId: s.focusedPaneId,
-            workspaces: s.workspaces.where((w) => !hidden(w.id)).toList(),
+            workspaces: s.workspaces
+                .where((w) =>
+                    !hidden(w.id) &&
+                    (tabs.any((t) => t.workspaceId == w.id) || !s.tabs.any((t) => t.workspaceId == w.id)))
+                .toList(),
             tabs: tabs,
             panes: panes,
             agents: s.agents.where((a) => panes.any((p) => p.id == a.paneId)).toList(),
