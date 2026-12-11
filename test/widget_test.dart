@@ -308,6 +308,26 @@ void main() {
       await tester.pump(const Duration(seconds: 1)); // xterm's double-tap timer
     });
 
+    test('Spaces get their colours as Herdr gives them: the least used, ~ none, a gone one dropped', () {
+      SharedPreferences.setMockInitialValues({});
+      const root = 'me@laptop';
+      final client = HerdrClientService()..setMachines([root], []);
+      Map layout(List<String> ids) => {
+            'spaces': [for (final id in ids) {'id': id, 'name': id == 'home' ? '~' : id, 'tabs': []}]
+          };
+      client.resetForTesting(root, [], layout(['home', 's1', 's2', 's3', 's4', 's5', 's6', 's7']));
+      String? of(String id) => client.spaceColorOf(root, id);
+      expect([for (final id in ['s1', 's2', 's3', 's4', 's5', 's6']) of(id)], HerdrClientService.spacePalette);
+      expect(of('s7'), 'ansi6');
+      expect(of('home'), isNull);
+
+      client.setSpaceColor(root, 's1', 'ansi1');
+      client.resetForTesting(root, [], layout(['home', 's1', 's3', 's4', 's5', 's6', 's7', 's8']));
+      expect(of('s1'), 'ansi1');
+      expect(of('s2'), isNull);
+      expect(of('s8'), 'ansi3'); // s2's, the one now unused
+    });
+
     testWidgets("Tapping a terminal's address switches to it; a path that's no file is just a click", (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
       const root = 'me@laptop';

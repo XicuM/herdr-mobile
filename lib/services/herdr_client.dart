@@ -74,10 +74,6 @@ class _Conn {
   /// as its `new-menu` mod last found them in `shared.json`; roots only.
   Map known = const {};
 
-  /// Each space's colour by its id (`ansi6`, or `#rrggbb`), as the Herdr app's spaces sidebar keeps it in
-  /// `shared.json` (`space.colors`), its machines' spaces included; roots only.
-  Map colors = const {};
-
   /// Each space's folder's checkout, by folder (null: not in git, or git couldn't be asked), and the
   /// folders being asked about now.
   final git = <String, GitInfo?>{};
@@ -661,6 +657,7 @@ class HerdrClientService extends ChangeNotifier {
     setMachines(p.getStringList('hc_machines') ?? [], p.getStringList('hc_machine_names') ?? [],
         p.getStringList('hc_machines_off') ?? []);
     _hostKeys = _pairs(p.getStringList('ssh_host_keys') ?? []);
+    _spaceColors = _pairs(p.getStringList('space_colors') ?? []);
     final active = p.getString('hc_active');
     _machine = active != null && _machines.contains(active) ? active : _machines.firstOrNull ?? '';
   }
@@ -1071,6 +1068,24 @@ class HerdrClientService extends ChangeNotifier {
     for (final address in live.keys) {
       if (!placed.contains(address) && live[address]!['status'] is Map) add(address, '', '');
     }
+    // Colours as the Herdr app's sidebar gives them: a new space the least used one (the palette's first of
+    // those), `~` none; a gone space's is dropped, once the app's layout says which are gone.
+    final had = _spaceColors.length;
+    final ids = {for (final w in workspaces) '$m#${w.id}'};
+    if (c.layout != null) _spaceColors.removeWhere((k, _) => k.startsWith('$m#') && !ids.contains(k));
+    final counts = {for (final color in spacePalette) color: 0};
+    var changed = _spaceColors.length != had;
+    for (final e in _spaceColors.entries) {
+      if (e.key.startsWith('$m#') && counts.containsKey(e.value)) counts[e.value] = counts[e.value]! + 1;
+    }
+    for (final w in workspaces) {
+      if (_spaceColors.containsKey('$m#${w.id}') || w.displayName == '~') continue;
+      final color = spacePalette.reduce((a, b) => counts[b]! < counts[a]! ? b : a);
+      _spaceColors['$m#${w.id}'] = color;
+      counts[color] = counts[color]! + 1;
+      changed = true;
+    }
+    if (changed) _saveSpaceColors();
     _apply(m, SessionSnapshot(workspaces: workspaces, tabs: tabs, panes: panes, agents: agents));
     // A space somewhere new: ask git there.
     final unknown = {for (final w in workspaces) if (!c.git.containsKey(w.folder)) w.folder};
@@ -1160,7 +1175,6 @@ done''';
       final res = await link.call('file.read', {'path': '.config/herdr-app/shared.json'}) as Map;
       final shared = jsonDecode(res['text']) as Map;
       if (shared['new-menu.agents'] case final Map known) _conns[root]!.known = known;
-      if (shared['space.colors'] case final Map colors) _conns[root]!.colors = colors;
       if (shared['herdr-usage.v1'] case final Map usage) _conns[root]!.usage = usage;
       for (final m in [root, ..._machines.where((x) => parentOf(x) == root)]) {
         _rebuild(m);
@@ -1975,8 +1989,24 @@ done''';
     return e.toString();
   }
 
-  /// [m]'s space [id]'s colour in the Herdr app (`ansi6`, or `#rrggbb`), null before it has one.
-  String? spaceColorOf(String m, String id) => _conns[parentOf(m) ?? m]?.colors[id] as String?;
+  /// The colours a space can have, as the Herdr app's spaces sidebar names them, in its order.
+  static const spacePalette = ['ansi6', 'ansi3', 'ansi4', 'ansi5', 'ansi2', 'ansi1'];
+
+  /// Each space's colour (`m#id`: a [spacePalette] colour), the phone's own (pref `space_colors`): the desktop
+  /// keeps its own in memory, where the phone can't set it.
+  Map<String, String> _spaceColors = {};
+
+  /// [m]'s space [id]'s colour, null for none (`~`'s), which is the palette's first.
+  String? spaceColorOf(String m, String id) => _spaceColors['$m#$id'];
+
+  void setSpaceColor(String m, String id, String color) {
+    _spaceColors['$m#$id'] = color;
+    _saveSpaceColors();
+    notifyListeners();
+  }
+
+  void _saveSpaceColors() => SharedPreferences.getInstance()
+      .then((p) => p.setStringList('space_colors', [for (final e in _spaceColors.entries) '${e.key}=${e.value}']));
 
   /// The installed agents a new tab on [m] can start, in the Herdr app's order: `{key, name, run}`.
   List<Map> agentsOn(String m) {

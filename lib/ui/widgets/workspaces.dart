@@ -7,26 +7,32 @@ import '../../models/session.dart';
 import '../../services/herdr_client.dart';
 import 'machines.dart';
 
-/// The hue of each colour the Herdr app's spaces sidebar gives a space, as it draws them. The phone takes
-/// only the hue, in the theme's tones ([WorkspaceList]), so the initial on it stays readable.
 /// The machines whose spaces are hidden in the drawer, and the main checkouts (`machine/workspace`) whose
 /// worktrees are; static so it outlives the drawer.
 final _folded = <String>{};
 
+/// The hue and name of each of a space's colours ([HerdrClientService.spacePalette]), as the Herdr app's spaces
+/// sidebar draws them.
 const _mark = {
-  'ansi6': Color(0xFF22A99A),
-  'ansi3': Color(0xFFE3814F),
-  'ansi4': Color(0xFF5B8DEF),
-  'ansi5': Color(0xFF8B7CF6),
-  'ansi2': Color(0xFF3FAE6A),
-  'ansi1': Color(0xFFD9649A),
+  'ansi6': (Color(0xFF22A99A), 'Cyan'),
+  'ansi3': (Color(0xFFE3814F), 'Yellow'),
+  'ansi4': (Color(0xFF5B8DEF), 'Blue'),
+  'ansi5': (Color(0xFF8B7CF6), 'Magenta'),
+  'ansi2': (Color(0xFF3FAE6A), 'Green'),
+  'ansi1': (Color(0xFFD9649A), 'Red'),
 };
+
+/// [color]'s mark in the theme's tones, as M3 makes a colour: tone 40 in light, 80 in dark; only its hue is Herdr's.
+Color markOf(String? color, Brightness brightness) {
+  final hue = Hct.fromInt((_mark[color] ?? _mark['ansi6']!).$1.value);
+  return Color(TonalPalette.of(hue.hue, hue.chroma.clamp(36, 200).toDouble()).get(brightness == Brightness.dark ? 80 : 40));
+}
 
 /// The home screen's drawer, modelled on Herdr's spaces sidebar in M3's navigation drawer: every machine under a
 /// section header (its icon, name, a + for a new space while connected, the arrow that hides its spaces, and
-/// its switch, coloured as it is, at the right; hold it to move it); and the connected ones' spaces in the Herdr app's order, each with its coloured initial
-/// and under its name its branch ([gitTail]); a linked worktree is nested under its repo's
-/// main checkout. Tap one
+/// its switch, coloured as it is, at the right; hold it to move it); and the connected ones' spaces in the Herdr
+/// app's order, each a line: its coloured mark, its name and on the right its branch ([gitTail]), as Herdr's
+/// sidebar; a linked worktree is nested under its repo's main checkout. Tap one
 /// to open its terminal ([open]); hold it and lift for its actions (or right-click), hold it and drag to
 /// reorder it, with its worktrees. The app keeps the order, so the desktop follows.
 class WorkspaceList extends StatelessWidget {
@@ -52,18 +58,12 @@ class WorkspaceList extends StatelessWidget {
     final currentWsId = client.selectedPane?.workspaceId ?? client.snapshot?.workspaces.firstOrNull?.id;
     final currentMachine = client.machine;
 
-    final dark = theme.brightness == Brightness.dark;
-
-    // A worktree's row ([tree]) is nested under its repo's: a branch where the initial goes. [drag] is its
+    // A worktree's row ([tree]) is nested under its repo's: a branch where its repo's name starts. [drag] is its
     // block's index to long-press and drag it by.
     Widget row(String m, WorkspaceModel ws, {bool tree = false, int? drag, Widget? trailing}) {
       void menu(Offset p) => at(m, () => showWorkspaceContextMenu(context, client, ws, p, onShow: open));
       final isCurrent = showCurrent && m == currentMachine && ws.id == currentWsId;
-      final color = client.spaceColorOf(m, ws.id) ?? 'ansi6';
-      final hex = color.startsWith('#') ? int.tryParse(color.substring(1), radix: 16) : null;
-      // Its hue in the theme's tones, as M3 makes a colour: tone 40 under white in light, 80 under 20 in dark.
-      final hue = Hct.fromInt((hex != null ? Color(0xFF000000 | hex) : _mark[color] ?? _mark['ansi6']!).value);
-      final palette = TonalPalette.of(hue.hue, hue.chroma.clamp(36, 200).toDouble());
+      // On the right of its name, as Herdr's, in what the name leaves: the name is what tells spaces apart.
       final git = gitTail(ws, tree, scheme, selected: isCurrent);
       final tile = HoldMenu(
         key: ValueKey('$m/${ws.id}'),
@@ -81,19 +81,40 @@ class WorkspaceList extends StatelessWidget {
                 : trailing != null
                     ? const EdgeInsets.only(left: 16, right: 4)
                     : null,
-            leading: tree
-                ? const SizedBox(width: 24, child: Icon(Icons.call_split, size: 18))
-                : Container(
-                    width: 32,
-                    height: 32,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(color: Color(palette.get(dark ? 80 : 40)), shape: BoxShape.circle),
-                    child: Text(ws.displayName.characters.firstOrNull?.toUpperCase() ?? '?',
-                        style: theme.textTheme.titleSmall?.copyWith(color: Color(palette.get(dark ? 20 : 100)))),
-                  ),
+            // Herdr's mark: a small square in the space's colour, under the machine's icon.
+            leading: SizedBox(
+              width: 24,
+              child: tree
+                  ? const Icon(Icons.call_split, size: 18)
+                  : Center(
+                      child: Container(
+                        width: 12,
+                        height: 12,
+                        decoration: BoxDecoration(
+                            color: markOf(client.spaceColorOf(m, ws.id), theme.brightness),
+                            borderRadius: BorderRadius.circular(3)),
+                      ),
+                    ),
+            ),
             titleTextStyle: theme.textTheme.titleMedium?.copyWith(color: isCurrent ? scheme.onSecondaryContainer : scheme.onSurfaceVariant),
-            title: Text(ws.displayName, maxLines: 1, overflow: TextOverflow.ellipsis),
-            subtitle: git,
+            title: LayoutBuilder(
+              builder: (context, line) => Row(children: [
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: line.maxWidth - (git == null ? 0 : 8)),
+                  child: Text(ws.displayName, maxLines: 1, overflow: TextOverflow.ellipsis),
+                ),
+                if (git != null)
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 8),
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: DefaultTextStyle.merge(style: theme.textTheme.bodyMedium, child: git),
+                      ),
+                    ),
+                  ),
+              ]),
+            ),
             trailing: trailing,
             onTap: () => at(m, () {
               client.selectWorkspace(ws.id);
@@ -105,14 +126,14 @@ class WorkspaceList extends StatelessWidget {
       return drag == null ? tile : ReorderableDelayedDragStartListener(index: drag, child: tile);
     }
 
-    // A hide/show arrow (^ shown, v hidden) for what [key] names: a machine's spaces or a repo's worktrees.
+    // A hide/show arrow (v shown, > hidden, as Herdr's) for what [key] names: a machine's spaces or a repo's worktrees.
     Widget fold(String key, String what, void Function(VoidCallback) setState) => Focus(
           skipTraversal: true,
           child: IconButton(
             tooltip: '${_folded.contains(key) ? 'Show' : 'Hide'} $what',
             visualDensity: VisualDensity.compact,
             color: scheme.outline,
-            icon: Icon(_folded.contains(key) ? Icons.expand_more : Icons.expand_less),
+            icon: Icon(_folded.contains(key) ? Icons.chevron_right : Icons.expand_more),
             onPressed: () => setState(() {
               if (!_folded.remove(key)) _folded.add(key);
             }),
@@ -324,16 +345,16 @@ Widget? gitTail(WorkspaceModel ws, bool tree, ColorScheme scheme, {bool selected
       maxLines: 1, overflow: TextOverflow.ellipsis, style: selected ? null : TextStyle(color: scheme.outline));
 }
 
-/// A drawer's items as M3's navigation drawer draws them, 56dp, with a second line in it: 12dp in from its
+/// A drawer's items as M3's navigation drawer draws them, but 48dp, as dense as Herdr's sidebar: 12dp in from its
 /// sides (each row's own padding), a pill when selected, the icon 16dp into it and the label 12dp after, in
 /// label large. The spaces' drawer and [MachineList].
 ListTileThemeData drawerTiles(ThemeData theme) => ListTileThemeData(
-      minTileHeight: 56,
+      minTileHeight: 48,
       minVerticalPadding: 8,
       shape: const StadiumBorder(),
       contentPadding: const EdgeInsets.only(left: 16, right: 24),
-      horizontalTitleGap: 16,
-      minLeadingWidth: 32,
+      horizontalTitleGap: 12,
+      minLeadingWidth: 24,
       iconColor: theme.colorScheme.onSurfaceVariant,
       textColor: theme.colorScheme.onSurfaceVariant,
       selectedColor: theme.colorScheme.onSecondaryContainer,
@@ -424,6 +445,8 @@ Future<void> showWorkspaceContextMenu(
   VoidCallback? onShow,
 }) async {
   final m = client.machine;
+  final brightness = Theme.of(context).brightness;
+  final current = client.spaceColorOf(m, ws.id) ?? HerdrClientService.spacePalette.first;
   PopupMenuItem<String> item(String value, IconData icon, String text) =>
       PopupMenuItem(value: value, child: ListTile(leading: Icon(icon), title: Text(text)));
   final picked = await showMenu<String>(
@@ -431,15 +454,41 @@ Future<void> showWorkspaceContextMenu(
     position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
     items: [
       if (ws.id != HerdrClientService.looseSpace) item('rename', Icons.edit_outlined, 'Rename'),
-      item('close', Icons.close, 'Close'),
       if (ws.git != null) ...[
         item('new', Icons.add, 'New worktree'),
         item('open', Icons.call_split, 'Open worktree'),
       ],
       if (ws.git?.linked == true) item('remove', Icons.delete_outline, 'Remove worktree'),
+      // Its colour, as Herdr's menu offers it but always open: the six swatches in a row, the current one ticked.
+      PopupMenuItem(
+        value: '',
+        child: Builder(
+          builder: (context) => Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+            for (final color in HerdrClientService.spacePalette)
+              IconButton(
+                tooltip: _mark[color]!.$2,
+                visualDensity: VisualDensity.compact,
+                onPressed: () => Navigator.pop(context, 'color:$color'),
+                icon: Container(
+                  width: 20,
+                  height: 20,
+                  decoration:
+                      BoxDecoration(color: markOf(color, brightness), borderRadius: BorderRadius.circular(5)),
+                  child: color == current
+                      ? Icon(Icons.check,
+                          size: 16, color: brightness == Brightness.dark ? Colors.black : Colors.white)
+                      : null,
+                ),
+              ),
+          ]),
+        ),
+      ),
+      const PopupMenuDivider(),
+      item('close', Icons.close, 'Close'),
     ],
   );
-  if (picked == null || !context.mounted) return;
+  if (picked == null || picked.isEmpty || !context.mounted) return;
+  if (picked.startsWith('color:')) return client.setSpaceColor(m, ws.id, picked.substring(6));
   switch (picked) {
     case 'rename':
       // Empty goes back to naming it after its folder.
