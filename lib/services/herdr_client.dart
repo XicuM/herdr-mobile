@@ -2275,15 +2275,16 @@ if git show-ref --verify --quiet "refs/heads/$2"; then git worktree add "$path" 
     }
   }
 
-  /// What [ws]'s checkout changed since its last commit, untracked files included, as `git diff` prints it,
-  /// a file at a time: its path and its diff. Throws with git's words when it can't say.
+  /// What [ws]'s checkout changed since its last commit, untracked files included (up to 50), as `git diff`
+  /// prints it, a file at a time: its path and its diff. Throws with git's words when it can't say.
   Future<List<({String path, String diff})>> changesOf(WorkspaceModel ws) async {
     final r = await _exec(machine, [
       'sh',
       '-c',
       // `diff --no-index` exits 1 when the files differ, which an untracked file always does.
+      // Cap untracked files so large untracked build trees don't spawn thousands of diff processes.
       r'''cd "$1" && git diff HEAD --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ && git ls-files -o --exclude-standard -z |
-xargs -0 -r -n1 sh -c 'git diff --no-color --src-prefix=a/ --dst-prefix=b/ --no-index /dev/null "$1"; [ $? -le 1 ]' sh''',
+tr '\0' '\n' | head -n 50 | tr '\n' '\0' | xargs -0 -r -n1 sh -c 'git diff --no-color --src-prefix=a/ --dst-prefix=b/ --no-index /dev/null "$1"; [ $? -le 1 ]' sh''',
       'sh', ws.git!.top,
     ]);
     if (r.code != 0) throw r.err.trim();

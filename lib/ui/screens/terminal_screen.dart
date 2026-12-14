@@ -2008,22 +2008,15 @@ class _TerminalScreenState extends State<TerminalScreen> {
               onPressed: () => _showChanges(workspace!),
             ),
         ],
-        // The workspace's tabs: top-rounded tabs sitting on a bottom divider, the current one filled with the
-        // terminal's background and bordered on top/sides so it joins the terminal below, with its ×, and a +
-        // after the last. Each shows its agent's logo, ringed by a spinner while it works and dotted when it's
-        // done or needs you. Hold a tab and lift for its menu (or right-click), hold and drag to move it.
+        // The workspace's tabs: top-rounded tabs, the current one filled with the terminal's background so it
+        // joins the terminal below, with its ×, and a + after the last. Each shows its agent's logo, ringed
+        // by a spinner while it works and dotted when it's done or needs you. Hold a tab and lift for its
+        // menu (or right-click), hold and drag to move it.
         bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(36),
+          preferredSize: const Size.fromHeight(40),
           // While connecting, a thin progress bar over the strip's top edge, taking no room of its own.
           child: Stack(
             children: [
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                height: 1,
-                child: ColoredBox(color: scheme.outlineVariant),
-              ),
               // A vertical wheel scrolls the strip too (Flutter only takes a horizontal one, or Shift+wheel).
               Listener(
                 onPointerSignal: (e) {
@@ -2034,7 +2027,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                   });
                 },
                 child: SizedBox(
-                height: 36,
+                height: 40,
                 child: switch (_tabs()) {
                   (final tabs, final i) when i >= 0 =>
                     // Hold and drag a tab: the others slide aside to show where it lands, anywhere along the
@@ -2052,17 +2045,20 @@ class _TerminalScreenState extends State<TerminalScreen> {
                       proxyDecorator: (child, _, __) => Material(
                         color: background,
                         elevation: 3,
-                        borderRadius: const BorderRadius.vertical(top: Radius.circular(9)),
+                        borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
                         child: child,
                       ),
                       footer: Builder(
-                        builder: (button) => IconButton(
-                          tooltip: 'New tab',
-                          iconSize: 18,
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints.tightFor(width: 36, height: 36),
-                          icon: const Icon(Icons.add),
-                          onPressed: () => _newTab(button, tabs[i].workspaceId),
+                        builder: (button) => SizedBox(
+                          height: 40,
+                          child: Center(
+                            child: IconButton(
+                              tooltip: 'New tab',
+                              iconSize: 20,
+                              icon: const Icon(Icons.add),
+                              onPressed: () => _newTab(button, tabs[i].workspaceId),
+                            ),
+                          ),
                         ),
                       ),
                       children: [
@@ -2074,7 +2070,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                               // when it's split; a tab with no terminal yet is one tab of its name.
                               final panes = snapshot!.panes.where((p) => p.tabId == t.id).toList();
                               final split = panes.length > 1;
-                              const top = BorderRadius.vertical(top: Radius.circular(9));
+                              const top = BorderRadius.vertical(top: Radius.circular(10));
                               final activeFg = ThemeData.estimateBrightnessForColor(background) == scheme.brightness
                                   ? scheme.onSurface
                                   : scheme.onInverseSurface;
@@ -2091,84 +2087,6 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                 final current = p == null ? j == i : p.id == client.selectedPaneId;
                                 final status = AgentStatus.fromString(p?.agentStatus ?? t.agentStatus);
                                 final tabFg = current ? activeFg : scheme.onSurfaceVariant;
-                                final tabBody = Material(
-                                  color: current ? background : Colors.transparent,
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: top,
-                                    side: current ? BorderSide(color: scheme.outlineVariant) : BorderSide.none,
-                                  ),
-                                  clipBehavior: Clip.antiAlias,
-                                  child: InkWell(
-                                    customBorder: const RoundedRectangleBorder(borderRadius: top),
-                                    onTap: () => p == null ? client.selectTab(t.id) : client.selectPane(p.id),
-                                    child: ConstrainedBox(
-                                      constraints: const BoxConstraints(maxWidth: 200, minHeight: 32),
-                                      child: Padding(
-                                        padding: EdgeInsets.only(left: 8, right: current ? 0 : 12),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            SizedBox.square(
-                                              dimension: 22,
-                                              child: Stack(
-                                                alignment: Alignment.center,
-                                                children: [
-                                                  AgentIcon(name: agent?.name ?? '', size: 15),
-                                                  if (status == AgentStatus.working)
-                                                    SizedBox.square(
-                                                      dimension: 22,
-                                                      child: CircularProgressIndicator(
-                                                          strokeWidth: 2, color: status.on(context)),
-                                                    ),
-                                                  if (status == AgentStatus.done || status == AgentStatus.blocked)
-                                                    Positioned(
-                                                      right: 0,
-                                                      bottom: 0,
-                                                      child: Container(
-                                                        width: 8,
-                                                        height: 8,
-                                                        decoration: BoxDecoration(
-                                                          shape: BoxShape.circle,
-                                                          color: status.on(context),
-                                                          border: Border.all(
-                                                              color: current ? background : scheme.surfaceContainer,
-                                                              width: 1.5),
-                                                        ),
-                                                      ),
-                                                    ),
-                                                ],
-                                              ),
-                                            ),
-                                            const SizedBox(width: 6),
-                                            Flexible(
-                                              child: Text(
-                                                summary,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: Theme.of(context)
-                                                    .textTheme
-                                                    .labelMedium
-                                                    ?.copyWith(color: tabFg),
-                                              ),
-                                            ),
-                                            if (current)
-                                              Tooltip(
-                                                message: split ? 'Close pane' : 'Close tab',
-                                                child: InkResponse(
-                                                  radius: 16,
-                                                  onTap: () => _closeChip(t, p, split),
-                                                  child: Padding(
-                                                    padding: const EdgeInsets.fromLTRB(8, 7, 8, 7),
-                                                    child: Icon(Icons.close, size: 16, color: tabFg),
-                                                  ),
-                                                ),
-                                              ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                );
                                 // Held and lifted, its menu; held and dragged, its tab moves.
                                 return HoldMenu(
                                   key: p == null ? null : _chipKeys.putIfAbsent(p.id, GlobalKey.new),
@@ -2180,21 +2098,80 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                       message: summary,
                                       triggerMode: TooltipTriggerMode.manual,
                                       waitDuration: const Duration(milliseconds: 500),
-                                      child: current
-                                          ? Stack(
-                                              children: [
-                                                tabBody,
-                                                // Erase the bottom border line so the active tab joins the terminal.
-                                                Positioned(
-                                                  left: 1,
-                                                  right: 1,
-                                                  bottom: 0,
-                                                  height: 1,
-                                                  child: ColoredBox(color: background),
-                                                ),
-                                              ],
-                                            )
-                                          : tabBody,
+                                      child: Material(
+                                        color: current ? background : Colors.transparent,
+                                        borderRadius: top,
+                                        child: InkWell(
+                                          borderRadius: top,
+                                          onTap: () => p == null ? client.selectTab(t.id) : client.selectPane(p.id),
+                                          child: ConstrainedBox(
+                                            constraints: const BoxConstraints(maxWidth: 200, minHeight: 36),
+                                            child: Padding(
+                                              padding: EdgeInsets.only(left: 8, right: current ? 0 : 12),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  SizedBox.square(
+                                                    dimension: 24,
+                                                    child: Stack(
+                                                      alignment: Alignment.center,
+                                                      children: [
+                                                        AgentIcon(name: agent?.name ?? '', size: 16),
+                                                        if (status == AgentStatus.working)
+                                                          SizedBox.square(
+                                                            dimension: 24,
+                                                            child: CircularProgressIndicator(
+                                                                strokeWidth: 2, color: status.on(context)),
+                                                          ),
+                                                        if (status == AgentStatus.done || status == AgentStatus.blocked)
+                                                          Positioned(
+                                                            right: 0,
+                                                            bottom: 0,
+                                                            child: Container(
+                                                              width: 9,
+                                                              height: 9,
+                                                              decoration: BoxDecoration(
+                                                                shape: BoxShape.circle,
+                                                                color: status.on(context),
+                                                                border: Border.all(
+                                                                    color: current ? background : scheme.surfaceContainer,
+                                                                    width: 1.5),
+                                                              ),
+                                                            ),
+                                                          ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  Flexible(
+                                                    child: Text(
+                                                      summary,
+                                                      maxLines: 1,
+                                                      overflow: TextOverflow.ellipsis,
+                                                      style: Theme.of(context)
+                                                          .textTheme
+                                                          .labelLarge
+                                                          ?.copyWith(color: tabFg),
+                                                    ),
+                                                  ),
+                                                  if (current)
+                                                    Tooltip(
+                                                      message: split ? 'Close pane' : 'Close tab',
+                                                      child: InkResponse(
+                                                        radius: 16,
+                                                        onTap: () => _closeChip(t, p, split),
+                                                        child: Padding(
+                                                          padding: const EdgeInsets.fromLTRB(8, 7, 8, 7),
+                                                          child: Icon(Icons.close, size: 18, color: tabFg),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 );

@@ -3,6 +3,13 @@ import 'package:flutter/material.dart';
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
+    '2.4.2',
+    [
+      'Restored full-size 40dp top-rounded tabs without borders/divider lines and aligned the + button.',
+      'Fixed the Changes sheet hanging on repositories with thousands of untracked files.',
+    ]
+  ),
+  (
     '2.4.1',
     [
       'Top-rounded tabs: the active tab now joins seamlessly into the terminal below with its close button, matching Herdr\'s updated tab bar.',
