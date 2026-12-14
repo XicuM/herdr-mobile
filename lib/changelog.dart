@@ -3,6 +3,12 @@ import 'package:flutter/material.dart';
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
+    '2.4.3',
+    [
+      'Removed the extra top margin above the tabs so the 36dp tab bar sits flush against the top bar.',
+    ]
+  ),
+  (
     '2.4.2',
     [
       'Restored full-size 40dp top-rounded tabs without borders/divider lines and aligned the + button.',

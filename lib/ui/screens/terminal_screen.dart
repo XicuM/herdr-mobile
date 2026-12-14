@@ -2013,7 +2013,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
         // by a spinner while it works and dotted when it's done or needs you. Hold a tab and lift for its
         // menu (or right-click), hold and drag to move it.
         bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(40),
+          preferredSize: const Size.fromHeight(36),
           // While connecting, a thin progress bar over the strip's top edge, taking no room of its own.
           child: Stack(
             children: [
@@ -2027,7 +2027,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                   });
                 },
                 child: SizedBox(
-                height: 40,
+                height: 36,
                 child: switch (_tabs()) {
                   (final tabs, final i) when i >= 0 =>
                     // Hold and drag a tab: the others slide aside to show where it lands, anywhere along the
@@ -2050,11 +2050,13 @@ class _TerminalScreenState extends State<TerminalScreen> {
                       ),
                       footer: Builder(
                         builder: (button) => SizedBox(
-                          height: 40,
+                          height: 36,
                           child: Center(
                             child: IconButton(
                               tooltip: 'New tab',
                               iconSize: 20,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints.tightFor(width: 36, height: 36),
                               icon: const Icon(Icons.add),
                               onPressed: () => _newTab(button, tabs[i].workspaceId),
                             ),
@@ -2178,7 +2180,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                               }
 
                               return Container(
-                                margin: const EdgeInsets.only(left: 2, right: 2, top: 4),
+                                margin: const EdgeInsets.symmetric(horizontal: 2),
                                 // Drawn over the tabs, so the outline takes none of their room.
                                 foregroundDecoration: split
                                     ? BoxDecoration(
