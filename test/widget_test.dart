@@ -2068,6 +2068,40 @@ void main() {
       expect(find.text('Today: 50.0k tokens · 10 prompts'), findsOneWidget);
     });
 
+    testWidgets('TerminalScreen hides usage chip when agent has no usage data', (tester) async {
+      final client = HerdrClientService();
+      final snap = SessionSnapshot.fromJson({
+        'version': '0.9.3',
+        'protocol': 22,
+        'focused_workspace_id': 'w1',
+        'focused_tab_id': 'w1:t1',
+        'focused_pane_id': 'w1:p1',
+        'workspaces': [
+          {'workspace_id': 'w1', 'number': 1, 'label': 'main', 'active_tab_id': 'w1:t1', 'agent_status': 'working'},
+        ],
+        'tabs': [
+          {'tab_id': 'w1:t1', 'workspace_id': 'w1', 'number': 1, 'label': 'Tab 1', 'agent_status': 'working'},
+        ],
+        'panes': [
+          {'pane_id': 'w1:p1', 'workspace_id': 'w1', 'tab_id': 'w1:t1', 'focused': true, 'agent_status': 'working', 'terminal_title': 'Task'},
+        ],
+        'agents': [
+          {
+            'name': 'antigravity',
+            'pane_id': 'w1:p1',
+            'agent_status': 'working',
+          }
+        ],
+      });
+      client.setSnapshotForTesting(snap);
+      client.selectPane('w1:p1');
+
+      await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.byTooltip('Usage and quotas'), findsNothing);
+    });
+
     testWidgets('The history button left of the message box opens recent messages', (tester) async {
       SharedPreferences.setMockInitialValues({
         'message_history': ['fix bug in layout', 'run tests'],

@@ -3,6 +3,12 @@ import 'package:flutter/material.dart';
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
+    '2.4.1',
+    [
+      'Top-rounded tabs: the active tab now joins seamlessly into the terminal below with its close button, matching Herdr\'s updated tab bar.',
+    ]
+  ),
+  (
     '2.4.0',
     [
       'Spaces in the drawer take one line each, as in the Herdr desktop app: a coloured square, the name, and the branch on the right, so long names show in full.',
