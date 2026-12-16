@@ -946,13 +946,14 @@ class HerdrClientService extends ChangeNotifier {
   /// [createWorkspace]) and, for a phone-made space ([phoneSpace]), the name given it by [renameWorkspace].
   static const spaceLabel = 'herdr-mobile.space', spaceNameLabel = 'herdr-mobile.space_name';
 
-  /// The id of the space of terminals in no tab nor space, the prefix of a space the phone made without the
-  /// Herdr app, and the prefix of a tab that is one terminal outside the app's tabs: none are the app's, so
-  /// only the phone can change them.
-  static const looseSpace = 'loose', phoneSpace = 'space:', termTab = 'term:';
+  /// The prefixes of the id of a space of terminals in no tab nor space (`loose:` and the folder they started
+  /// in), of a space the phone made without the Herdr app, and of a tab that is one terminal outside the app's
+  /// tabs: none are the app's, so only the phone can change them.
+  static const looseSpace = 'loose:', phoneSpace = 'space:', termTab = 'term:';
 
   /// Whether [workspaceId] is a space owned by the phone rather than the Herdr app.
-  static bool isPhoneSpace(String workspaceId) => workspaceId == looseSpace || workspaceId.startsWith(phoneSpace);
+  static bool isPhoneSpace(String workspaceId) =>
+      workspaceId.startsWith(looseSpace) || workspaceId.startsWith(phoneSpace);
 
   static int _spaceSeq = 0;
   static String _newPhoneSpaceId() => '$phoneSpace${DateTime.now().millisecondsSinceEpoch}_${++_spaceSeq}';
@@ -1001,8 +1002,9 @@ class HerdrClientService extends ChangeNotifier {
 
     // A terminal in none of the app's tabs: one the phone made without the app is a tab of its own in the
     // space its label names (an app space, or a phone-made space prefixed with [phoneSpace], named from its
-    // [spaceNameLabel] or else its first terminal's folder); any other with no parent (an editor's shell, one
-    // whose app space was closed) is one of the Loose terminals; a child (a sub-agent) is a pane of none.
+    // [spaceNameLabel] or else its first terminal's folder); any other with no parent (an agent run without
+    // the app, an editor's shell, one whose app space was closed) is loose, in a space of the folder it started
+    // in ([looseSpace]), named after it as the app names spaces; a child (a sub-agent) is a pane of none.
     final spaces = ((c.layout?['spaces'] as List?) ?? const []).cast<Map>();
     final appSpaceIds = {for (final s in spaces) s['id']};
     final inTabs = {
@@ -1024,18 +1026,22 @@ class HerdrClientService extends ChangeNotifier {
         phoneSpaces.add({'id': sid, 'name': name});
       }
     }
-    final loose = [
-      for (final a in unplaced)
-        if (live[a]!['parent'] == null && !appSpaceIds.contains(spaceOf(a)) && !phoneSpaceIds.contains(spaceOf(a))) a
-    ];
+    String folderOf(String a) => '${live[a]!['cwd'] ?? (live[a]!['foreground'] as Map?)?['cwd'] ?? ''}';
+    final loose = <String, List<String>>{};
+    for (final a in unplaced) {
+      if (live[a]!['parent'] == null && !appSpaceIds.contains(spaceOf(a)) && !phoneSpaceIds.contains(spaceOf(a))) {
+        (loose['$looseSpace${folderOf(a)}'] ??= []).add(a);
+      }
+    }
     final placed = <String>{};
     for (final (i, Map space) in [
       ...spaces,
       ...phoneSpaces,
-      if (loose.isNotEmpty) {'id': looseSpace, 'name': 'Loose terminals'},
+      for (final MapEntry(:key, :value) in loose.entries)
+        {'id': key, 'name': '', 'folder': folderOf(value.first)},
     ].indexed) {
       final from = panes.length;
-      final mine = space['id'] == looseSpace ? loose : unplaced.where((a) => spaceOf(a) == space['id']);
+      final mine = loose[space['id']] ?? unplaced.where((a) => spaceOf(a) == space['id']);
       for (final (j, Map tab) in [
         ...((space['tabs'] as List?) ?? const []),
         for (final a in mine) {'id': '$termTab$a', 'root': {'content': {'terminal': a}}},
@@ -1054,7 +1060,9 @@ class HerdrClientService extends ChangeNotifier {
       }
       final own = panes.sublist(from);
       final first = own.isEmpty ? null : live[own.first.id];
-      final folder = '${(first?['foreground'] as Map?)?['cwd'] ?? first?['cwd'] ?? space['folder'] ?? ''}';
+      final folder = loose.containsKey(space['id'])
+          ? space['folder'] as String
+          : '${(first?['foreground'] as Map?)?['cwd'] ?? first?['cwd'] ?? space['folder'] ?? ''}';
       workspaces.add(WorkspaceModel(
         id: space['id'],
         number: i + 1,
@@ -2027,7 +2035,7 @@ done''';
   }
 
   /// A new tab in [workspaceId], running [agent] (one of [agentsOn]) or else a shell. Without the Herdr app
-  /// (and in a phone-made space or the Loose terminals) herdr-core makes it alone, a tab of its own in that space.
+  /// (and in a phone-made space or a loose folder's space) herdr-core makes it alone, a tab of its own in that space.
   Future<void> createTab(String workspaceId, [Map? agent]) async {
     final m = machine;
     final ws = snapshot?.workspaces.where((w) => w.id == workspaceId).firstOrNull;
@@ -2036,7 +2044,7 @@ done''';
           m,
           cwd: ws?.folder,
           argv: agent?['run'] as List?,
-          space: workspaceId == looseSpace ? null : workspaceId,
+          space: workspaceId.startsWith(looseSpace) ? null : workspaceId,
           spaceName: workspaceId.startsWith(phoneSpace) && ws != null && ws.name.isNotEmpty ? ws.name : null,
         );
     _openCreated(
@@ -2056,7 +2064,7 @@ done''';
 
   /// A new terminal on [m] by herdr-core alone: [argv] (else its shell) in [cwd], a tab of its own in
   /// [space] when given (its [spaceLabel], plus [spaceNameLabel] when [spaceName] is set), else one of the
-  /// Loose terminals. Gives what [_openCreated] takes.
+  /// loose terminals, in the space of its folder. Gives what [_openCreated] takes.
   Future<Map?> _newTerminal(String what, String m, {String? cwd, List? argv, String? space, String? spaceName}) async {
     final prefix = _route(m).$2;
     final labels = {
@@ -2311,7 +2319,7 @@ tr '\0' '\n' | head -n 50 | tr '\n' '\0' | xargs -0 -r -n1 sh -c 'git diff --no-
   }
 
   /// Closes a space and ends its terminals: the app ends those of its tabs, the phone its own ([termTab]);
-  /// a phone-made space, the Loose terminals, or any space without the Herdr app, by ending them all.
+  /// a phone-made space, a loose folder's space, or any space without the Herdr app, by ending them all.
   Future<void> deleteWorkspace(String workspaceId, {String? on}) async {
     final m = on ?? machine;
     final panes = [...?_conns[m]?.raw?.panes.where((p) => p.workspaceId == workspaceId)];
@@ -2323,9 +2331,11 @@ tr '\0' '\n' | head -n 50 | tr '\n' '\0' | xargs -0 -r -n1 sh -c 'git diff --no-
 
   Future<void> renameWorkspace(String workspaceId, String label, {String? on}) async {
     final m = on ?? machine;
-    if (workspaceId == looseSpace) return;
-    if (workspaceId.startsWith(phoneSpace)) {
+    if (isPhoneSpace(workspaceId)) {
+      // A loose folder's space becomes a phone-made one, to carry its name.
+      final id = workspaceId.startsWith(looseSpace) ? _newPhoneSpaceId() : workspaceId;
       for (final p in [...?_conns[m]?.raw?.panes.where((p) => p.workspaceId == workspaceId)]) {
+        if (id != workspaceId) _label(m, p.id, spaceLabel, id);
         _label(m, p.id, spaceNameLabel, label);
       }
       _rebuild(m);

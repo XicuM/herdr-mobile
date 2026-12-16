@@ -3,6 +3,12 @@ import 'package:flutter/material.dart';
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
+    '2.4.4',
+    [
+      'Agents and terminals outside the Herdr desktop app now get a space per folder, named after it, instead of all sharing Loose terminals. Rename one to keep its name.',
+    ]
+  ),
+  (
     '2.4.3',
     [
       'Removed the extra top margin above the tabs so the 36dp tab bar sits flush against the top bar.',

@@ -2717,9 +2717,13 @@ void main() {
         ],
       });
       final s = client.snapshotOf(root)!;
-      expect(s.workspaces.map((w) => w.displayName), ['proj', 'Loose terminals']);
-      expect(s.tabs.map((t) => '${t.workspaceId}/${t.id}'),
-          ['spc1/tb1', 'spc1/${HerdrClientService.termTab}t2', 'loose/${HerdrClientService.termTab}t3', 'loose/${HerdrClientService.termTab}t4']);
+      expect(s.workspaces.map((w) => w.displayName), ['proj', 'proj']);
+      expect(s.tabs.map((t) => '${t.workspaceId}/${t.id}'), [
+        'spc1/tb1',
+        'spc1/${HerdrClientService.termTab}t2',
+        'loose:/home/me/proj/${HerdrClientService.termTab}t3',
+        'loose:/home/me/proj/${HerdrClientService.termTab}t4',
+      ]);
       expect(s.panes.map((p) => '${p.id}:${p.tabId}'),
           ['t1:tb1', 't2:term:t2', 't3:term:t3', 't4:term:t4', 't5:']); // the helper shell shows nowhere
     });
@@ -2735,19 +2739,24 @@ void main() {
         term('t1', '/home/me', labels: {HerdrClientService.spaceLabel: spcHome}),
         term('t2', '/home/me/herdr-mobile', labels: {HerdrClientService.spaceLabel: spcProj}),
         term('t3', '/home/me/herdr-mobile', labels: {HerdrClientService.spaceLabel: spcProj}),
-        term('t4', '/tmp'), // an external unlabelled shell still lands in Loose terminals
+        term('t4', '/tmp'), // an agent run without the app: a space of its folder
+        term('t5', '/home/me'), // another, at home: not the phone-made space there
+        term('t6', '/tmp'),
       ], null);
       var s = client.snapshotOf(root)!;
       expect(s.workspaces.map((w) => '${w.id}:${w.displayName}'), [
         '$spcHome:~',
         '$spcProj:herdr-mobile',
-        '${HerdrClientService.looseSpace}:Loose terminals',
+        '${HerdrClientService.looseSpace}/tmp:tmp',
+        '${HerdrClientService.looseSpace}/home/me:~',
       ]);
       expect(s.tabs.map((t) => '${t.workspaceId}/${t.id}'), [
         '$spcHome/${HerdrClientService.termTab}t1',
         '$spcProj/${HerdrClientService.termTab}t2',
         '$spcProj/${HerdrClientService.termTab}t3',
-        '${HerdrClientService.looseSpace}/${HerdrClientService.termTab}t4',
+        '${HerdrClientService.looseSpace}/tmp/${HerdrClientService.termTab}t4',
+        '${HerdrClientService.looseSpace}/tmp/${HerdrClientService.termTab}t6',
+        '${HerdrClientService.looseSpace}/home/me/${HerdrClientService.termTab}t5',
       ]);
 
       // Renaming via spaceNameLabel overrides the folder name; clearing it falls back to the folder name.

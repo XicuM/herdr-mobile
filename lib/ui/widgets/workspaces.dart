@@ -453,7 +453,7 @@ Future<void> showWorkspaceContextMenu(
     context: context,
     position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
     items: [
-      if (ws.id != HerdrClientService.looseSpace) item('rename', Icons.edit_outlined, 'Rename'),
+      item('rename', Icons.edit_outlined, 'Rename'),
       if (ws.git != null) ...[
         item('new', Icons.add, 'New worktree'),
         item('open', Icons.call_split, 'Open worktree'),
