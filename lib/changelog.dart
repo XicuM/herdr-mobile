@@ -3,6 +3,12 @@ import 'package:flutter/material.dart';
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
+    '2.4.6',
+    [
+      'Removed the old long-press/right-click reorder menu on machines now that reordering lives in the Reorder machines dialog (for both machines and sub-machines).',
+    ]
+  ),
+  (
     '2.4.5',
     [
       'Added a Reorder machines button beside + in the drawer header that opens a dialog with drag handles, grouped by parent.',

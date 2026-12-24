@@ -1003,6 +1003,37 @@ void main() {
       expect(client.machines, ['b:7788', 'a:7788', 'a:7788/m/y', 'a:7788/m/x']);
     });
 
+    testWidgets('Reorder machines dialog drags sub-machines and parents', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final client = HerdrClientService()
+        ..setMachines(
+          ['a:7788', 'a:7788/m/x', 'a:7788/m/y', 'b:7788'],
+          ['a:7788=Laptop', 'a:7788/m/x=sub-x', 'a:7788/m/y=sub-y', 'b:7788=Home'],
+          ['a:7788', 'b:7788'],
+        );
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: WorkspacesDrawer(client: client, open: () {}))));
+      await tester.tap(find.byTooltip('Reorder machines'));
+      await tester.pumpAndSettle();
+
+      // Drag sub-y above sub-x.
+      final subYHandle = find.descendant(
+        of: find.byKey(const ValueKey('a:7788/m/y')),
+        matching: find.byIcon(Icons.drag_handle),
+      );
+      await tester.timedDrag(subYHandle, const Offset(0, -100), const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(client.machines, ['a:7788', 'a:7788/m/y', 'a:7788/m/x', 'b:7788']);
+
+      // Drag Home above Laptop (taking Laptop's reordered sub-machines with it).
+      final homeHandle = find.descendant(
+        of: find.byKey(const ValueKey('b:7788')),
+        matching: find.byIcon(Icons.drag_handle),
+      );
+      await tester.timedDrag(homeHandle, const Offset(0, -250), const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(client.machines, ['b:7788', 'a:7788', 'a:7788/m/y', 'a:7788/m/x']);
+    });
+
     test('Removing the machine on screen shows the next one without connecting it', () {
       SharedPreferences.setMockInitialValues({});
       final client = HerdrClientService()

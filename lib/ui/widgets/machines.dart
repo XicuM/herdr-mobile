@@ -2,12 +2,11 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../services/herdr_client.dart';
-import 'workspaces.dart';
 
 /// Some machines ([only]: search results, the machines a core reaches on its page), each with its icon (a
 /// computer the phone dials, a server one reaches), how it's doing under its name (a dot and words), and a
-/// switch. Tap one to edit or remove it ([showMachinePage]); hold one and lift (or right-click) to move it up or
-/// down ([machineMenu]). The drawer lists every machine ([WorkspaceList]).
+/// switch. Tap one to edit or remove it ([showMachinePage]); reorder machines from the drawer header
+/// ([showReorderMachinesDialog]). The drawer lists every machine ([WorkspaceList]).
 class MachineList extends StatelessWidget {
   final HerdrClientService client;
   final List<String> only;
@@ -23,86 +22,56 @@ class MachineList extends StatelessWidget {
       padding: EdgeInsets.zero,
       children: [
         for (final m in only)
-          HoldMenu(
+          ListTile(
             key: ValueKey(m),
-            onMenu: (p) => machineMenu(context, client, m, p),
-            child: ListTile(
-              contentPadding: const EdgeInsets.only(left: 16, right: 12),
-              onTap: () => showMachinePage(context, client, m),
-              leading:
-                  Icon(HerdrClientService.parentOf(m) == null ? Icons.desktop_windows_outlined : Icons.dns_outlined),
-              minLeadingWidth: 24,
-              title: Text(client.nameOf(m), maxLines: 1, overflow: TextOverflow.ellipsis),
-              // How it is: its dot (green connected, the error colour on error, hollow otherwise) and that in
-              // words, an error in the error colour; the whole error and its target are on its page.
-              subtitle: Row(
-                children: [
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: client.isOff(m)
-                          ? null
-                          : client.errorOf(m) != null
-                              ? scheme.error
-                              : client.isConnected(m)
-                                  ? Colors.green
-                                  : null,
-                      border: Border.all(
-                          color: client.errorOf(m) != null && !client.isOff(m)
-                              ? scheme.error
-                              : client.isConnected(m) && !client.isOff(m)
-                                  ? Colors.green
-                                  : scheme.outline,
-                          width: 1.5),
-                    ),
+            contentPadding: const EdgeInsets.only(left: 16, right: 12),
+            onTap: () => showMachinePage(context, client, m),
+            leading:
+                Icon(HerdrClientService.parentOf(m) == null ? Icons.desktop_windows_outlined : Icons.dns_outlined),
+            minLeadingWidth: 24,
+            title: Text(client.nameOf(m), maxLines: 1, overflow: TextOverflow.ellipsis),
+            // How it is: its dot (green connected, the error colour on error, hollow otherwise) and that in
+            // words, an error in the error colour; the whole error and its target are on its page.
+            subtitle: Row(
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: client.isOff(m)
+                        ? null
+                        : client.errorOf(m) != null
+                            ? scheme.error
+                            : client.isConnected(m)
+                                ? Colors.green
+                                : null,
+                    border: Border.all(
+                        color: client.errorOf(m) != null && !client.isOff(m)
+                            ? scheme.error
+                            : client.isConnected(m) && !client.isOff(m)
+                                ? Colors.green
+                                : scheme.outline,
+                        width: 1.5),
                   ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(machineStatus(client, m),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            color: client.errorOf(m) != null && !client.isOff(m) ? scheme.error : scheme.outline)),
-                  ),
-                ],
-              ),
-              trailing: Switch(
-                value: !client.isOff(m),
-                onChanged: (on) => on ? client.connect(m) : client.disconnect(m),
-              ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(machineStatus(client, m),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          color: client.errorOf(m) != null && !client.isOff(m) ? scheme.error : scheme.outline)),
+                ),
+              ],
+            ),
+            trailing: Switch(
+              value: !client.isOff(m),
+              onChanged: (on) => on ? client.connect(m) : client.disconnect(m),
             ),
           ),
       ],
     );
-  }
-}
-
-/// [m]'s menu where it was held ([at]): move it among its siblings, or open its page.
-Future<void> machineMenu(BuildContext context, HerdrClientService client, String m, Offset at) async {
-  final siblings = client.machines.where((x) => HerdrClientService.parentOf(x) == HerdrClientService.parentOf(m));
-  final k = siblings.toList().indexOf(m);
-  final picked = await showMenu<String>(
-    context: context,
-    position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
-    items: [
-      if (k > 0)
-        const PopupMenuItem(value: 'up', child: ListTile(leading: Icon(Icons.arrow_upward), title: Text('Move up'))),
-      if (k + 1 < siblings.length)
-        const PopupMenuItem(
-            value: 'down', child: ListTile(leading: Icon(Icons.arrow_downward), title: Text('Move down'))),
-      const PopupMenuItem(value: 'edit', child: ListTile(leading: Icon(Icons.edit_outlined), title: Text('Edit'))),
-    ],
-  );
-  if (!context.mounted) return;
-  switch (picked) {
-    case 'up':
-      client.moveMachine(m, k - 1);
-    case 'down':
-      client.moveMachine(m, k + 1);
-    case 'edit':
-      showMachinePage(context, client, m);
   }
 }
 

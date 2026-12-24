@@ -156,94 +156,91 @@ class WorkspaceList extends StatelessWidget {
                       padding: const EdgeInsets.only(top: 8),
                       child: Divider(height: 1, thickness: 1, color: scheme.outlineVariant),
                     ),
-                  HoldMenu(
-                    onMenu: (p) => machineMenu(context, client, m, p),
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 8, 16, 0),
-                      child: Row(
-                        children: [
-                          // What it is and how: the part that opens its page, its pill stopping short of the controls.
-                          Expanded(
-                            child: InkWell(
-                              customBorder: const StadiumBorder(),
-                              onTap: () => showMachinePage(context, client, m),
-                              child: ConstrainedBox(
-                                constraints: const BoxConstraints(minHeight: 40),
-                                child: Padding(
-                                  padding: const EdgeInsets.only(left: 16, right: 8),
-                                  child: Row(
-                                    children: [
-                                      SizedBox(
-                                        width: 24,
-                                        child: Icon(
-                                            HerdrClientService.parentOf(m) == null
-                                                ? Icons.desktop_windows_outlined
-                                                : Icons.dns_outlined,
-                                            size: 18,
-                                            color: scheme.outline),
-                                      ),
-                                      const SizedBox(width: 12),
-                                      Expanded(
-                                        child: Text(client.nameOf(m),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 16, 0),
+                    child: Row(
+                      children: [
+                        // What it is and how: the part that opens its page, its pill stopping short of the controls.
+                        Expanded(
+                          child: InkWell(
+                            customBorder: const StadiumBorder(),
+                            onTap: () => showMachinePage(context, client, m),
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(minHeight: 40),
+                              child: Padding(
+                                padding: const EdgeInsets.only(left: 16, right: 8),
+                                child: Row(
+                                  children: [
+                                    SizedBox(
+                                      width: 24,
+                                      child: Icon(
+                                          HerdrClientService.parentOf(m) == null
+                                              ? Icons.desktop_windows_outlined
+                                              : Icons.dns_outlined,
+                                          size: 18,
+                                          color: scheme.outline),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Text(client.nameOf(m),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: theme.textTheme.titleSmall?.copyWith(color: scheme.outline)),
+                                    ),
+                                    if (!ready(m) && !client.isOff(m)) ...[
+                                      const SizedBox(width: 8),
+                                      Flexible(
+                                        child: Text(
+                                            client.errorOf(m) != null
+                                                ? 'unreachable'
+                                                : HerdrClientService.parentOf(m) != null &&
+                                                        !client.isConnected(HerdrClientService.parentOf(m)!)
+                                                    ? 'waiting'
+                                                    : 'connecting…',
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
-                                            style: theme.textTheme.titleSmall?.copyWith(color: scheme.outline)),
+                                            style: theme.textTheme.bodySmall?.copyWith(
+                                                color: client.errorOf(m) != null ? scheme.error : scheme.outline)),
                                       ),
-                                      if (!ready(m) && !client.isOff(m)) ...[
-                                        const SizedBox(width: 8),
-                                        Flexible(
-                                          child: Text(
-                                              client.errorOf(m) != null
-                                                  ? 'unreachable'
-                                                  : HerdrClientService.parentOf(m) != null &&
-                                                          !client.isConnected(HerdrClientService.parentOf(m)!)
-                                                      ? 'waiting'
-                                                      : 'connecting…',
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: theme.textTheme.bodySmall?.copyWith(
-                                                  color: client.errorOf(m) != null ? scheme.error : scheme.outline)),
-                                        ),
-                                      ],
                                     ],
-                                  ),
+                                  ],
                                 ),
                               ),
                             ),
                           ),
-                          if (ready(m)) ...[
-                            Focus(
-                              skipTraversal: true,
-                              child: IconButton(
-                                tooltip: 'New workspace on ${client.nameOf(m)}',
-                                visualDensity: VisualDensity.compact,
-                                color: scheme.outline,
-                                icon: const Icon(Icons.add),
-                                onPressed: () => at(m, client.createWorkspace),
-                              ),
-                            ),
-                            fold(m, 'spaces', setState),
-                          ],
-                          // Smaller than M3's to sit in the header, but still a 48dp target.
-                          SizedBox(
-                            width: 48,
-                            height: 48,
-                            child: Transform.scale(
-                              scale: 0.7,
-                              child: Switch(
-                                value: !client.isOff(m),
-                                activeTrackColor: client.errorOf(m) != null
-                                    ? scheme.error
-                                    : ready(m)
-                                        ? Colors.green
-                                        : scheme.outline,
-                                activeColor: Colors.white,
-                                onChanged: (on) => on ? client.connect(m) : client.disconnect(m),
-                              ),
+                        ),
+                        if (ready(m)) ...[
+                          Focus(
+                            skipTraversal: true,
+                            child: IconButton(
+                              tooltip: 'New workspace on ${client.nameOf(m)}',
+                              visualDensity: VisualDensity.compact,
+                              color: scheme.outline,
+                              icon: const Icon(Icons.add),
+                              onPressed: () => at(m, client.createWorkspace),
                             ),
                           ),
+                          fold(m, 'spaces', setState),
                         ],
-                      ),
+                        // Smaller than M3's to sit in the header, but still a 48dp target.
+                        SizedBox(
+                          width: 48,
+                          height: 48,
+                          child: Transform.scale(
+                            scale: 0.7,
+                            child: Switch(
+                              value: !client.isOff(m),
+                              activeTrackColor: client.errorOf(m) != null
+                                  ? scheme.error
+                                  : ready(m)
+                                      ? Colors.green
+                                      : scheme.outline,
+                              activeColor: Colors.white,
+                              onChanged: (on) => on ? client.connect(m) : client.disconnect(m),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                   if (ready(m) && !_folded.contains(m))
