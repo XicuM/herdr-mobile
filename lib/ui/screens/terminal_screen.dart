@@ -1387,8 +1387,9 @@ class _TerminalScreenState extends State<TerminalScreen> {
 
   void _copySelection() {
     // herdr repaints every cell, blanks included, so each row ends in spaces up to the terminal's width.
-    // And agents wrap their own text into rows, continued indented, so a row is joined to the next when
-    // that one is indented, isn't a list item, and its first word wouldn't have fit on this row.
+    // Real soft wraps (isWrapped) join straight onto the next row with nothing between them; otherwise,
+    // agents wrap their own text into rows, continued indented, so a row is joined to the next with a
+    // space when that one is indented, isn't a list item, and its first word wouldn't have fit on this row.
     final selection = _controller.selection!.normalized;
     final lines = _terminal.buffer.lines;
     final text = StringBuffer();
@@ -1396,9 +1397,15 @@ class _TerminalScreenState extends State<TerminalScreen> {
     for (final segment in selection.toSegments()) {
       final row = segment.line;
       if (row < 0 || row >= lines.length) continue;
-      final part = lines[row].getText(segment.start, segment.end).trimRight();
-      text.write(joined ? part.trimLeft() : part);
-      if (row == selection.end.y || row + 1 >= lines.length) break;
+      final last = row == selection.end.y || row + 1 >= lines.length;
+      final nextWrapped = !last && lines[row + 1].isWrapped;
+      final part = lines[row].getText(segment.start, segment.end);
+      text.write(joined ? part.trimLeft() : (nextWrapped ? part : part.trimRight()));
+      if (last) break;
+      if (nextWrapped) {
+        joined = false;
+        continue;
+      }
       final line = lines[row].getText().trimRight();
       final next = RegExp(r'^( +)(?![-*•] |\d+[.)] )(\S+)').firstMatch(lines[row + 1].getText());
       joined = line.trim().isNotEmpty &&

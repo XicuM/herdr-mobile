@@ -412,6 +412,14 @@ class _WorkspacesDrawerState extends State<WorkspacesDrawer> {
                     child: Row(
                       children: [
                         Expanded(child: Text('Machines', style: theme.textTheme.titleLarge)),
+                        if (canReorderMachines(widget.client))
+                          IconButton(
+                            tooltip: 'Reorder machines',
+                            visualDensity: VisualDensity.compact,
+                            color: theme.colorScheme.onSurface,
+                            icon: const Icon(Icons.swap_vert),
+                            onPressed: () => showReorderMachinesDialog(context, widget.client),
+                          ),
                         IconButton(
                           tooltip: 'Add machine',
                           visualDensity: VisualDensity.compact,

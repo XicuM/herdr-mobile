@@ -397,6 +397,40 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
+    testWidgets('Copying a soft-wrapped terminal line joins it without newlines or extra spaces', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String;
+        return null;
+      });
+      final client = HerdrClientService()
+        ..setMachines(['100.1.2.3:7788'], [])
+        ..setSnapshotForTesting(twoWorkspaces())
+        ..selectPane('w1:p1');
+      await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
+      final term = tester.widget<TerminalView>(find.byType(TerminalView)).terminal;
+      final width = term.viewWidth;
+      final longPath = '/home/user/${'a' * width}file.png';
+      term.write('cmd $longPath');
+      await tester.pump();
+
+      expect(term.buffer.lines[1].isWrapped, isTrue);
+
+      final view = tester.state<TerminalViewState>(find.byType(TerminalView)).renderTerminal;
+      final cell = view.cellSize;
+      await tester.longPressAt(view.localToGlobal(Offset(cell.width, cell.height / 2)));
+      await tester.pump(const Duration(milliseconds: 500));
+      final handles = find.byWidgetPredicate((w) => w is GestureDetector && w.onPanUpdate != null);
+      expect(handles, findsNWidgets(2));
+      await tester.drag(handles.last, Offset(cell.width * width, cell.height));
+      await tester.pump();
+      await tester.tap(find.text('Copy'));
+      await tester.pump();
+      expect(copied, 'cmd $longPath');
+      await tester.pump(const Duration(seconds: 1));
+    });
+
     testWidgets('A tab held and lifted shows its menu; held and dragged, none', (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
       final client = HerdrClientService()

@@ -3,6 +3,13 @@ import 'package:flutter/material.dart';
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
+    '2.4.5',
+    [
+      'Added a Reorder machines button beside + in the drawer header that opens a dialog with drag handles, grouped by parent.',
+      'Fixed copying soft-wrapped lines (such as long paths or commands) from the terminal so they join without extra newlines or spaces.',
+    ]
+  ),
+  (
     '2.4.4',
     [
       'Agents and terminals outside the Herdr desktop app now get a space per folder, named after it, instead of all sharing Loose terminals. Rename one to keep its name.',

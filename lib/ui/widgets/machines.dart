@@ -136,6 +136,125 @@ Widget? machineStatusIcon(HerdrClientService client, String m, ColorScheme schem
 void showMachinePage(BuildContext context, HerdrClientService client, [String? m]) =>
     showDialog<void>(context: context, builder: (_) => _MachineDialog(client: client, machine: m));
 
+/// Whether any machine has a sibling to reorder with.
+bool canReorderMachines(HerdrClientService client) {
+  final counts = <String?, int>{};
+  for (final m in client.machines) {
+    final p = HerdrClientService.parentOf(m);
+    if ((counts[p] = (counts[p] ?? 0) + 1) > 1) return true;
+  }
+  return false;
+}
+
+/// Dialog listing all machines grouped by parent with drag handles to reorder siblings.
+void showReorderMachinesDialog(BuildContext context, HerdrClientService client) =>
+    showDialog<void>(context: context, builder: (_) => _ReorderMachinesDialog(client: client));
+
+class _ReorderMachinesDialog extends StatelessWidget {
+  final HerdrClientService client;
+
+  const _ReorderMachinesDialog({required this.client});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return ListenableBuilder(
+      listenable: client,
+      builder: (context, _) {
+        final roots = [
+          for (final x in client.machines)
+            if (HerdrClientService.parentOf(x) == null) x
+        ];
+        List<String> childrenOf(String parent) => [
+              for (final x in client.machines)
+                if (HerdrClientService.parentOf(x) == parent) x
+            ];
+
+        Widget handle(int index) => ReorderableDragStartListener(
+              index: index,
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: Icon(Icons.drag_handle, color: scheme.outline),
+              ),
+            );
+
+        void reorder(List<String> siblings, int oldIndex, int newIndex) {
+          if (newIndex > oldIndex) newIndex -= 1;
+          if (oldIndex == newIndex) return;
+          client.moveMachine(siblings[oldIndex], newIndex);
+        }
+
+        return AlertDialog(
+          title: const Text('Reorder machines'),
+          contentPadding: const EdgeInsets.fromLTRB(12, 16, 12, 0),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 420),
+              child: ReorderableListView(
+                shrinkWrap: true,
+                buildDefaultDragHandles: false,
+                onReorder: (oldIndex, newIndex) => reorder(roots, oldIndex, newIndex),
+                children: [
+                  for (var i = 0; i < roots.length; i++)
+                    Builder(
+                      key: ValueKey(roots[i]),
+                      builder: (_) {
+                        final parent = roots[i];
+                        final children = childrenOf(parent);
+                        return Material(
+                          color: Colors.transparent,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              ListTile(
+                                contentPadding: const EdgeInsets.only(left: 12, right: 4),
+                                leading: Icon(Icons.desktop_windows_outlined, size: 20, color: scheme.outline),
+                                minLeadingWidth: 24,
+                                title: Text(client.nameOf(parent), maxLines: 1, overflow: TextOverflow.ellipsis),
+                                trailing: roots.length > 1 ? handle(i) : null,
+                              ),
+                              if (children.isNotEmpty)
+                                ReorderableListView(
+                                  shrinkWrap: true,
+                                  physics: const NeverScrollableScrollPhysics(),
+                                  buildDefaultDragHandles: false,
+                                  onReorder: (oldIndex, newIndex) => reorder(children, oldIndex, newIndex),
+                                  children: [
+                                    for (var j = 0; j < children.length; j++)
+                                      Material(
+                                        key: ValueKey(children[j]),
+                                        color: Colors.transparent,
+                                        child: ListTile(
+                                          contentPadding: const EdgeInsets.only(left: 40, right: 4),
+                                          leading: Icon(Icons.dns_outlined, size: 18, color: scheme.outline),
+                                          minLeadingWidth: 24,
+                                          title: Text(client.nameOf(children[j]),
+                                              maxLines: 1, overflow: TextOverflow.ellipsis),
+                                          trailing: children.length > 1 ? handle(j) : null,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Done')),
+          ],
+        );
+      },
+    );
+  }
+}
+
 /// A machine in a dialog over the drawer. A saved one: its status dot by its name, why it fails (with Copy)
 /// when it does, while its switch is the drawer's; its SSH target and name, the command that lets this phone log in there, Forget
 /// its host key when that's why it fails, and Remove. A new one (no [machine]): where it's dialed from (this
