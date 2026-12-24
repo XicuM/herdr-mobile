@@ -3,6 +3,12 @@ import 'package:flutter/material.dart';
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
+    '2.4.7',
+    [
+      'Skipped stale Herdr spaces whose tabs have no live terminals left (such as an unopenable "workspace 1" left after its shell ended).',
+    ]
+  ),
+  (
     '2.4.6',
     [
       'Removed the old long-press/right-click reorder menu on machines now that reordering lives in the Reorder machines dialog (for both machines and sub-machines).',

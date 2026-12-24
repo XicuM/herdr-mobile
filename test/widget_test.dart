@@ -2793,6 +2793,37 @@ void main() {
           ['t1:tb1', 't2:term:t2', 't3:term:t3', 't4:term:t4', 't5:']); // the helper shell shows nowhere
     });
 
+    test('Spaces with no live terminals are skipped', () {
+      const root = 'me@raspi';
+      final client = HerdrClientService()..setMachines([root], []);
+      client.resetForTesting(root, [
+        {'address': 't1w', 'state': 'finished', 'cwd': '/home/me', 'turn': 0},
+        {'address': 't1z', 'state': 'live', 'cwd': '/home/me/proj', 'turn': 0},
+      ], {
+        'spaces': [
+          {
+            'id': 'stale',
+            'name': '',
+            'folder': '',
+            'tabs': [
+              {'id': 'tb-stale', 'name': '', 'root': {'type': 'block', 'id': 'p1', 'content': {'terminal': 't1w'}}},
+            ],
+          },
+          {
+            'id': 'live',
+            'name': '',
+            'folder': '/home/me/proj',
+            'tabs': [
+              {'id': 'tb-live', 'name': '', 'root': {'type': 'block', 'id': 'p2', 'content': {'terminal': 't1z'}}},
+            ],
+          },
+        ],
+      });
+      final s = client.snapshotOf(root)!;
+      expect(s.workspaces.map((w) => '${w.id}:${w.number}:${w.displayName}'), ['live:1:proj']);
+      expect(s.tabs.map((t) => '${t.workspaceId}/${t.id}'), ['live/tb-live']);
+    });
+
     test('Phone-made spaces without the Herdr app derive their name from their folder and support custom names', () {
       const root = 'me@server';
       final client = HerdrClientService()..setMachines([root], []);

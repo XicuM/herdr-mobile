@@ -1034,13 +1034,14 @@ class HerdrClientService extends ChangeNotifier {
       }
     }
     final placed = <String>{};
-    for (final (i, Map space) in [
+    for (final Map space in [
       ...spaces,
       ...phoneSpaces,
       for (final MapEntry(:key, :value) in loose.entries)
         {'id': key, 'name': '', 'folder': folderOf(value.first)},
-    ].indexed) {
+    ]) {
       final from = panes.length;
+      final tabFrom = tabs.length;
       final mine = loose[space['id']] ?? unplaced.where((a) => spaceOf(a) == space['id']);
       for (final (j, Map tab) in [
         ...((space['tabs'] as List?) ?? const []),
@@ -1059,13 +1060,18 @@ class HerdrClientService extends ChangeNotifier {
             agentStatus: worst(panes.sublist(start))));
       }
       final own = panes.sublist(from);
+      // A space whose tabs have no live terminals left (e.g. a stale herdr-app doc after its shells ended) can't be opened.
+      if (own.isEmpty && ((space['tabs'] as List?) ?? const []).isNotEmpty) {
+        tabs.length = tabFrom;
+        continue;
+      }
       final first = own.isEmpty ? null : live[own.first.id];
       final folder = loose.containsKey(space['id'])
           ? space['folder'] as String
           : '${(first?['foreground'] as Map?)?['cwd'] ?? first?['cwd'] ?? space['folder'] ?? ''}';
       workspaces.add(WorkspaceModel(
         id: space['id'],
-        number: i + 1,
+        number: workspaces.length + 1,
         name: space['name'] as String? ?? '',
         label: (space['name'] as String?)?.isNotEmpty == true ? space['name'] : _placeName(folder),
         agentStatus: worst(own),
