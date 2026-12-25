@@ -1,6 +1,7 @@
 import 'dart:math' show max;
 
 import 'package:xterm/src/base/observable.dart';
+import 'package:xterm/src/core/cell.dart';
 import 'package:xterm/src/core/buffer/buffer.dart';
 import 'package:xterm/src/core/buffer/cell_offset.dart';
 import 'package:xterm/src/core/buffer/line.dart';
@@ -887,6 +888,33 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
     // no-op
   }
 
+  // Hyperlinks by id, 1 up; past [_maxLinks], new ones take the oldest's place.
+  static const _maxLinks = 0xFFFF;
+  final _links = <int, String>{};
+  final _linkIds = <String, int>{};
+  var _lastLink = 0;
+
+  void _setLink(String uri) {
+    var id = 0;
+    if (uri.isNotEmpty) {
+      id = _linkIds[uri] ??= _lastLink = _lastLink % _maxLinks + 1;
+      final old = _links[id];
+      if (old != uri) {
+        _linkIds.remove(old);
+        _links[id] = uri;
+      }
+    }
+    _cursorStyle.attrs = _cursorStyle.attrs & CellAttr.styleMask | id << CellAttr.linkShift;
+  }
+
+  /// The address of the hyperlink (OSC 8) the cell at [position] is in, if any.
+  String? linkAt(CellOffset position) {
+    if (position.y < 0 || position.y >= lines.length) return null;
+    final line = lines[position.y];
+    if (position.x < 0 || position.x >= line.length) return null;
+    return _links[line.getAttributes(position.x) >> CellAttr.linkShift];
+  }
+
   /* OSC */
 
   @override
@@ -901,6 +929,8 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
 
   @override
   void unknownOSC(String ps, List<String> pt) {
+    // `8;params;URI` starts a hyperlink, an empty URI ends it. A URI may hold semicolons.
+    if (ps == '8' && pt.length >= 2) return _setLink(pt.sublist(1).join(';'));
     onPrivateOSC?.call(ps, pt);
   }
 }

@@ -3,6 +3,14 @@ import 'package:flutter/material.dart';
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
+    '2.4.8',
+    [
+      'Fixed text that sometimes could not be selected or copied until you left the terminal and came back.',
+      'Tapping a link opens it in the browser when it is behind text (as Claude Code\'s are), is http://, or is split over indented lines.',
+      'Copied text keeps the gaps between columns.',
+    ]
+  ),
+  (
     '2.4.7',
     [
       'Skipped stale Herdr spaces whose tabs have no live terminals left (such as an unopenable "workspace 1" left after its shell ended).',

@@ -220,12 +220,16 @@ class IndexAwareCircularBuffer<T extends IndexedItem> {
   /// Removes [count] elements starting at [index], shifting all elements after
   /// [index] to the left.
   ///
-  /// This method is cheap since it does not actually modify the list, but
-  /// instead just adjusts the start index and length.
+  /// The elements left keep their place in the backing array; only the start
+  /// index and length change.
   void trimStart(int count) {
     if (count > _length) count = _length;
+    for (var i = 0; i < count; i++) {
+      _dropChild(i);
+    }
     _startIndex += count;
     _startIndex %= _array.length;
+    _absoluteStartIndex += count;
     _length -= count;
   }
 
@@ -240,16 +244,14 @@ class IndexAwareCircularBuffer<T extends IndexedItem> {
       copyStart = replacement.length - maxLength;
     }
 
-    for (var i = 0; i < copyStart; i++) {
-      _dropChild(i);
-    }
+    // Before adopting, which places each element relative to it.
+    _startIndex = 0;
 
     final copyLength = replacement.length - copyStart;
     for (var i = 0; i < copyLength; i++) {
       _adoptChild(i, replacement[copyStart + i]);
     }
 
-    _startIndex = 0;
     _length = copyLength;
   }
 
@@ -259,6 +261,16 @@ class IndexAwareCircularBuffer<T extends IndexedItem> {
     final result = _getChild(index);
     _adoptChild(index, value);
     return result!;
+  }
+
+  /// Moves the element at [from] to [to], replacing the one there. Leaves [from]
+  /// empty: the caller must fill it, by another move or an assignment. Assigning
+  /// `list[to] = list[from]` instead would leave the element in both places, and
+  /// detached once [from] is overwritten.
+  void move(int from, int to) {
+    RangeError.checkValueInInterval(from, 0, length - 1, 'from');
+    RangeError.checkValueInInterval(to, 0, length - 1, 'to');
+    if (from != to) _moveChild(from, to);
   }
 
   /// Whether adding another element would cause the first element to be

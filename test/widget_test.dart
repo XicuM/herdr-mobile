@@ -319,6 +319,40 @@ void main() {
       await tester.pump(const Duration(seconds: 1)); // xterm's double-tap timer
     });
 
+    for (final (name, output, row, col, url) in [
+      ('an http address', 'at http://10.0.0.2:3000/a now', 0, 8, 'http://10.0.0.2:3000/a'),
+      ('a link behind text', 'see \x1b]8;;https://herdr.dev/a;b\x1b\\\x1b[1mthe\x1b[0m docs\x1b]8;;\x1b\\ now', 0, 9, 'https://herdr.dev/a;b'),
+      ('text after a link', 'see \x1b]8;;https://herdr.dev\x1b\\docs\x1b]8;;\x1b\\ now', 0, 10, null),
+      ('a link to a file', '\x1b]8;;file:///etc/hosts\x1b\\hosts\x1b]8;;\x1b\\', 0, 2, null),
+      ('an address after skipped cells', 'a\x1b[20Chttps://herdr.dev', 0, 36, 'https://herdr.dev'),
+      ('a skipped cell', 'https://herdr.dev\x1b[20Cz', 0, 25, null),
+      ('an address after wide characters', '日本語 https://herdr.dev', 0, 23, 'https://herdr.dev'),
+      ("a wrapped, indented address's start", null, 0, 12, 'https://herdr.dev/WIDE/end'),
+      ("a wrapped, indented address's end", null, 1, 3, 'https://herdr.dev/WIDE/end'),
+    ]) {
+      testWidgets('Tapping $name ${url == null ? 'opens nothing' : 'opens it in the browser'}', (tester) async {
+        SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+        String? opened;
+        final client = HerdrClientService()
+          ..setMachines(['100.1.2.3:7788'], [])
+          ..setSnapshotForTesting(twoWorkspaces())
+          ..selectPane('w1:p1')
+          ..onOpenUrl = (url) async => opened = url;
+        await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
+        final view = find.byType(TerminalView);
+        final terminal = tester.widget<TerminalView>(view).terminal;
+        // Wrapped by the program itself, at the edge and indented, as Claude Code does.
+        final wide = 'x' * (terminal.viewWidth - 'ab https://herdr.dev/'.length);
+        terminal.write(output ?? 'ab https://herdr.dev/$wide\r\n  /end now');
+        await tester.pump();
+        final render = tester.state<TerminalViewState>(view).renderTerminal;
+        await tester.tapAt(render.localToGlobal(render.getOffset(CellOffset(col, row)) + const Offset(2, 5)));
+        await tester.pump();
+        expect(opened, url?.replaceFirst('WIDE', wide));
+        await tester.pump(const Duration(seconds: 1)); // xterm's double-tap timer
+      });
+    }
+
     test('Spaces get their colours as Herdr gives them: the least used, ~ none, a gone one dropped', () {
       SharedPreferences.setMockInitialValues({});
       const root = 'me@laptop';

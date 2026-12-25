@@ -127,7 +127,16 @@ class _TerminalScreenState extends State<TerminalScreen> {
     super.initState();
     widget.client.viewing(true);
     _terminal.onOutput = _send;
-    _terminal.onResize = (cols, rows, _, __) => _ptyChannel?.sendResize(cols, rows);
+    _terminal.onResize = (cols, rows, _, __) {
+      _ptyChannel?.sendResize(cols, rows);
+      // A resize can drop the selected rows, which the controller doesn't announce: let go of the pane then.
+      // After the frame, since this runs in layout.
+      if (_ptyChannel?.hold ?? false) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _controller.selection == null) _controller.clearSelection();
+        });
+      }
+    };
     _terminal.addListener(_findBackground);
     _termScroll.addListener(() {
       final p = _termScroll.position;
@@ -1571,7 +1580,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
   }
 
   /// A tap (or a left click) is a click for the pane's program, which xterm drops unless it asked for the mouse.
-  /// On a link it opens it instead: an https URL in the browser, a terminal's address (`t7`, `vps/t7`) in
+  /// On a link it opens it instead: a web address in the browser, a terminal's address (`t7`, `vps/t7`) in
   /// place, a file's path (`lib/main.dart:42`) read-only at its line, or a click after all if it's no file.
   /// A tap that clears a selection does only that. xterm selects a word on a double-tap, which isn't wanted
   /// here, so its second tap clears that once the gesture arena has run (which is after this, at the lift).
@@ -1584,7 +1593,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     if (render == null) return;
     final cell = render.getCellOffset(render.globalToLocal(e.position));
     final client = widget.client;
-    if (_urlAt(cell.x, cell.y) case final url?) {
+    if (_linkAt(cell) ?? _urlAt(cell.x, cell.y) case final url?) {
       client.openUrl(url);
       return;
     }
@@ -1638,10 +1647,16 @@ class _TerminalScreenState extends State<TerminalScreen> {
     return null;
   }
 
-  /// The https URL under the cell at ([col], [row]), if any, joining wrapped terminal lines.
+  /// The web address behind the text at [cell] (OSC 8), as Claude Code's links have, if any.
+  String? _linkAt(CellOffset cell) {
+    final uri = Uri.tryParse(_terminal.linkAt(cell) ?? '');
+    return uri != null && (uri.isScheme('https') || uri.isScheme('http')) && uri.host.isNotEmpty ? '$uri' : null;
+  }
+
+  /// The web address under the cell at ([col], [row]), if any, joining wrapped terminal lines.
   String? _urlAt(int col, int row) {
     final (candidate, tapOffset) = _tokenAt(col, row) ?? ('', -1);
-    final matches = RegExp(r"https://[^\s<>'`]+", caseSensitive: false).allMatches(candidate);
+    final matches = RegExp(r"https?://[^\s<>'`]+", caseSensitive: false).allMatches(candidate);
     for (final m in matches) {
       if (tapOffset >= m.start && tapOffset < m.end) {
         var url = m.group(0)!.replaceAll(RegExp(r'''[.,;:!?'"]+$'''), '');
@@ -1662,7 +1677,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
         }
         url = url.replaceAll(RegExp(r'''[.,;:!?'"]+$'''), '');
         final uri = Uri.tryParse(url);
-        if (uri != null && uri.scheme.toLowerCase() == 'https' && uri.hasAuthority) {
+        if (uri != null && uri.host.isNotEmpty) {
           return url;
         }
       }
@@ -1670,56 +1685,55 @@ class _TerminalScreenState extends State<TerminalScreen> {
     return null;
   }
 
-  /// The run of non-blanks under the cell at ([col], [row]), joining wrapped terminal lines, and where in it
-  /// the cell is; null on a blank.
+  /// The run of non-blanks under the cell at ([col], [row]), and where in it the cell is; null on a blank. A
+  /// run that fills its row to the edge goes on in the next, past that one's indent: programs wrap long words
+  /// themselves, indented as the rest of their text.
   (String, int)? _tokenAt(int col, int row) {
-    final lines = _terminal.buffer.lines;
-    if (row < 0 || row >= lines.length || col < 0 || col >= _terminal.viewWidth) return null;
-    final line = lines[row].getText();
-    if (col >= line.length || line[col] == ' ') return null;
+    final width = _terminal.viewWidth;
+    if (row < 0 || row >= _terminal.buffer.lines.length || col < 0 || col >= width) return null;
+    final line = _cells(row);
+    if (line[col] == ' ') return null;
 
-    var startCol = col;
-    while (startCol > 0 && line[startCol - 1] != ' ') startCol--;
-    var endCol = col;
-    while (endCol + 1 < line.length && line[endCol + 1] != ' ') endCol++;
+    var start = col;
+    while (start > 0 && line[start - 1] != ' ') start--;
+    var end = col + 1;
+    while (end < width && line[end] != ' ') end++;
+    var token = line.substring(start, end);
+    var at = col - start;
 
-    var curRow = row;
-    var curStartCol = startCol;
-    final chunks = <String>[line.substring(startCol, endCol + 1)];
-    var tapOffset = col - startCol;
-
-    while (curStartCol == 0 && curRow > 0) {
-      final prevLine = lines[curRow - 1].getText().trimRight();
-      if (prevLine.length >= _terminal.viewWidth && prevLine.isNotEmpty && prevLine[prevLine.length - 1] != ' ') {
-        var prevTailStart = prevLine.length - 1;
-        while (prevTailStart > 0 && prevLine[prevTailStart - 1] != ' ') prevTailStart--;
-        final prevChunk = prevLine.substring(prevTailStart);
-        chunks.insert(0, prevChunk);
-        tapOffset += prevChunk.length;
-        curStartCol = prevTailStart;
-        curRow--;
-      } else {
-        break;
-      }
+    var first = line.substring(0, start).trim().isEmpty;
+    for (var r = row - 1; first && r >= 0; r--) {
+      final prev = _cells(r);
+      if (prev[width - 1] == ' ') break;
+      final from = prev.lastIndexOf(' ') + 1;
+      token = prev.substring(from) + token;
+      at += width - from;
+      first = prev.substring(0, from).trim().isEmpty;
     }
 
-    curRow = row;
-    var curEndCol = endCol;
-    while (curEndCol >= _terminal.viewWidth - 1 && curRow + 1 < lines.length) {
-      final nextLine = lines[curRow + 1].getText();
-      if (nextLine.isNotEmpty && nextLine[0] != ' ') {
-        var nextHeadEnd = 0;
-        while (nextHeadEnd + 1 < nextLine.length && nextLine[nextHeadEnd + 1] != ' ') nextHeadEnd++;
-        final nextChunk = nextLine.substring(0, nextHeadEnd + 1);
-        chunks.add(nextChunk);
-        curEndCol = nextHeadEnd;
-        curRow++;
-      } else {
-        break;
-      }
+    for (var r = row + 1; end == width && r < _terminal.buffer.lines.length; r++) {
+      final next = _cells(r);
+      final from = width - next.trimLeft().length;
+      if (from == width) break;
+      end = next.indexOf(' ', from);
+      if (end < 0) end = width;
+      token += next.substring(from, end);
     }
+    return (token, at);
+  }
 
-    return (chunks.join(''), tapOffset);
+  /// A row as one UTF-16 unit per cell, so that columns index it: blanks are spaces, and what doesn't fit (an
+  /// emoji, a wide character's second cell) U+FFFD.
+  String _cells(int row) {
+    final line = _terminal.buffer.lines[row];
+    return String.fromCharCodes([
+      for (var i = 0; i < _terminal.viewWidth; i++)
+        switch (i < line.length ? line.getCodePoint(i) : 0) {
+          0 => i > 0 && i <= line.length && line.getWidth(i - 1) == 2 ? 0xFFFD : 0x20,
+          > 0xFFFF => 0xFFFD,
+          final c => c,
+        }
+    ]);
   }
 
   /// Opens the soft keyboard into the terminal, from the keyboard button beside the control keys.
@@ -1808,6 +1822,10 @@ class _TerminalScreenState extends State<TerminalScreen> {
       terminal: _terminal,
       link: () => client.linkOf(m),
       address: client.addressOf(m, paneId),
+      // A reattach repaints everything: a selection goes with the old text, rather than hold the new.
+      onAttach: () {
+        if (mounted && _controller.selection != null) _controller.clearSelection();
+      },
       onClose: (reason) {
         if (mounted) setState(() => _ended = reason);
       },

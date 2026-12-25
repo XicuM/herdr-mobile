@@ -124,7 +124,7 @@ class CursorStyle {
   void reset() {
     foreground = 0;
     background = 0;
-    attrs = 0;
+    attrs &= ~CellAttr.styleMask; // a hyperlink outlives SGR 0
   }
 }
 

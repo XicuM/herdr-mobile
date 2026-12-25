@@ -44,6 +44,11 @@ abstract class CellAttr {
   static const inverse = 1 << 5;
   static const invisible = 1 << 6;
   static const strikethrough = 1 << 7;
+
+  /// The bits above are how a cell looks; the ones from here up are the id of
+  /// its hyperlink (OSC 8, `Terminal.linkAt`), 0 for none.
+  static const styleMask = 0xFF;
+  static const linkShift = 8;
 }
 
 abstract class CellColor {

@@ -4,6 +4,7 @@ import 'package:xterm/src/core/buffer/cell_offset.dart';
 import 'package:xterm/src/core/buffer/line.dart';
 import 'package:xterm/src/core/buffer/range_line.dart';
 import 'package:xterm/src/core/buffer/range.dart';
+import 'package:xterm/src/core/cell.dart';
 import 'package:xterm/src/core/charset.dart';
 import 'package:xterm/src/core/cursor.dart';
 import 'package:xterm/src/core/reflow.dart';
@@ -208,7 +209,7 @@ class Buffer {
   void scrollDown(int lines) {
     for (var i = absoluteMarginBottom; i >= absoluteMarginTop; i--) {
       if (i >= absoluteMarginTop + lines) {
-        this.lines[i] = this.lines[i - lines];
+        this.lines.move(i - lines, i);
       } else {
         this.lines[i] = _newEmptyLine();
       }
@@ -218,7 +219,7 @@ class Buffer {
   void scrollUp(int lines) {
     for (var i = absoluteMarginTop; i <= absoluteMarginBottom; i++) {
       if (i <= absoluteMarginBottom - lines) {
-        this.lines[i] = this.lines[i + lines];
+        this.lines.move(i + lines, i);
       } else {
         this.lines[i] = _newEmptyLine();
       }
@@ -334,7 +335,8 @@ class Buffer {
     _cursorY = _savedCursorY;
     terminal.cursor.foreground = _savedCursorStyle.foreground;
     terminal.cursor.background = _savedCursorStyle.background;
-    terminal.cursor.attrs = _savedCursorStyle.attrs;
+    terminal.cursor.attrs = _savedCursorStyle.attrs & CellAttr.styleMask |
+        terminal.cursor.attrs & ~CellAttr.styleMask;
     charset.restore();
   }
 
@@ -426,7 +428,7 @@ class Buffer {
 
     for (var i = 0; i < linesToMove; i++) {
       final index = absoluteCursorY + i;
-      lines[index] = lines[index + count];
+      lines.move(index + count, index);
     }
 
     for (var i = 0; i < count; i++) {

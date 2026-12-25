@@ -19,7 +19,7 @@ class PtyChannel {
   final HcLink? Function() link;
   final String address;
 
-  /// Called with each attach's first frame.
+  /// Called with each attach's first frame, before it replaces what the terminal shows.
   final VoidCallback? onAttach;
 
   /// Called with why herdr-core refused or ended the stream (the terminal finished), before retrying.
@@ -39,6 +39,7 @@ class PtyChannel {
 
   /// While set (text is selected), output waits instead of moving the text under the selection; cleared,
   /// it's written in order.
+  bool get hold => _hold;
   set hold(bool value) {
     if (_hold == value) return;
     _hold = value;
@@ -91,15 +92,15 @@ class PtyChannel {
           // The first paint resets the modes and repaints the screen; this phone's own scrollback goes too,
           // since the paint brings the history again.
           first = false;
+          onAttach?.call();
           terminal.useMainBuffer();
           terminal.mainBuffer.clearScrollback();
           _fails = 0;
           attached.value = true;
           // The paint resets with DECSTR (CSI ! p), which xterm ignores: reset what the last pane may have
           // left (hidden cursor, margins, wrap, insert/origin mode, line-drawing charset, keypad).
-          terminal.write('\x1b[0m\x1b[?25h\x1b[?7h\x1b[?6l\x1b[4l\x1b[r\x1b(B\x1b)B\x0f\x1b>');
+          terminal.write('\x1b]8;;\x1b\\\x1b[0m\x1b[?25h\x1b[?7h\x1b[?6l\x1b[4l\x1b[r\x1b(B\x1b)B\x0f\x1b>');
           decoder.add(payload);
-          onAttach?.call();
         } else {
           decoder.add(payload);
         }

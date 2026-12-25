@@ -120,7 +120,7 @@ class BufferLine with IndexedItem {
     final offset = index * _cellSize;
     _data[offset + _cellForeground] = style.foreground;
     _data[offset + _cellBackground] = style.background;
-    _data[offset + _cellAttributes] = style.attrs;
+    _data[offset + _cellAttributes] = style.attrs & CellAttr.styleMask;
     _data[offset + _cellContent] = 0;
   }
 
@@ -322,6 +322,9 @@ class BufferLine with IndexedItem {
     return capacity;
   }
 
+  /// The text of the cells from [from] to [to]. Cells a program skipped over
+  /// (moving the cursor instead of writing spaces) read as spaces, except after
+  /// the last text.
   String getText([int? from, int? to]) {
     if (from == null || from < 0) {
       from = 0;
@@ -332,10 +335,16 @@ class BufferLine with IndexedItem {
     }
 
     final builder = StringBuffer();
+    var blanks = 0;
     for (var i = from; i < to; i++) {
       final codePoint = getCodePoint(i);
       final width = getWidth(i);
-      if (codePoint != 0 && i + width <= to) {
+      if (codePoint == 0) {
+        // The second cell of a wide character is empty too.
+        if (i == 0 || getWidth(i - 1) != 2) blanks++;
+      } else if (i + width <= to) {
+        builder.write(' ' * blanks);
+        blanks = 0;
         builder.writeCharCode(codePoint);
       }
     }
