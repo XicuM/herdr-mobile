@@ -99,7 +99,8 @@ class PtyChannel {
           attached.value = true;
           // The paint resets with DECSTR (CSI ! p), which xterm ignores: reset what the last pane may have
           // left (hidden cursor, margins, wrap, insert/origin mode, line-drawing charset, keypad).
-          terminal.write('\x1b]8;;\x1b\\\x1b[0m\x1b[?25h\x1b[?7h\x1b[?6l\x1b[4l\x1b[r\x1b(B\x1b)B\x0f\x1b>');
+          terminal.write(
+              '\x1b]8;;\x1b\\\x1b[0m\x1b[?25h\x1b[?7h\x1b[?6l\x1b[?1l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1006l\x1b[?1007l\x1b[?2004l\x1b[?2026l\x1b[4l\x1b[r\x1b(B\x1b)B\x0f\x1b>');
           decoder.add(payload);
         } else {
           decoder.add(payload);

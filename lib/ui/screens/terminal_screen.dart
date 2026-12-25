@@ -55,7 +55,9 @@ class TerminalScreen extends StatefulWidget {
 class _TerminalScreenState extends State<TerminalScreen> {
   // OSC 52 (`52;c;<base64>`): the pane asks for text on the clipboard, as a program over ssh does. A `?`
   // payload asks to read it back, which is not answered. Over 1 MB of text (base64 is 4/3 of that) is dropped.
-  final _terminal = Terminal(onPrivateOSC: (code, args) {
+  final _terminal = Terminal(
+    maxLines: 2500,
+    onPrivateOSC: (code, args) {
     if (code != '52' || args.length < 2 || args.last == '?' || args.last.length > 1400000) return;
     try {
       Clipboard.setData(ClipboardData(text: utf8.decode(base64.decode(args.last), allowMalformed: true)));

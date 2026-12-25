@@ -119,4 +119,129 @@ void main() {
     t.write('\x1b]8;;https://a.b\x1b\\\x1b[2J');
     expect(t.linkAt(const CellOffset(0, 0)), isNull);
   });
+
+  for (final (seq, x, y) in [
+    ('\x1b[4H', 0, 3),
+    ('\x1b[4;H', 0, 3),
+    ('\x1b[;6H', 5, 0),
+    ('\x1b[4;6H', 5, 3),
+    ('\x1b[4f', 0, 3),
+    ('\x1b[H', 0, 0),
+  ]) {
+    test('The cursor goes where ${seq.substring(1)} says', () {
+      final t = Terminal()..resize(20, 8);
+      t.write('\x1b[3;3H$seq');
+      expect((t.buffer.cursorX, t.buffer.cursorY), (x, y));
+    });
+  }
+
+  test('Margins with no bottom reach the last row', () {
+    final t = Terminal()..resize(20, 8);
+    t.write('\x1b[2;r');
+    expect((t.buffer.marginTop, t.buffer.marginBottom), (1, 7));
+  });
+
+  test('Claude Code\'s first screen keeps its rows', () {
+    final t = Terminal()..resize(20, 8);
+    t.write('\x1b[?1049h\x1b[2J\x1b[H\x1b[2;3Htitle\x1b[5H-----\r\x1b[B> try\r\x1b[B-----\r\x1b[B  auto\x1b[6;3H');
+    expect([for (var i = 0; i < 8; i++) t.buffer.lines[i].getText().trimRight()],
+        ['', '  title', '', '', '-----', '> try', '-----', '  auto']);
+  });
+
+  test('SGR 22 clears both bold and faint', () {
+    final t = Terminal()..resize(20, 5);
+    t.write('\x1b[1;2mhi\x1b[22mbye');
+    final a = t.buffer.lines[0].getAttributes(0);
+    final b = t.buffer.lines[0].getAttributes(2);
+    expect(a & (CellFlags.bold | CellFlags.faint), CellFlags.bold | CellFlags.faint);
+    expect(b & (CellFlags.bold | CellFlags.faint), 0);
+  });
+
+  test('SGR 58/59 are skipped without leaking and truncated SGR 38 does not throw', () {
+    final t = Terminal()..resize(20, 5);
+    t.write('\x1b[1;58;2;255;0;0mA\x1b[58;5;196mB\x1b[59mC\x1b[38;2;1mD');
+    expect(t.buffer.lines[0].getText().trimRight(), 'ABCD');
+    for (var x = 0; x < 3; x++) {
+      final attrs = t.buffer.lines[0].getAttributes(x);
+      expect(attrs & CellFlags.bold, isNonZero, reason: 'col $x');
+      expect(attrs & (CellFlags.faint | CellFlags.blink), 0, reason: 'col $x');
+    }
+  });
+
+  test('Zero-width characters do not advance the cursor', () {
+    final t = Terminal()..resize(20, 5);
+    t.write('a\u0301b\uFE0Fc');
+    expect(t.buffer.lines[0].getText().trimRight(), 'abc');
+    expect(t.buffer.cursorX, 3);
+  });
+
+  test('Wide characters at the right edge wrap before writing', () {
+    final t = Terminal()..resize(5, 3);
+    t.write('abcd日');
+    expect(t.buffer.lines[0].getText().trimRight(), 'abcd');
+    expect(t.buffer.lines[1].getText().trimRight(), '日');
+  });
+
+  test('DECAWM off stops wrapping at the right edge', () {
+    final t = Terminal()..resize(5, 3);
+    t.write('\x1b[?7labcdefg');
+    expect(t.buffer.lines[0].getText().trimRight(), 'abcdg');
+    expect(t.buffer.lines[1].getText().trimRight(), '');
+  });
+
+  test('CSI 6 n reports 1-based cursor position', () {
+    String? sent;
+    final t = Terminal(onOutput: (d) => sent = d)..resize(20, 8);
+    t.write('\x1b[4;7H\x1b[6n');
+    expect(sent, '\x1b[4;7R');
+  });
+
+  test('CSI s/u save and restore cursor while CSI > 1 u is ignored', () {
+    final t = Terminal()..resize(20, 8);
+    t.write('\x1b[3;5H\x1b[s\x1b[6;9H\x1b[>1u');
+    expect((t.buffer.cursorX, t.buffer.cursorY), (8, 5));
+    t.write('\x1b[u');
+    expect((t.buffer.cursorX, t.buffer.cursorY), (4, 2));
+  });
+
+  test('CSI ? 1049 l restores the saved cursor', () {
+    final t = Terminal()..resize(20, 8);
+    t.write('\x1b[3;6H\x1b[?1049h\x1b[7;10H\x1b[?1049l');
+    expect((t.buffer.cursorX, t.buffer.cursorY), (5, 2));
+  });
+
+  test('CSI 1 K erases through the cursor cell inclusively', () {
+    final t = Terminal()..resize(10, 3);
+    t.write('abcdef\x1b[1;3H\x1b[1K');
+    expect(t.buffer.lines[0].getText(), '   def');
+  });
+
+  test('CSI intermediate bytes do not collide with normal commands', () {
+    final t = Terminal()..resize(20, 8);
+    t.write('\x1b[4;5H\x1b[2\$r\x1b[2 A');
+    expect((t.buffer.cursorX, t.buffer.cursorY), (4, 3));
+    expect((t.buffer.marginTop, t.buffer.marginBottom), (0, 7));
+  });
+
+  test('DEC 2026 synchronized output batches notifications', () {
+    var count = 0;
+    final t = Terminal()..resize(20, 8);
+    t.addListener(() => count++);
+    t.write('\x1b[?2026hhello');
+    expect(count, 0);
+    t.write(' world');
+    expect(count, 0);
+    t.write('!\x1b[?2026l');
+    expect(count, 1);
+  });
+
+  test('DECCKM drives application cursor keys', () {
+    String? sent;
+    final t = Terminal(onOutput: (d) => sent = d)..resize(20, 8);
+    t.keyInput(TerminalKey.arrowUp);
+    expect(sent, '\x1b[A');
+    t.write('\x1b[?1h');
+    t.keyInput(TerminalKey.arrowUp);
+    expect(sent, '\x1bOA');
+  });
 }

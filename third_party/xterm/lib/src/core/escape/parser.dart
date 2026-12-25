@@ -200,7 +200,7 @@ class EscapeParser {
 
     final csiHandler = _csiHandlers[_csi.finalByte];
 
-    if (csiHandler == null) {
+    if (_csi.intermediate != null || csiHandler == null) {
       handler.unknownCSI(_csi.finalByte);
     } else {
       csiHandler();
@@ -224,7 +224,7 @@ class EscapeParser {
 
     // test whether the csi is a `CSI ? Ps ...` or `CSI Ps ...`
     final prefix = _queue.peek();
-    if (prefix >= Ascii.colon && prefix <= Ascii.questionMark) {
+    if (prefix >= Ascii.lessThan && prefix <= Ascii.questionMark) {
       _csi.prefix = prefix;
       _queue.consume();
     } else {
@@ -232,6 +232,7 @@ class EscapeParser {
     }
 
     _csi.subs.clear();
+    _csi.intermediate = null;
 
     var param = 0;
     var hasParam = false;
@@ -263,9 +264,10 @@ class EscapeParser {
         if (sub != null) {
           sub.add(param);
           sub = null;
-        } else if (hasParam) {
-          _csi.params.add(param);
+        } else {
+          _csi.params.add(param); // 0 when omitted, to keep the next one's place (`;5H`)
         }
+        hasParam = true;
         param = 0;
         continue;
       }
@@ -278,7 +280,7 @@ class EscapeParser {
       }
 
       if (char > Ascii.NULL && char < Ascii.num0) {
-        // intermediates.add(char);
+        if (char >= Ascii.space) _csi.intermediate = char;
         continue;
       }
 
@@ -307,7 +309,9 @@ class EscapeParser {
     'm'.codeUnitAt(0): _csiHandleSgr,
     'n'.codeUnitAt(0): _csiHandleDeviceStatusReport,
     'r'.codeUnitAt(0): _csiHandleSetMargins,
+    's'.codeUnitAt(0): _csiHandleSaveCursor,
     't'.codeUnitAt(0): _csiWindowManipulation,
+    'u'.codeUnitAt(0): _csiHandleRestoreCursor,
     'A'.codeUnitAt(0): _csiHandleCursorUp,
     'B'.codeUnitAt(0): _csiHandleCursorDown,
     'C'.codeUnitAt(0): _csiHandleCursorForward,
@@ -386,10 +390,9 @@ class EscapeParser {
     var row = 1;
     var col = 1;
 
-    if (_csi.params.length == 2) {
-      row = _csi.params[0];
-      col = _csi.params[1];
-    }
+    // Either may be left out: Claude Code moves to a row's start with `38H`.
+    if (_csi.params.isNotEmpty) row = _csi.params[0];
+    if (_csi.params.length > 1) col = _csi.params[1];
 
     handler.setCursor(col - 1, row - 1);
   }
@@ -487,6 +490,7 @@ class EscapeParser {
           handler.unsetCursorBold();
           continue;
         case 22:
+          handler.unsetCursorBold();
           handler.unsetCursorFaint();
           continue;
         case 23:
@@ -542,9 +546,14 @@ class EscapeParser {
             }
             continue;
           }
+          if (i + 1 >= params.length) break;
           final mode = params[i + 1];
           switch (mode) {
             case 2:
+              if (i + 4 >= params.length) {
+                i = params.length;
+                break;
+              }
               final r = params[i + 2];
               final g = params[i + 3];
               final b = params[i + 4];
@@ -552,6 +561,10 @@ class EscapeParser {
               i += 4;
               break;
             case 5:
+              if (i + 2 >= params.length) {
+                i = params.length;
+                break;
+              }
               final index = params[i + 2];
               handler.setForegroundColor256(index);
               i += 2;
@@ -596,9 +609,14 @@ class EscapeParser {
             }
             continue;
           }
+          if (i + 1 >= params.length) break;
           final mode = params[i + 1];
           switch (mode) {
             case 2:
+              if (i + 4 >= params.length) {
+                i = params.length;
+                break;
+              }
               final r = params[i + 2];
               final g = params[i + 3];
               final b = params[i + 4];
@@ -606,6 +624,10 @@ class EscapeParser {
               i += 4;
               break;
             case 5:
+              if (i + 2 >= params.length) {
+                i = params.length;
+                break;
+              }
               final index = params[i + 2];
               handler.setBackgroundColor256(index);
               i += 2;
@@ -614,6 +636,18 @@ class EscapeParser {
           continue;
         case 49:
           handler.resetBackground();
+          continue;
+        case 58:
+          if (_csi.subs[i] != null) continue;
+          if (i + 1 < params.length) {
+            if (params[i + 1] == 2) {
+              i += 4;
+            } else if (params[i + 1] == 5) {
+              i += 2;
+            }
+          }
+          continue;
+        case 59:
           continue;
 
         case 90:
@@ -699,12 +733,26 @@ class EscapeParser {
     if (_csi.params.isNotEmpty) {
       top = _csi.params[0];
 
-      if (_csi.params.length == 2) {
+      if (_csi.params.length == 2 && _csi.params[1] > 0) {
         bottom = _csi.params[1] - 1;
       }
     }
 
     handler.setMargins(top - 1, bottom);
+  }
+
+  /// `ESC [ s` Save Cursor Position (SCOSC)
+  void _csiHandleSaveCursor() {
+    if (_csi.prefix == null && _csi.params.isEmpty) {
+      handler.saveCursor();
+    }
+  }
+
+  /// `ESC [ u` Restore Cursor Position (SCORC)
+  void _csiHandleRestoreCursor() {
+    if (_csi.prefix == null && _csi.params.isEmpty) {
+      handler.restoreCursor();
+    }
   }
 
   /// `ESC [ Ps t` Window operations [DISPATCH]
@@ -1089,6 +1137,7 @@ class EscapeParser {
           handler.useAltBuffer();
         } else {
           handler.useMainBuffer();
+          handler.restoreCursor();
         }
         return;
       case 2004:
@@ -1187,6 +1236,8 @@ class _Csi {
   });
 
   int? prefix;
+
+  int? intermediate;
 
   List<int> params;
 

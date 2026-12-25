@@ -3,6 +3,15 @@ import 'package:flutter/material.dart';
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
+    '2.4.9',
+    [
+      'Fixed Claude Code\'s input box and status line collapsing onto the top rows of the terminal.',
+      'Fixed stuck bold text, underline-color leakage, zero-width emoji/combining offsets, right-edge wrapping, and missing strikethrough/invisible styles.',
+      'Added synchronized output buffering (DEC 2026) to cut flicker, Noto Sans Symbols 2 fallback for UI glyphs, and fixed cursor/mode resets across reattaches.',
+      'Increased terminal scrollback capacity to keep the full 2000 lines of history from herdr-core.',
+    ]
+  ),
+  (
     '2.4.8',
     [
       'Fixed text that sometimes could not be selected or copied until you left the terminal and came back.',

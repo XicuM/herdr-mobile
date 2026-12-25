@@ -179,6 +179,7 @@ class TerminalPainter {
 
     if (paragraph == null) {
       final cellFlags = cellData.flags;
+      if (cellFlags & CellFlags.invisible != 0) return;
 
       var color = cellFlags & CellFlags.inverse == 0
           ? resolveForegroundColor(cellData.foreground)
@@ -193,6 +194,7 @@ class TerminalPainter {
         bold: cellFlags & CellFlags.bold != 0,
         italic: cellFlags & CellFlags.italic != 0,
         underline: cellFlags & CellFlags.underline != 0,
+        strikethrough: cellFlags & CellFlags.strikethrough != 0,
       );
 
       // Flutter does not draw an underline below a space which is not between

@@ -111,11 +111,20 @@ class Buffer {
     codePoint = charset.translate(codePoint);
 
     final cellWidth = unicodeV11.wcwidth(codePoint);
-    if (_cursorX >= terminal.viewWidth) {
-      index();
-      setCursorX(0);
+    if (cellWidth == 0 && codePoint != 0) {
+      return;
+    }
+    if (_cursorX >= terminal.viewWidth ||
+        (cellWidth == 2 && _cursorX == terminal.viewWidth - 1 && terminal.viewWidth > 1)) {
       if (terminal.autoWrapMode) {
+        if (cellWidth == 2 && _cursorX == terminal.viewWidth - 1) {
+          currentLine.eraseCell(_cursorX, terminal.cursor);
+        }
+        index();
+        setCursorX(0);
         currentLine.isWrapped = true;
+      } else {
+        _cursorX = terminal.viewWidth - 1;
       }
     }
 
@@ -126,8 +135,9 @@ class Buffer {
       _cursorX++;
     }
 
-    if (cellWidth == 2) {
-      writeChar(0);
+    if (cellWidth == 2 && _cursorX < viewWidth) {
+      line.setCell(_cursorX, 0, 0, terminal.cursor);
+      _cursorX++;
     }
   }
 
@@ -191,7 +201,7 @@ class Buffer {
   /// cursor.
   void eraseLineToCursor() {
     currentLine.isWrapped = false;
-    currentLine.eraseRange(0, _cursorX, terminal.cursor);
+    currentLine.eraseRange(0, _cursorX + 1, terminal.cursor);
   }
 
   /// Erases the line at the current cursor position.
