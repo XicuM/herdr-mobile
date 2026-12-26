@@ -56,7 +56,9 @@ jobs:
         run: |
           flutter build apk --release
           # The certificate the APK carries, to check it stays the same from release to release.
-          keytool -printcert -jarfile build/app/outputs/flutter-apk/app-release.apk | grep SHA256
+          # minSdk 24+ uses APK Signature Scheme v2/v3 (no v1 JAR sig), so apksigner is needed instead of keytool.
+          APKSIGNER=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/*/apksigner | sort -V | tail -n 1)
+          "$APKSIGNER" verify --print-certs build/app/outputs/flutter-apk/app-release.apk | grep SHA-256
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
