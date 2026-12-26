@@ -3,6 +3,13 @@ import 'package:flutter/material.dart';
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
+    '2.4.10',
+    [
+      'Upgraded Android builds to Flutter 3.47.6 to pick up upstream text-field cursor and selection fixes.',
+      'Stabilized the message box across live terminal updates by keeping its image-insertion configuration persistent.',
+    ]
+  ),
+  (
     '2.4.9',
     [
       'Fixed Claude Code\'s input box and status line collapsing onto the top rows of the terminal.',

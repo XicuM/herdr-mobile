@@ -6,8 +6,8 @@ plugins {
 
 android {
     namespace = "dev.herdr.herdr_mobile"
-    compileSdk = 34
-    ndkVersion = "26.1.10909125"
+    compileSdk = flutter.compileSdkVersion
+    ndkVersion = flutter.ndkVersion
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -20,7 +20,7 @@ android {
 
     defaultConfig {
         applicationId = "dev.herdr.herdr_mobile"
-        minSdk = 21
+        minSdk = flutter.minSdkVersion
         targetSdk = 34
         versionCode = flutter.versionCode
         versionName = flutter.versionName

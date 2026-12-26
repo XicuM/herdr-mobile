@@ -19,7 +19,7 @@ flutter test test/widget_test.dart --plain-name "SessionSnapshot parses correctl
 flutter analyze                               # flutter_lints via analysis_options.yaml
 flutter build apk --release
 ```
-CI (`.github/workflows/build-apk.yml`) runs on every push to main, on `v*` tags and by hand: `flutter build apk --release` on Flutter 3.24.x / JDK 17. It also builds the Linux desktop app on both runners (Flutter 3.47.6 cloned from git, since there's no arm SDK archive; `linux/`'s runner needs a newer Flutter than the APK's 3.24) as `herdr-mobile-linux-{x86_64,aarch64}.tar.gz`. On a tag it attaches the APK and those tarballs to the GitHub release. No tests run. Keep Flutter/Gradle/AGP versions compatible with 3.24.x (`dependency_overrides` lets dartssh2, which asks for meta ^1.16 but uses nothing past 1.15, resolve against 3.24's pinned meta) (a newer local Flutter flags `ReorderableListView.onReorder` as deprecated; its replacement isn't in 3.24). Recent commits were spent fixing CI build breakage.
+CI (`.github/workflows/build-apk.yml`) runs on every push to main, on `v*` tags and by hand: `flutter build apk --release` on Flutter 3.47.6 / JDK 17. It also builds the Linux desktop app on both runners (Flutter 3.47.6 cloned from git, since there's no arm SDK archive) as `herdr-mobile-linux-{x86_64,aarch64}.tar.gz`. On a tag it attaches the APK and those tarballs to the GitHub release. No tests run.
 
 ## Architecture
 

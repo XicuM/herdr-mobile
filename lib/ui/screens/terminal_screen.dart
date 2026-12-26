@@ -70,6 +70,15 @@ class _TerminalScreenState extends State<TerminalScreen> {
   final _view = GlobalKey<TerminalViewState>();
   final _message = TextEditingController();
   final _messageFocus = FocusNode();
+  // An image the keyboard inserts (Gboard's copied-image chip, a sticker) attaches as an `@`-reference,
+  // as a desktop Ctrl+V does. Kept on state so it isn't recreated on every rebuild.
+  late final _contentInsertion = ContentInsertionConfiguration(
+    onContentInserted: (content) {
+      final bytes = content.data;
+      if (bytes == null || !widget.client.connected) return;
+      _uploadImage(bytes, failure: 'Could not paste that image');
+    },
+  );
   final _termFocus = FocusNode(); // the terminal's, to open the keyboard when a tap lifts ([_onTap])
   bool _tapSelected = false; // the press began with text selected, so lifting it only clears that
   int _historyIndex = -1;
@@ -2570,15 +2579,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                               minLines: 1,
                               maxLines: 4,
                               textCapitalization: TextCapitalization.sentences,
-                              // An image the keyboard inserts (Gboard's copied-image chip, a sticker)
-                              // attaches as an `@`-reference, as a desktop Ctrl+V does.
-                              contentInsertionConfiguration: ContentInsertionConfiguration(
-                                onContentInserted: (content) {
-                                  final bytes = content.data;
-                                  if (bytes == null || !widget.client.connected) return;
-                                  _uploadImage(bytes, failure: 'Could not paste that image');
-                                },
-                              ),
+                              contentInsertionConfiguration: _contentInsertion,
                               textInputAction: client.enterBehavior == EnterBehavior.send
                                   ? TextInputAction.send
                                   : TextInputAction.newline,
