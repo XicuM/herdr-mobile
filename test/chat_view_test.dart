@@ -857,6 +857,32 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('Switching between chat and terminal keeps keyboard focus', (tester) async {
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    addTearDown(tester.view.resetViewInsets);
+    await open(tester);
+    final field = tester.widget<TextField>(find.byType(TextField));
+    field.focusNode!.requestFocus();
+    await tester.pump();
+    expect(field.focusNode!.hasFocus, isTrue);
+
+    await tester.tap(find.byTooltip('Show terminal'));
+    await tester.pump();
+    expect(find.byType(ChatView), findsNothing);
+    expect(find.byType(KeyboardAccessoryBar), findsOneWidget);
+    expect(find.byTooltip('Hide keyboard'), findsOneWidget);
+    final termFocus = FocusManager.instance.primaryFocus;
+    expect(termFocus, isNotNull);
+    expect(termFocus, isNot(equals(field.focusNode)));
+
+    await tester.tap(find.byTooltip('Show as chat'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(ChatView), findsOneWidget);
+    expect(tester.widget<TextField>(find.byType(TextField)).focusNode!.hasFocus, isTrue);
+    await close(tester);
+  });
+
   testWidgets('With the message bar hidden, the chat/terminal switch stays in the AppBar', (tester) async {
     await open(tester);
     client.setHideMessageTerminal(true);

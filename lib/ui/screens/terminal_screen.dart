@@ -93,6 +93,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     },
   );
   final _termFocus = FocusNode(); // the terminal's, to open the keyboard when a tap lifts ([_onTap])
+  final _termFocusGate = FocusNode(canRequestFocus: false, skipTraversal: true);
   bool _tapSelected = false; // the press began with text selected, so lifting it only clears that
   int _historyIndex = -1;
   String _savedDraft = '';
@@ -1967,6 +1968,9 @@ class _TerminalScreenState extends State<TerminalScreen> {
       // A CTRL armed for the terminal's next key isn't for later.
       _ctrl = false;
     } else if (keyboardUp) {
+      // Lift the chat wrapper's focus exclusion before requesting focus so the hand-off completes
+      // before the message TextField unmounts on the rebuild.
+      _termFocusGate.descendantsAreFocusable = true;
       // The gate relocks in the same block (see [_gateKeyboard]): split these apart and a stray focus
       // could summon the keyboard uninvited.
       _termFocus.canRequestFocus = true;
@@ -2177,6 +2181,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     _tabScroll.dispose();
     _messageFocus.dispose();
     _termFocus.dispose();
+    _termFocusGate.dispose();
     _lifecycle.dispose();
     widget.client.removeListener(_onClientUpdate);
     _controller.dispose();
@@ -2652,8 +2657,12 @@ class _TerminalScreenState extends State<TerminalScreen> {
                             child: Container(
                                 color: background,
                                 padding: EdgeInsets.symmetric(horizontal: widget.embedded ? 4 : 0),
-                                child: ExcludeFocus(
-                                  excluding: chat,
+                                child: Focus(
+                                  focusNode: _termFocusGate,
+                                  canRequestFocus: false,
+                                  skipTraversal: true,
+                                  descendantsAreFocusable: !chat,
+                                  descendantsAreTraversable: !chat,
                                   child: ExcludeSemantics(
                                     excluding: chat,
                                     child: TerminalView(
