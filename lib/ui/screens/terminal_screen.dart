@@ -2165,10 +2165,10 @@ class _TerminalScreenState extends State<TerminalScreen> {
               tooltip: chat ? 'Show terminal' : 'Show as chat',
               onPressed: () => _setChat(!chat),
             ),
-          // What the space's checkout changed, its lines added and removed on a chip; a space outside git has
+          // What the space's checkout changed, its changed file count on a chip; a space outside git has
           // nothing to show.
           if (workspace?.git case final git?)
-            if (git.added == 0 && git.removed == 0)
+            if (git.changed == 0)
               IconButton(
                 icon: const Icon(Icons.difference_outlined),
                 tooltip: 'Changes',
@@ -2189,15 +2189,20 @@ class _TerminalScreenState extends State<TerminalScreen> {
                         height: 32,
                         padding: const EdgeInsets.symmetric(horizontal: 8),
                         alignment: Alignment.center,
-                        child: Text.rich(
-                          TextSpan(children: [
-                            if (git.added > 0)
-                              TextSpan(text: '+${_formatTokens(git.added)}', style: const TextStyle(color: Colors.green)),
-                            if (git.added > 0 && git.removed > 0) const TextSpan(text: ' '),
-                            if (git.removed > 0)
-                              TextSpan(text: '−${_formatTokens(git.removed)}', style: TextStyle(color: scheme.error)),
-                          ]),
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.difference_outlined, size: 16, color: scheme.onSurfaceVariant),
+                            const SizedBox(width: 4),
+                            Text(
+                              '${git.changed}',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                                color: scheme.onSurface,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),

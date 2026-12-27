@@ -1361,18 +1361,14 @@ class HerdrClientService extends ChangeNotifier {
   }
 
   /// Git in each folder given as an argument (home for an empty one): a line each, empty outside git, else
-  /// its top folder, git folder, branch, the lines its checkout added and removed since its last commit
-  /// (untracked files too, up to 50, as [changesOf] reads them) and the commits ahead and behind its
-  /// upstream, by tabs.
+  /// its top folder, git folder, branch, the number of files changed since its last commit
+  /// (including untracked files) and the commits ahead and behind its upstream, by tabs.
   static const _gitScript = r'''
 for d; do
   if cd "${d:-$HOME}" 2>/dev/null && top=$(git rev-parse --path-format=absolute --show-toplevel 2>/dev/null); then
-    lines=$(cd "$top" && { git diff HEAD --numstat --no-ext-diff 2>/dev/null
-      git ls-files -o --exclude-standard -z | tr '\0' '\n' | head -n 50 | tr '\n' '\0' |
-        xargs -0 -r -n1 git diff --numstat --no-ext-diff --no-index -- /dev/null
-    } | awk '{a += $1; r += $2} END {printf "%d\t%d", a, r}')
+    changed=$(cd "$top" && git status --porcelain -uall 2>/dev/null | awk 'END {print NR}')
     printf '%s\t%s\t%s\t%s\t%s\n' "$top" "$(git rev-parse --path-format=absolute --git-common-dir)" \
-      "$(git symbolic-ref -q --short HEAD)" "$lines" "$(git rev-list --left-right --count 'HEAD...@{upstream}' 2>/dev/null)"
+      "$(git symbolic-ref -q --short HEAD)" "$changed" "$(git rev-list --left-right --count 'HEAD...@{upstream}' 2>/dev/null)"
   else echo; fi
 done''';
 
@@ -1393,10 +1389,9 @@ done''';
                 repo: f[1],
                 name: _repoName(f[1]),
                 branch: f[2].isEmpty ? null : f[2],
-                added: int.tryParse(f.elementAtOrNull(3) ?? '') ?? 0,
-                removed: int.tryParse(f.elementAtOrNull(4) ?? '') ?? 0,
-                ahead: int.tryParse(f.elementAtOrNull(5) ?? '') ?? 0,
-                behind: int.tryParse(f.elementAtOrNull(6) ?? '') ?? 0,
+                changed: int.tryParse(f.elementAtOrNull(3) ?? '') ?? 0,
+                ahead: int.tryParse(f.elementAtOrNull(4) ?? '') ?? 0,
+                behind: int.tryParse(f.elementAtOrNull(5) ?? '') ?? 0,
                 linked: f[1] != '${f[0]}/.git',
               );
       }

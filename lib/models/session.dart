@@ -47,7 +47,7 @@ class SessionSnapshot {
 /// A space's checkout, as git says in its [WorkspaceModel.folder]: its top folder, its repo (the
 /// common git folder, the same for every worktree of it) and the repo's name, the branch (null when
 /// detached), the commits ahead of and behind its
-/// upstream, whether it's a linked worktree, and the lines added and removed since its last commit.
+/// upstream, whether it's a linked worktree, and the number of files changed since its last commit.
 typedef GitInfo = ({
   String top,
   String repo,
@@ -56,8 +56,7 @@ typedef GitInfo = ({
   int ahead,
   int behind,
   bool linked,
-  int added,
-  int removed,
+  int changed,
 });
 
 class WorkspaceModel {
@@ -102,6 +101,8 @@ class TabModel {
   final String id;
   final String workspaceId;
   final int number;
+
+  /// The name a person gave the tab: the Herdr app's name, or a phone tab's `herdr-mobile.tab_name`.
   final String label;
   final String agentStatus;
 
