@@ -3,6 +3,20 @@ import 'package:flutter/material.dart';
 import '../../changelog.dart';
 import '../../services/herdr_client.dart';
 
+/// Settings' menu: each opens in its place, so it works the same beside the agents on a tablet.
+enum _Page {
+  appearance('Appearance', 'Theme and accent colour', Icons.palette_outlined),
+  notifications('Notifications', 'Alerts when an agent needs you or finishes', Icons.notifications_outlined),
+  list('Agent list', 'What swiping an agent does', Icons.swipe_outlined),
+  chat('Chat', 'Default view, text size and what it shows', Icons.forum_outlined),
+  terminal('Terminal', 'Font size, zoom and volume keys', Icons.terminal),
+  message('Message bar', 'Its visibility and the Enter key', Icons.keyboard_outlined);
+
+  const _Page(this.title, this.about, this.icon);
+  final String title, about;
+  final IconData icon;
+}
+
 class SettingsScreen extends StatefulWidget {
   final HerdrClientService client;
   final VoidCallback? onClose;
@@ -15,6 +29,7 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   bool? _batteryOptimized;
+  _Page? _page; // null: the menu
 
   @override
   void initState() {
@@ -65,35 +80,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         );
 
-    return ListenableBuilder(
-      listenable: client,
-      builder: (context, _) => Scaffold(
-        appBar: AppBar(
-          automaticallyImplyLeading: widget.onClose == null,
-          leading: widget.onClose != null
-              ? IconButton(
-                  icon: const Icon(Icons.close),
-                  tooltip: 'Close',
-                  onPressed: widget.onClose,
-                )
-              : null,
-          title: const Text('Settings'),
-          actions: [
-            Padding(
-              padding: const EdgeInsets.only(right: 12),
-              child: TextButton(
-                onPressed: openChangelog,
-                child: Text(
-                  'v${changelog.first.$1}',
-                  style: Theme.of(context).textTheme.labelLarge?.copyWith(color: scheme.onSurfaceVariant),
-                ),
+    List<Widget> page() => switch (_page) {
+      null => [
+            for (final p in _Page.values)
+              ListTile(
+                leading: Icon(p.icon),
+                title: Text(p.title),
+                subtitle: Text(p.about),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => setState(() => _page = p),
               ),
+            const Divider(),
+            ListTile(
+              leading: const Icon(Icons.new_releases_outlined),
+              title: const Text("What's new"),
+              subtitle: Text('Version ${changelog.first.$1}'),
+              onTap: openChangelog,
             ),
           ],
-        ),
-        body: ListView(
-          children: [
-            section('Appearance'),
+      _Page.appearance => [
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: SegmentedButton<Brightness?>(
@@ -132,8 +137,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ],
               ),
             ),
-            const Divider(),
-            section('Notifications'),
+          ],
+      _Page.notifications => [
             SwitchListTile(
               secondary: const Icon(Icons.notifications_outlined),
               title: const Text('Agent alerts'),
@@ -211,8 +216,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ],
             ],
-            const Divider(),
-            section('Agent list'),
+          ],
+      _Page.list => [
             for (final (right, icon, title) in [
               (true, Icons.swipe_right_outlined, 'Swipe right'),
               (false, Icons.swipe_left_outlined, 'Swipe left'),
@@ -227,12 +232,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   onChanged: (a) => setState(() => right ? client.setSwipe(right: a) : client.setSwipe(left: a)),
                 ),
               ),
-            const Divider(),
-            section('Claude agents'),
+          ],
+      _Page.chat => [
             const ListTile(
               leading: Icon(Icons.forum_outlined),
               title: Text('Default view'),
-              subtitle: Text('What an agent opens in. The button in its top bar switches just that one. '
+              subtitle: Text('What Claude agents open in. The button in the top bar switches just one. '
                   'Other agents always open in their terminal.'),
             ),
             Padding(
@@ -246,8 +251,50 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onSelectionChanged: (s) => setState(() => client.setChatByDefault(s.first)),
               ),
             ),
-            const Divider(),
-            section('Terminal'),
+            section('Text size'),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: SegmentedButton<double>(
+                segments: const [
+                  ButtonSegment(value: 0.875, label: Text('Small')),
+                  ButtonSegment(value: 1, label: Text('Default')),
+                  ButtonSegment(value: 1.125, label: Text('Large')),
+                ],
+                selected: {client.chatOptions.textScale},
+                onSelectionChanged: (s) => client.setChatOptions(textScale: s.first),
+              ),
+            ),
+            section('What the chat shows'),
+            SwitchListTile(
+              secondary: const Icon(Icons.unfold_less),
+              title: const Text('Group commands'),
+              subtitle: const Text('Fold commands run in a row into one line. Tap it to see them all.'),
+              value: client.chatOptions.groupCommands,
+              onChanged: (v) => client.setChatOptions(groupCommands: v),
+            ),
+            SwitchListTile(
+              secondary: const Icon(Icons.psychology_outlined),
+              title: const Text('Thinking'),
+              subtitle: const Text("Claude's thoughts, when it shares them"),
+              value: client.chatOptions.thinking,
+              onChanged: (v) => client.setChatOptions(thinking: v),
+            ),
+            SwitchListTile(
+              secondary: const Icon(Icons.bolt_outlined),
+              title: const Text('Background events'),
+              subtitle: const Text('Finished background tasks and messages from other agents'),
+              value: client.chatOptions.events,
+              onChanged: (v) => client.setChatOptions(events: v),
+            ),
+            SwitchListTile(
+              secondary: const Icon(Icons.terminal),
+              title: const Text('Terminal button'),
+              subtitle: const Text('Show it in the top bar. When Claude needs you, Answer still opens the terminal.'),
+              value: client.chatTerminalButton,
+              onChanged: client.setChatTerminalButton,
+            ),
+          ],
+      _Page.terminal => [
             ListTile(
               leading: const Icon(Icons.format_size),
               title: const Text('Font size'),
@@ -304,8 +351,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ),
             ],
-            const Divider(),
-            section('Message bar'),
+          ],
+      _Page.message => [
             SwitchListTile(
               secondary: const Icon(Icons.chat_bubble_outline),
               title: const Text('Hide message bar'),
@@ -329,16 +376,51 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onSelectionChanged: (s) => setState(() => client.setEnterBehavior(s.first)),
               ),
             ),
-            const Divider(),
-            ListTile(
-              leading: const Icon(Icons.new_releases_outlined),
-              title: const Text("What's new"),
-              subtitle: Text('Version ${changelog.first.$1}'),
-              onTap: openChangelog,
+          ],
+    };
+
+    return ListenableBuilder(
+      listenable: client,
+      builder: (context, _) => PopScope(
+        // Back leaves a page for the menu first.
+        canPop: _page == null,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) setState(() => _page = null);
+        },
+        child: Scaffold(
+        appBar: AppBar(
+          automaticallyImplyLeading: widget.onClose == null,
+          leading: _page != null
+              ? BackButton(onPressed: () => setState(() => _page = null))
+              : widget.onClose != null
+              ? IconButton(
+                  icon: const Icon(Icons.close),
+                  tooltip: 'Close',
+                  onPressed: widget.onClose,
+                )
+              : null,
+          title: Text(_page?.title ?? 'Settings'),
+          actions: [
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: TextButton(
+                onPressed: openChangelog,
+                child: Text(
+                  'v${changelog.first.$1}',
+                  style: Theme.of(context).textTheme.labelLarge?.copyWith(color: scheme.onSurfaceVariant),
+                ),
+              ),
             ),
+          ],
+        ),
+        body: ListView(
+          key: ValueKey(_page), // each page starts at its top
+          children: [
+            ...page(),
             const SizedBox(height: 16),
           ],
         ),
+      ),
       ),
     );
   }

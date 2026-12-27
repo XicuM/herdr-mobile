@@ -1859,6 +1859,8 @@ void main() {
       await tester.pumpWidget(MaterialApp(home: SettingsScreen(client: client)));
       await tester.pumpAndSettle();
 
+      await tester.tap(find.text('Message bar'));
+      await tester.pumpAndSettle();
       final switchTile = find.widgetWithText(SwitchListTile, 'Hide message bar');
       await tester.scrollUntilVisible(switchTile, 200);
       await tester.pumpAndSettle();
@@ -1907,6 +1909,8 @@ void main() {
       await tester.pumpWidget(MaterialApp(home: SettingsScreen(client: client)));
       await tester.pumpAndSettle();
 
+      await tester.tap(find.text('Notifications'));
+      await tester.pumpAndSettle();
       expect(find.text('Agent alerts'), findsOneWidget);
       expect(find.text('Needs you'), findsOneWidget);
       expect(find.text('Finished'), findsOneWidget);

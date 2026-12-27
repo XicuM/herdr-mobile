@@ -3,6 +3,15 @@ import 'package:flutter/material.dart';
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
+    '2.5.0',
+    [
+      'Claude agents open as a chat: your messages in bubbles, its replies formatted, and every command it ran, each opening to its full output. The button in the top bar switches to the terminal, and Settings picks which one agents open in.',
+      'The chat never answers a permission prompt for you: when Claude needs you, Answer opens its terminal.',
+      'Shells still running in the background show at the end of the chat.',
+      'Settings is now a menu with a page for each topic, with a new one for the chat: text size, grouped commands and what it shows.',
+    ]
+  ),
+  (
     '2.4.12',
     [
       'Fixed the black status bar strip on Android by making the status and navigation bars transparent and extending edge-to-edge into the display cutout.',

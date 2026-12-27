@@ -16,6 +16,10 @@ const _mono = 'MesloLGS Nerd Font Mono';
 class ChatView extends StatefulWidget {
   final ChatFeed feed;
   final String? status;
+  final ChatOptions options;
+
+  /// The background shells it has running, by task id.
+  final Map<String, String> shells;
 
   /// Why what's shown may be old, while the agent's terminal is out of reach.
   final String? offline;
@@ -28,6 +32,8 @@ class ChatView extends StatefulWidget {
     super.key,
     required this.feed,
     required this.status,
+    this.options = const ChatOptions(),
+    this.shells = const {},
     this.offline,
     required this.background,
     required this.onOpenUrl,
@@ -59,10 +65,13 @@ class _ChatViewState extends State<ChatView> {
 
   void _onScroll() {
     final back = _scroll.position.pixels > 80;
-    if (back && _heldAt == null && widget.feed.items.isNotEmpty) setState(() => _heldAt = widget.feed.items.last.id);
+    if (back && _heldAt == null && _items.isNotEmpty) setState(() => _heldAt = _items.last.id);
     if (!back && _heldAt != null) setState(() => _heldAt = null);
     if (_scroll.position.extentAfter < 400) widget.feed.loadEarlier();
   }
+
+  /// What the options leave of the conversation.
+  List<ChatItem> get _items => widget.options.apply(widget.feed.items);
 
   void _toLatest() {
     setState(() => _heldAt = null);
@@ -84,11 +93,17 @@ class _ChatViewState extends State<ChatView> {
               displayColor: brightness == Brightness.dark ? Colors.white : Colors.black,
             ),
           );
+    final media = MediaQuery.of(context);
+    final scale = widget.options.textScale;
     return Theme(
       data: theme,
-      child: Material(
-        color: widget.background,
-        child: ListenableBuilder(listenable: widget.feed, builder: (context, _) => _body(context)),
+      child: MediaQuery(
+        // On top of the system's own text size.
+        data: scale == 1 ? media : media.copyWith(textScaler: TextScaler.linear(media.textScaler.scale(16) / 16 * scale)),
+        child: Material(
+          color: widget.background,
+          child: ListenableBuilder(listenable: widget.feed, builder: (context, _) => _body(context)),
+        ),
       ),
     );
   }
@@ -106,7 +121,7 @@ class _ChatViewState extends State<ChatView> {
       case ChatState.empty || ChatState.ready:
         break;
     }
-    var items = feed.items;
+    var items = _items;
     var waiting = 0;
     if (_heldAt case final id?) {
       final i = items.lastIndexWhere((x) => x.id == id);
@@ -118,7 +133,9 @@ class _ChatViewState extends State<ChatView> {
     final foot = <Widget>[
       ...sending,
       if (widget.status == 'blocked') _needsYou(context),
-      if (widget.status == 'working') _working(context),
+      if (widget.shells.isNotEmpty) _shells(context),
+      if (widget.status == 'working') _working(context, 'working', 'Working…'),
+      if (widget.status == 'monitoring' && widget.shells.isEmpty) _working(context, 'monitoring', 'Monitoring…'),
     ];
     return Column(
       children: [
@@ -211,12 +228,40 @@ class _ChatViewState extends State<ChatView> {
         ),
       );
 
-  Widget _working(BuildContext context) => Padding(
+  /// What runs on in the background, where its turn may be over.
+  Widget _shells(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Card.filled(
+      color: scheme.surfaceContainer,
+      margin: const EdgeInsets.symmetric(vertical: 8),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Running in the background', style: theme.textTheme.labelLarge?.copyWith(color: scheme.onSurfaceVariant)),
+            for (final title in widget.shells.values)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Row(children: [
+                  const StatusGlyph('monitoring', size: 20),
+                  const SizedBox(width: 16),
+                  Expanded(child: Text(title, style: theme.textTheme.bodyLarge)),
+                ]),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _working(BuildContext context, String status, String text) => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 12),
         child: Row(children: [
-          const StatusGlyph('working', size: 20),
+          StatusGlyph(status, size: 20),
           const SizedBox(width: 12),
-          Text('Working…',
+          Text(text,
               style: Theme.of(context)
                   .textTheme
                   .bodyMedium
@@ -403,6 +448,8 @@ class _Item extends StatelessWidget {
         return Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: ChatMarkdown(text, onOpenUrl: onOpenUrl));
       case final ChatCommand command:
         return _Command(command, follows: follows, followed: followed);
+      case final ChatCommands group:
+        return _Group(group);
       case final ChatNote note:
         return _Note(note, onOpenUrl: onOpenUrl);
     }
@@ -541,7 +588,7 @@ class _HtmlAsText extends md.BlockSyntax {
 
 /// A command the agent ran: a line, and all of it and what it wrote once tapped.
 class _Command extends StatefulWidget {
-  const _Command(this.command, {required this.follows, required this.followed});
+  const _Command(this.command, {super.key, required this.follows, required this.followed});
   final ChatCommand command;
   final bool follows, followed;
 
@@ -570,7 +617,14 @@ class _CommandState extends State<_Command> with AutomaticKeepAliveClientMixin {
       final String s when shell && s.trim().isNotEmpty => s.trim(),
       _ => c.byUser ? 'You ran' : shell ? 'Command' : c.name,
     };
-    final (status, color, label) = !c.done
+    // Its result came when it went to the background: how it's going is its task's.
+    final (status, color, label) = c.task != null && c.taskEnd == null
+        ? (Icons.schedule, scheme.onSurfaceVariant, 'In the background')
+        : c.taskEnd == 'failed'
+        ? (Icons.error_outline, scheme.error, 'Failed in the background')
+        : c.taskEnd != null && c.taskEnd != 'completed'
+        ? (Icons.stop_circle_outlined, scheme.onSurfaceVariant, 'Stopped')
+        : !c.done
         ? (Icons.more_horiz, scheme.onSurfaceVariant, 'No result yet')
         : c.failed
             ? (Icons.error_outline, scheme.error, 'Failed')
@@ -634,6 +688,14 @@ class _CommandState extends State<_Command> with AutomaticKeepAliveClientMixin {
                   children: [
                     for (final e in c.input.entries) ..._field(context, '${e.key}', e.value, mono),
                     const Divider(),
+                    if (c.task != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text(
+                          c.taskEnd == null ? 'Went to the background' : 'In the background: ${c.taskEnd}',
+                          style: theme.textTheme.labelLarge?.copyWith(color: c.taskEnd == 'failed' ? scheme.error : null),
+                        ),
+                      ),
                     if (c.images > 0) Text(c.images == 1 ? '1 image' : '${c.images} images'),
                     if (!c.done)
                       const Text('No result yet')
@@ -671,6 +733,64 @@ class _CommandState extends State<_Command> with AutomaticKeepAliveClientMixin {
         child: _Long(mark.isEmpty ? text : text.split('\n').map((l) => '$mark$l').join('\n'), style: mono.copyWith(color: color)),
       ),
     ];
+  }
+}
+
+/// Commands in a row, folded to how many there are and whether any failed.
+class _Group extends StatefulWidget {
+  const _Group(this.group);
+  final ChatCommands group;
+
+  @override
+  State<_Group> createState() => _GroupState();
+}
+
+class _GroupState extends State<_Group> with AutomaticKeepAliveClientMixin {
+  bool _open = false;
+
+  @override
+  bool get wantKeepAlive => _open;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final all = widget.group.commands;
+    final failed = all.where((c) => c.failed || c.taskEnd == 'failed').length;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Material(
+            color: scheme.surfaceContainer,
+            borderRadius: BorderRadius.vertical(top: const Radius.circular(16), bottom: Radius.circular(_open ? 4 : 16)),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: () => setState(() {
+                _open = !_open;
+                updateKeepAlive();
+              }),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+                child: Row(children: [
+                  Icon(Icons.terminal, color: scheme.onSurfaceVariant),
+                  const SizedBox(width: 16),
+                  Expanded(child: Text('${all.length} commands', style: theme.textTheme.bodyLarge)),
+                  if (failed > 0)
+                    Text('$failed failed', style: theme.textTheme.labelLarge?.copyWith(color: scheme.error)),
+                  Icon(_open ? Icons.expand_less : Icons.expand_more, color: scheme.onSurfaceVariant),
+                ]),
+              ),
+            ),
+          ),
+          if (_open)
+            for (final (i, c) in all.indexed)
+              _Command(c, key: ValueKey(c.id), follows: true, followed: i < all.length - 1),
+        ],
+      ),
+    );
   }
 }
 

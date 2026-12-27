@@ -291,9 +291,9 @@ void main() {
     expect(client.isChat(m, 'p1'), isFalse);
     await close(tester);
     await tester.pumpWidget(MaterialApp(home: SettingsScreen(client: client)));
-    await tester.scrollUntilVisible(find.text('Default view'), 200);
-    await tester.ensureVisible(find.widgetWithText(SegmentedButton<bool>, 'Chat'));
-    await tester.pump();
+    expect(find.text('Default view'), findsNothing); // it's a page of the menu
+    await tester.tap(find.text('Chat'));
+    await tester.pumpAndSettle();
     await tester.tap(find.descendant(of: find.byType(SegmentedButton<bool>), matching: find.text('Terminal')));
     await tester.pump();
     expect(client.chatByDefault, isFalse);
@@ -302,5 +302,74 @@ void main() {
     expect(client.isChat(m, 'p1'), isTrue);
     final p = await SharedPreferences.getInstance();
     expect(p.getBool('chat_by_default'), isTrue);
+  });
+
+  testWidgets('Back leaves a settings page for the menu', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: SettingsScreen(client: HerdrClientService())));
+    for (final page in ['Appearance', 'Notifications', 'Agent list', 'Chat', 'Terminal', 'Message bar']) {
+      await tester.tap(find.text(page));
+      await tester.pumpAndSettle();
+      expect(find.text("What's new"), findsNothing, reason: page);
+      page.length.isEven ? await tester.tap(find.byType(BackButton)) : await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text("What's new"), findsOneWidget, reason: page);
+    }
+  });
+
+  testWidgets('The chat shows what its settings say, and folded commands are all there', (tester) async {
+    await open(tester);
+    log.addAll([
+      jsonEncode({'type': 'assistant', 'uuid': 't1', 'message': {'id': 't1', 'content': [{'type': 'thinking', 'thinking': 'hm'}]}}),
+      for (final n in [1, 2, 3])
+        jsonEncode({'type': 'assistant', 'uuid': 'k$n', 'message': {
+          'id': 'k$n', 'content': [{'type': 'tool_use', 'id': 'k$n', 'name': 'Bash', 'input': {'command': 'step $n'}}]
+        }}),
+      jsonEncode({'type': 'user', 'uuid': 'kr', 'message': {'content': [{'type': 'tool_result', 'tool_use_id': 'k2', 'content': 'no', 'is_error': true}]}}),
+    ]);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    expect(find.text('Thought'), findsOneWidget);
+    expect(find.text(r'$ step 2'), findsOneWidget);
+    client.setChatOptions(groupCommands: true, thinking: false);
+    await tester.pump();
+    expect(find.text('Thought'), findsNothing);
+    expect(find.text(r'$ step 2'), findsNothing);
+    expect(find.text('1 failed'), findsOneWidget);
+    await tester.tap(find.text('3 commands'));
+    await tester.pump();
+    for (final n in [1, 2, 3]) {
+      expect(find.text('\$ step $n'), findsOneWidget);
+    }
+    client.setChatTerminalButton(false);
+    await tester.pump();
+    expect(find.byTooltip('Show terminal'), findsNothing);
+    client.setChat(m, 'p1', false);
+    await tester.pump();
+    expect(find.byTooltip('Show as chat'), findsOneWidget); // the way back stays
+    await close(tester);
+  });
+
+  testWidgets('Shells still running show, whether or not its turn is over', (tester) async {
+    await open(tester);
+    Map terminal(Map status, Map? records) => {
+          'address': 'p1', 'state': 'live', 'status': {'app': 'claude', ...status}, 'records': records,
+          'foreground': {'pid': 7, 'name': 'claude', 'cwd': '/x'}, 'cwd': '/x'
+        };
+    Future<void> become(Map status, Map? records) async {
+      client.resetForTesting(m, [terminal(status, records)]);
+      client.selectPane('p1');
+      await tester.pump();
+      await tester.pump();
+    }
+
+    await become({'state': 'idle'}, {'b1': {'state': 'working', 'title': 'Wait for the build'}});
+    expect(find.text('Running in the background'), findsOneWidget);
+    expect(find.text('Wait for the build'), findsOneWidget);
+    expect(find.text('Working…'), findsNothing);
+    await become({'state': 'working', 'msg': '2 shells still running'}, null);
+    expect(find.text('2 shells still running'), findsOneWidget);
+    await become({'state': 'idle'}, {'b1': {'state': 'done', 'title': 'Wait for the build'}});
+    expect(find.text('Running in the background'), findsNothing);
+    await close(tester);
   });
 }

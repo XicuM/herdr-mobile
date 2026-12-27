@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/session.dart';
 import '../ui/widgets/agent_avatar.dart';
+import '../models/transcript.dart';
 import 'chat_feed.dart';
 import 'hc.dart';
 
@@ -120,6 +121,9 @@ class HerdrClientService extends ChangeNotifier {
 
   /// Whether agents with a chat open in it, rather than in their terminal.
   bool _chatByDefault = true;
+
+  ChatOptions _chatOptions = const ChatOptions();
+  bool _chatTerminalButton = true;
 
   /// The agents switched to the other view, as `machine/pane_id`.
   Set<String> _otherView = {};
@@ -547,6 +551,32 @@ class HerdrClientService extends ChangeNotifier {
     notifyListeners();
   }
 
+  ChatOptions get chatOptions => _chatOptions;
+
+  void setChatOptions({bool? groupCommands, bool? thinking, bool? events, double? textScale}) {
+    final o = _chatOptions = ChatOptions(
+      groupCommands: groupCommands ?? _chatOptions.groupCommands,
+      thinking: thinking ?? _chatOptions.thinking,
+      events: events ?? _chatOptions.events,
+      textScale: textScale ?? _chatOptions.textScale,
+    );
+    SharedPreferences.getInstance().then((p) => p
+      ..setBool('chat_group_commands', o.groupCommands)
+      ..setBool('chat_thinking', o.thinking)
+      ..setBool('chat_events', o.events)
+      ..setDouble('chat_text_scale', o.textScale));
+    notifyListeners();
+  }
+
+  /// Whether a chat's top bar has the button to its terminal; a terminal's always has the one back.
+  bool get chatTerminalButton => _chatTerminalButton;
+
+  void setChatTerminalButton(bool on) {
+    _chatTerminalButton = on;
+    SharedPreferences.getInstance().then((p) => p.setBool('chat_terminal_button', on));
+    notifyListeners();
+  }
+
   bool get chatByDefault => _chatByDefault;
 
   /// Every agent follows the new default, those switched by hand included.
@@ -557,6 +587,20 @@ class HerdrClientService extends ChangeNotifier {
       ..setBool('chat_by_default', on)
       ..setStringList('other_view_panes', []));
     notifyListeners();
+  }
+
+  /// The background shells the agent in [paneId] on [m] has running, by task id, with what each is for; one
+  /// under an empty id when it only says how many.
+  Map<String, String> shellsOf(String m, String paneId) {
+    final t = _conns[m]?.terminals[paneId];
+    final records = t?['records'], status = t?['status'];
+    final shells = {
+      if (records is Map)
+        for (final e in records.entries)
+          if (e.value is Map && e.value['state'] == 'working') '${e.key}': '${e.value['title'] ?? e.value['msg'] ?? 'Background shell'}',
+    };
+    final msg = status is Map ? '${status['msg'] ?? ''}' : '';
+    return shells.isEmpty && msg.toLowerCase().contains('still running') ? {'': msg} : shells;
   }
 
   /// Follows the transcript of the agent in [paneId] on [m].
@@ -724,6 +768,13 @@ class HerdrClientService extends ChangeNotifier {
     _enterBehavior = EnterBehavior.values.asNameMap()[p.getString('enter_behavior')] ?? EnterBehavior.newline;
     _muted = (p.getStringList('muted_panes') ?? []).toSet();
     _chatByDefault = p.getBool('chat_by_default') ?? true;
+    _chatOptions = ChatOptions(
+      groupCommands: p.getBool('chat_group_commands') ?? false,
+      thinking: p.getBool('chat_thinking') ?? true,
+      events: p.getBool('chat_events') ?? true,
+      textScale: p.getDouble('chat_text_scale') ?? 1,
+    );
+    _chatTerminalButton = p.getBool('chat_terminal_button') ?? true;
     _otherView = (p.getStringList('other_view_panes') ?? []).toSet();
     final alerts = p.getBool('background_alerts');
     alerts == null ? setAlerts(true) : _alerts = alerts;

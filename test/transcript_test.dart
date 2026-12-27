@@ -40,6 +40,7 @@ List<String> say(List<ChatItem> items) => [
         switch (i) {
           ChatMessage() => '${i.mine ? 'me' : 'it'}: ${i.text}${i.queued ? ' (queued)' : ''}',
           ChatCommand() => '\$ ${i.summary} -> ${i.output}${i.failed ? ' (failed)' : ''}',
+          ChatCommands() => '${i.commands.length} commands',
           ChatNote(kind: NoteKind.rewound) => 'rewound: ${say(i.items)}',
           ChatNote() => '${i.kind.name}: ${i.title}',
         }
@@ -136,6 +137,19 @@ void main() {
         [NoteKind.unsupported, NoteKind.unsupported, null, NoteKind.unsupported, NoteKind.unsupported, NoteKind.unsupported, NoteKind.unsupported]);
     expect((items.first as ChatNote).body, contains('secret'));
     expect((items.last as ChatNote).body, contains('"mess'));
+  });
+
+  test('A command that went to the background says how it ended', () {
+    String went(String id, String parent, String tool, String task) =>
+        jsonEncode({...jsonDecode(result(id, parent, tool, 'Command running in background')), 'toolUseResult': {'backgroundTaskId': task}});
+    final items = parseTranscript([
+      for (final n in [1, 2, 3]) ...[call('a$n', null, 't$n', 'job $n'), went('r$n', 'a$n', 't$n', 'b$n')],
+      user('e1', 'r3', '<task-notification>\n<task-id>b1</task-id>\n<status>failed</status>\n<summary>x</summary>\n</task-notification>'),
+      jsonEncode({'type': 'assistant', 'uuid': 's', 'parentUuid': 'e1', 'message': {'id': 's', 'content': [
+        {'type': 'tool_use', 'id': 'ts', 'name': 'TaskStop', 'input': {'task_id': 'b2'}}]}}),
+      result('sr', 's', 'ts', 'stopped'),
+    ]).whereType<ChatCommand>().toList();
+    expect([for (final c in items.take(3)) (c.task, c.taskEnd)], [('b1', 'failed'), ('b2', 'stopped'), ('b3', null)]);
   });
 
   test('A result whose call is further back shows by itself', () {

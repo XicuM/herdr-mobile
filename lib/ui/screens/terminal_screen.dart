@@ -2131,7 +2131,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                 );
               },
             ),
-          if (pane != null && client.canChat(client.machine, pane.id))
+          if (pane != null && client.canChat(client.machine, pane.id) && (!chat || client.chatTerminalButton))
             IconButton(
               icon: Icon(chat ? Icons.terminal : Icons.forum_outlined),
               tooltip: chat ? 'Show terminal' : 'Show as chat',
@@ -2527,6 +2527,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
                           key: ValueKey(_feedKey),
                           feed: _feed!,
                           status: currentAgent?.status,
+                          options: client.chatOptions,
+                          shells: client.shellsOf(client.machine, pane!.id),
                           offline: _stale || !client.connected ? _ended ?? 'Reconnecting…' : null,
                           background: background,
                           onOpenUrl: client.openUrl,

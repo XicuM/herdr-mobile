@@ -35,12 +35,51 @@ class ChatCommand extends ChatItem {
   int images = 0;
   bool get done => output != null;
 
+  /// Its background task, when it went on after its result, and how that ended (`completed`, `failed`…).
+  String? task;
+  String? taskEnd;
+
   /// What it does, in a line: the command, the file, the query…
   String get summary {
     for (final key in const ['command', 'file_path', 'notebook_path', 'pattern', 'query', 'url', 'skill', 'description', 'path', 'prompt']) {
       if (input[key] case final String s when s.trim().isNotEmpty) return s.trim();
     }
     return input.isEmpty ? '' : jsonEncode(input);
+  }
+}
+
+/// Commands run one after another, as one line until it's opened.
+class ChatCommands extends ChatItem {
+  ChatCommands(this.commands) : super('group:${commands.first.id}', commands.first.time);
+  final List<ChatCommand> commands;
+}
+
+/// What of the agent's work its chat shows. Commands are never left out, only folded.
+class ChatOptions {
+  const ChatOptions({this.groupCommands = false, this.thinking = true, this.events = true, this.textScale = 1});
+  final bool groupCommands, thinking, events;
+  final double textScale;
+
+  List<ChatItem> apply(List<ChatItem> items) {
+    if (!groupCommands && thinking && events) return items;
+    final out = <ChatItem>[];
+    var run = <ChatCommand>[];
+    void flush() {
+      out.addAll(run.length > 1 ? [ChatCommands(run)] : run);
+      run = [];
+    }
+
+    for (final i in items) {
+      if (i is ChatNote && ((!thinking && i.kind == NoteKind.thinking) || (!events && i.kind == NoteKind.event))) continue;
+      if (groupCommands && i is ChatCommand) {
+        run.add(i);
+      } else {
+        flush();
+        out.add(i);
+      }
+    }
+    flush();
+    return out;
   }
 }
 
@@ -138,6 +177,7 @@ List<ChatItem> parseTranscript(Iterable<String> lines) {
   }
 
   final calls = <String, ChatCommand>{};
+  final ended = <String, String>{}; // background tasks that are over, and how
   final shells = <String, ChatCommand>{};
   final queue = <(String, DateTime?, String)>[];
   List<ChatItem>? branch;
@@ -149,6 +189,10 @@ List<ChatItem> parseTranscript(Iterable<String> lines) {
       continue;
     }
     final items = _read(e, calls, shells);
+    for (final i in items) {
+      if (i is! ChatNote || i.kind != NoteKind.event) continue;
+      if (_tag(i.body, 'task-id') case final id?) ended[id] = _tag(i.body, 'status') ?? 'completed';
+    }
     if (items.isEmpty) continue;
     if (e['uuid'] is String && rewound(e)) {
       if (branch == null) {
@@ -160,6 +204,12 @@ List<ChatItem> parseTranscript(Iterable<String> lines) {
       branch = null;
       out.addAll(items);
     }
+  }
+  for (final c in calls.values) {
+    if (c.name == 'TaskStop' && c.done && !c.failed) ended.putIfAbsent('${c.input['task_id']}', () => 'stopped');
+  }
+  for (final c in calls.values) {
+    c.taskEnd = ended[c.task];
   }
   for (final (id, time, text) in queue) {
     out.add(ChatMessage(id, time, text, mine: true, queued: true));
@@ -294,6 +344,8 @@ List<ChatItem> _user(Map e, String id, DateTime? time, Map<String, ChatCommand> 
         out.add(call);
       }
       _result(call, b);
+      final more = e['toolUseResult'];
+      if (more is Map && more['backgroundTaskId'] is String) call.task = more['backgroundTaskId'];
     }
   }
   final (text, images, rest) = _content(content, id, time);
