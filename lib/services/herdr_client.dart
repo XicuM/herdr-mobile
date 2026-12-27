@@ -66,12 +66,15 @@ class _Conn {
   final terminals = <String, Map>{};
   Map? layout;
 
-  /// Subscription usage by agent (`claude`, `opencode`…) as the herdr-usage mod keeps it in the Herdr app's
-  /// `shared.json` on this machine; roots only, the same account everywhere.
+  /// Subscription usage by agent (`claude`, `opencode`…) as herdr-usage reads it on this machine (its program,
+  /// else its mod's entries in the Herdr app's `shared.json`); roots only, the same account everywhere.
   Map usage = const {};
 
-  /// The agents the Herdr app's new-tab menu offers, by machine there (`""` for this one, else its name),
-  /// as its `new-menu` mod last found them in `shared.json`; roots only.
+  /// The accounts whose usage is being read now: `agy` can take two minutes.
+  final reading = <String>{};
+
+  /// The agents a new tab can start, by machine there (`""` for this one, else its name): those the Herdr
+  /// app's `new-menu` mod last found (`shared.json`), else those herdr-usage finds; roots only.
   Map known = const {};
 
   /// Each space's folder's checkout, by folder (null: not in git, or git couldn't be asked), and the
@@ -1195,19 +1198,77 @@ done''';
     return null;
   }
 
-  /// Rereads [root]'s usage from the herdr-usage mod, if it has one there, and the agents its new-tab menu offers.
+  /// Runs the herdr-usage program on [m], where its install.sh puts it if it's not on the PATH.
+  static const _herdrUsage =
+      r'p=$(command -v herdr-usage) || p=$HOME/.local/bin/herdr-usage; [ -x "$p" ] || exit 127; exec "$p" "$@"';
+
+  /// What the herdr-usage program on [m] answers to [args], or null when it isn't there or fails.
+  Future<Object?> _askUsage(String m, List<String> args, {int timeout = 60}) async {
+    try {
+      final r = await _exec(m, ['sh', '-c', _herdrUsage, 'herdr-usage', ...args, '--json'], timeout: timeout);
+      return r.code == 0 ? jsonDecode(r.out) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Rereads [root]'s usage, and the agents a new tab can start on it and the machines it reaches: from the
+  /// herdr-usage program, which needs no Herdr app, and from what the app's mods keep in `shared.json`.
   Future<void> _fetchUsage(String root) async {
-    final link = _conns[root]?.link;
-    if (link == null) return;
+    final c = _conns[root];
+    final link = c?.link;
+    if (c == null || link == null) return;
+    Map shared = const {};
     try {
       final res = await link.call('file.read', {'path': '.config/herdr-app/shared.json'}) as Map;
-      final shared = jsonDecode(res['text']) as Map;
-      if (shared['new-menu.agents'] case final Map known) _conns[root]!.known = known;
-      if (shared['herdr-usage.v1'] case final Map usage) _conns[root]!.usage = usage;
+      shared = jsonDecode(res['text']) as Map;
+    } catch (_) {}
+    final machines = [root, ..._machines.where((x) => parentOf(x) == root)];
+    String nameThere(String m) => m == root ? '' : m.substring(m.lastIndexOf('/') + 1);
+    // The app's list is in the order the person picks them, so it wins where there is one.
+    final apps = shared['new-menu.agents'];
+    final known = {...c.known, if (apps is Map) ...apps};
+    await Future.wait([
+      for (final m in machines)
+        if ((apps is! Map || apps[nameThere(m)] is! List) && isConnected(m))
+          _askUsage(m, ['agents'], timeout: 10).then((found) {
+            if (found is List) known[nameThere(m)] = found;
+          }),
+    ]);
+    if (c.link != link || _disposed) return;
+    c.known = known;
+    if (shared['herdr-usage.v1'] case final Map usage) {
+      // The mod's copy may be older than what the program last said here.
+      num at(Object? entry) => entry is Map && entry['at'] is num ? entry['at'] : 0;
+      c.usage = {...c.usage, for (final e in usage.entries) if (at(e.value) >= at(c.usage[e.key])) e.key: e.value};
+    }
+    machines.forEach(_rebuild);
+    // Only the accounts of the agents there; each shows as it lands, so a slow one holds up nothing.
+    final accounts = {
+      for (final m in machines)
+        for (final t in _conns[m]?.terminals.values ?? const <Map>[])
+          if (t['state'] != 'finished' && t['status'] is Map)
+            _providerOf((t['status'] as Map)['app']) ?? _providerOf((t['foreground'] as Map?)?['name']),
+    };
+    for (final account in accounts.nonNulls) {
+      _readUsage(root, account).ignore();
+    }
+  }
+
+  Future<void> _readUsage(String root, String account) async {
+    final c = _conns[root];
+    final link = c?.link;
+    if (c == null || !c.reading.add(account)) return;
+    try {
+      final got = await _askUsage(root, ['read', account], timeout: 150);
+      if (got is! Map || got[account] is! Map || c.link != link || _disposed) return;
+      c.usage = {...c.usage, account: got[account]};
       for (final m in [root, ..._machines.where((x) => parentOf(x) == root)]) {
         _rebuild(m);
       }
-    } catch (_) {}
+    } finally {
+      c.reading.remove(account);
+    }
   }
 
   /// A terminal's status in the app's words: herdr-core's own, with `error` as needing you, and `idle`
@@ -1506,7 +1567,7 @@ done''';
         return;
       }
       discoverMachines();
-      // Usage moves slowly, and the mod itself reads it every minute or two.
+      // Usage moves slowly, and herdr-usage itself asks each provider every two to five minutes.
       if (++_ticks % 6 == 0) {
         for (final r in _machines.where((x) => parentOf(x) == null && isConnected(x))) {
           _fetchUsage(r);

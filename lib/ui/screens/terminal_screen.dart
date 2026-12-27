@@ -2005,7 +2005,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
           ),
         ),
         actions: [
-          // The agent's usage from the herdr-usage mod; hidden when none is recorded (e.g. herdr-core only).
+          // The agent's usage from herdr-usage on its machine; hidden when none is recorded.
           if (currentAgent != null && currentUsage != null)
             Builder(
               builder: (context) {

@@ -166,7 +166,7 @@ class AgentModel {
   /// Bumped by herdr each time the agent's status changes.
   final int? stateChangeSeq;
 
-  /// Its account's usage, from the herdr-usage mod on its machine, if it has one.
+  /// Its account's usage, from herdr-usage on its machine, if it's there.
   final AgentUsage? usage;
 
   /// Pinned to the top of the list, on every Herdr client (`herdr.pinned`).
@@ -201,7 +201,7 @@ class AgentModel {
   }
 }
 
-/// An account's usage as the herdr-usage mod keeps it in `shared.json` (`herdr-usage.v1`), by its rules.
+/// An account's usage as herdr-usage gives it (its mod keeps the same in `shared.json`, `herdr-usage.v1`).
 class AgentUsage {
   final String? tierLabel;
   final List<UsageLimit> limits;

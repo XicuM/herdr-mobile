@@ -45,8 +45,8 @@
 - 📂 **Spaces, tabs and git**: the Herdr app's spaces with their branch and ↑↓ against upstream, worktrees
   nested under their repo (new, open, remove), a read-only view of a space's changes, and new tabs for the
   agents installed there. Rename, reorder and close, all undoable.
-- 📊 **Usage**: the agent's quota left, from the [herdr-usage](https://github.com/XicuM/herdr-usage) mod on the
-  desktop.
+- 📊 **Usage**: the agent's quota left, from [herdr-usage](https://github.com/XicuM/herdr-usage) on the machine,
+  with or without the Herdr app. It also finds the agents a new tab offers where there's no app.
 - 📱 **Phone, tablet and desktop**: on a tablet the list and the terminal sit side by side. There's a Linux
   desktop build too. Material You colours, light or dark.
 

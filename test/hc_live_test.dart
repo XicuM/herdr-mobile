@@ -3,7 +3,9 @@ import "dart:io";
 import "dart:typed_data";
 import 'package:flutter_test/flutter_test.dart';
 import 'package:herdr_mobile/services/hc.dart';
+import 'package:herdr_mobile/services/herdr_client.dart';
 import 'package:herdr_mobile/services/pty_channel.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xterm/xterm.dart';
 
 void main() {
@@ -73,4 +75,31 @@ void main() {
       link.dispose();
     }
   }, skip: !local);
+
+  final usage = local && Process.runSync('sh', ['-c', r'[ -x "$HOME/.local/bin/herdr-usage" ]']).exitCode == 0;
+  test('without the Herdr app, herdr-usage gives the usage and the agents of a new tab', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    SharedPreferences.setMockInitialValues({});
+    final p = await Process.start('herdr-core', ['connect']);
+    final link = HcLink(p.stdout.map((b) => b is Uint8List ? b : Uint8List.fromList(b)), p.stdin.add, p.kill);
+    await link.hello();
+    final client = HerdrClientService();
+    try {
+      await client.connectForTesting('local', link);
+      final agents = client.agentsOn('local');
+      expect(agents, isNotEmpty);
+      expect(agents.first['run'], isA<List>());
+      // Only a running agent's account is read.
+      final running = client.snapshotOf('local')!.agents.where((a) => a.name == 'claude');
+      if (running.isEmpty) return markTestSkipped('no Claude Code is running here');
+      bool read() => client.snapshotOf('local')!.agents.any((a) => a.usage?.limits.isNotEmpty ?? false);
+      for (var i = 0; i < 200 && !read(); i++) {
+        await Future.delayed(const Duration(milliseconds: 100));
+      }
+      expect(read(), isTrue);
+    } finally {
+      link.dispose();
+      client.dispose();
+    }
+  }, skip: !usage);
 }
