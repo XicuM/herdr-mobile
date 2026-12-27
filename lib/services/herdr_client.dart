@@ -673,34 +673,48 @@ class HerdrClientService extends ChangeNotifier {
     notifyListeners();
   }
 
+  bool _statusSent = false;
+  (String, String)? _lastStatus;
+
   /// Every state change passes here, so the connections and the ongoing notification always mirror it.
   @override
   void notifyListeners() {
     super.notifyListeners();
     _sync();
     final on = _machines.where((m) => !_off.contains(m) && (parentOf(m) == null || !_off.contains(parentOf(m)!))).toList();
-    if (!_alerts || on.isEmpty) return _native('status');
+    if (!_alerts || on.isEmpty) {
+      if (!_statusSent || _lastStatus != null) {
+        _statusSent = true;
+        _lastStatus = null;
+        _native('status');
+      }
+      return;
+    }
     // The title says what matters most across every machine; the text, a line per machine.
     final agents = [for (final m in on.where(isConnected)) ...?snapshotOf(m)?.agents];
     final blocked = agents.where((a) => a.status == 'blocked').length;
     final working = agents.where((a) => a.status == 'working').length;
     final monitoring = agents.where((a) => a.status == 'monitoring').length;
-    _native('status', {
-      'title': !on.any(isConnected)
-          ? 'Reconnecting…'
-          : blocked > 0
-              ? '$blocked ${blocked == 1 ? 'agent needs' : 'agents need'} you'
-              : working > 0
-                  ? '$working ${working == 1 ? 'agent' : 'agents'} working'
-                  : monitoring > 0
-                      ? '$monitoring ${monitoring == 1 ? 'agent' : 'agents'} monitoring'
-                      : agents.isEmpty
-                          ? 'No agents running'
-                          : 'All agents idle',
-      'text': [
-        for (final m in on) '${nameOf(m)}: ${isConnected(m) ? summaryOf(m) : errorOf(m) ?? 'reconnecting…'}'
-      ].join('\n'),
-    });
+    final title = !on.any(isConnected)
+        ? 'Reconnecting…'
+        : blocked > 0
+            ? '$blocked ${blocked == 1 ? 'agent needs' : 'agents need'} you'
+            : working > 0
+                ? '$working ${working == 1 ? 'agent' : 'agents'} working'
+                : monitoring > 0
+                    ? '$monitoring ${monitoring == 1 ? 'agent' : 'agents'} monitoring'
+                    : agents.isEmpty
+                        ? 'No agents running'
+                        : 'All agents idle';
+    final text = [
+      for (final m in on) '${nameOf(m)}: ${isConnected(m) ? summaryOf(m) : errorOf(m) ?? 'reconnecting…'}'
+    ].join('\n');
+    final next = (title, text);
+    if (!_statusSent || _lastStatus != next) {
+      _statusSent = true;
+      _lastStatus = next;
+      _native('status', {'title': title, 'text': text});
+    }
   }
 
   /// Dials every saved machine that isn't off and has no link (nor an attempt or a retry pending). A machine
@@ -1428,22 +1442,31 @@ done''';
     if (parentOf(m) != null || !_machines.contains(m)) return;
     final children = {for (final f in found) '$m/m/${f['name']}': '${f['name']}'};
     final newTargets = {for (final f in found) '$m/m/${f['name']}': '${f['target'] ?? ''}'};
+    var stateChanged = false;
     for (final f in found) {
       final c = _conns.putIfAbsent('$m/m/${f['name']}', _Conn.new);
       // One switched off stays off, though its line from [m] is up.
       final up = f['state'] == 'connected' && isConnected(m) && !_off.contains('$m/m/${f['name']}');
       if (c.connected != up) {
         c.connected = up;
+        stateChanged = true;
         if (up) _fetchLayout('$m/m/${f['name']}');
       }
-      c.failure = up || f['state'] == 'connected' ? null : (f['why'] as String?) ?? '${f['name']} is ${'${f['state']}'.replaceAll('_', ' ')}';
+      final failure = up || f['state'] == 'connected' ? null : (f['why'] as String?) ?? '${f['name']} is ${'${f['state']}'.replaceAll('_', ' ')}';
+      if (c.failure != failure) {
+        c.failure = failure;
+        stateChanged = true;
+      }
     }
     final removed = _machines.where((x) => parentOf(x) == m && !children.containsKey(x)).toList();
     final kept = _machines.where((x) => parentOf(x) == m && children.containsKey(x)).toList();
     final added = children.keys.where((x) => !_machines.contains(x)).toList();
     final namesChanged = children.entries.any((e) => _names[e.key] != e.value);
     final targetsChanged = newTargets.entries.any((e) => _targets[e.key] != e.value);
-    if (removed.isEmpty && added.isEmpty && !namesChanged && !targetsChanged) return notifyListeners();
+    if (removed.isEmpty && added.isEmpty && !namesChanged && !targetsChanged) {
+      if (stateChanged) notifyListeners();
+      return;
+    }
     if (removed.isNotEmpty) {
       _forget(removed);
       _targets = {..._targets}..removeWhere((k, _) => removed.contains(k));

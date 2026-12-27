@@ -132,6 +132,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
   Color? _background;
   TerminalTheme? _termTheme;
   TerminalStyle? _termStyle;
+  Timer? _bgTimer;
+  bool _bgDirty = false;
 
   @override
   void initState() {
@@ -148,7 +150,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
         });
       }
     };
-    _terminal.addListener(_findBackground);
+    _terminal.addListener(_scheduleFindBackground);
     _termScroll.addListener(() {
       final p = _termScroll.position;
       final back = p.maxScrollExtent - p.pixels > 1;
@@ -1262,6 +1264,21 @@ class _TerminalScreenState extends State<TerminalScreen> {
     );
   }
 
+  void _scheduleFindBackground() {
+    if (_bgTimer != null) {
+      _bgDirty = true;
+      return;
+    }
+    _findBackground();
+    _bgTimer = Timer(const Duration(milliseconds: 250), () {
+      _bgTimer = null;
+      if (_bgDirty && mounted) {
+        _bgDirty = false;
+        _findBackground();
+      }
+    });
+  }
+
   /// Takes the background most of the screen's edge cells have as [_background]: the top and bottom rows
   /// and the outer columns, which meet the tab strip and the message bar. What's drawn in the middle (a
   /// diff, a selection) doesn't sway it. The default counts as the theme's.
@@ -1879,6 +1896,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     _ptyChannel?.dispose();
     _staleTimer?.cancel();
+    _bgTimer?.cancel();
+    _terminal.removeListener(_scheduleFindBackground);
     super.dispose();
   }
 

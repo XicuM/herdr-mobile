@@ -22,10 +22,15 @@ const _mark = {
   'ansi1': (Color(0xFFD9649A), 'Red'),
 };
 
+final _markCache = <(String, Brightness), Color>{};
+
 /// [color]'s mark in the theme's tones, as M3 makes a colour: tone 40 in light, 80 in dark; only its hue is Herdr's.
 Color markOf(String? color, Brightness brightness) {
-  final hue = Hct.fromInt((_mark[color] ?? _mark['ansi6']!).$1.value);
-  return Color(TonalPalette.of(hue.hue, hue.chroma.clamp(36, 200).toDouble()).get(brightness == Brightness.dark ? 80 : 40));
+  final key = _mark.containsKey(color) ? color! : 'ansi6';
+  return _markCache.putIfAbsent((key, brightness), () {
+    final hue = Hct.fromInt(_mark[key]!.$1.value);
+    return Color(TonalPalette.of(hue.hue, hue.chroma.clamp(36, 200).toDouble()).get(brightness == Brightness.dark ? 80 : 40));
+  });
 }
 
 /// The home screen's drawer, modelled on Herdr's spaces sidebar in M3's navigation drawer: every machine under a

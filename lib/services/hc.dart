@@ -213,11 +213,13 @@ class HcLink {
 
   void send(int channel, int kind, List<int> payload) {
     if (_done.isCompleted) return;
-    final head = ByteData(9)
+    final frame = Uint8List(9 + payload.length);
+    ByteData.sublistView(frame, 0, 9)
       ..setUint32(0, channel, Endian.little)
       ..setUint8(4, kind)
       ..setUint32(5, payload.length, Endian.little);
-    _write(Uint8List.fromList([...head.buffer.asUint8List(), ...payload]));
+    frame.setRange(9, frame.length, payload);
+    _write(frame);
   }
 
   /// One API call ([herdr-core's methods](https://github.com/herdrdev/herdr-core/blob/master/schema/hc.openrpc.json)).

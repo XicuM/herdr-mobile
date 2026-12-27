@@ -26,6 +26,9 @@ class TerminalPainter {
   /// [_textStyle] is changed, or when the system font changes.
   final _paragraphCache = ParagraphCache(10240);
 
+  /// Reused across background draws to avoid allocating a [Paint] per cell/run.
+  final _bgPaint = Paint();
+
   TerminalStyle get textStyle => _textStyle;
   TerminalStyle _textStyle;
   set textStyle(TerminalStyle value) {
@@ -146,14 +149,53 @@ class TerminalPainter {
   ) {
     final cellData = CellData.empty();
     final cellWidth = _cellSize.width;
+    final lineHeight = _cellSize.height;
 
+    // Pass 1: coalesce adjacent cells sharing the same non-default background.
+    Color? runColor;
+    var runStart = 0;
+    var runCells = 0;
+    for (var i = 0; i < line.length; i++) {
+      line.getCellData(i, cellData);
+      final charWidth = cellData.content >> CellContent.widthShift;
+      final step = charWidth == 2 ? 2 : 1;
+      final color = _resolveCellBackground(cellData);
+
+      if (color == runColor) {
+        if (color != null) runCells += step;
+      } else {
+        if (runColor != null) {
+          _bgPaint.color = runColor;
+          canvas.drawRect(
+            offset.translate(runStart * cellWidth, 0) &
+                Size(runCells * cellWidth + 1, lineHeight),
+            _bgPaint,
+          );
+        }
+        runColor = color;
+        runStart = i;
+        runCells = color != null ? step : 0;
+      }
+
+      if (charWidth == 2) {
+        i++;
+      }
+    }
+    if (runColor != null) {
+      _bgPaint.color = runColor;
+      canvas.drawRect(
+        offset.translate(runStart * cellWidth, 0) &
+            Size(runCells * cellWidth + 1, lineHeight),
+        _bgPaint,
+      );
+    }
+
+    // Pass 2: paint foreground glyphs.
     for (var i = 0; i < line.length; i++) {
       line.getCellData(i, cellData);
 
       final charWidth = cellData.content >> CellContent.widthShift;
-      final cellOffset = offset.translate(i * cellWidth, 0);
-
-      paintCell(canvas, cellOffset, cellData);
+      paintCellForeground(canvas, offset.translate(i * cellWidth, 0), cellData);
 
       if (charWidth == 2) {
         i++;
@@ -173,6 +215,10 @@ class TerminalPainter {
   void paintCellForeground(Canvas canvas, Offset offset, CellData cellData) {
     final charCode = cellData.content & CellContent.codepointMask;
     if (charCode == 0) return;
+    if (charCode == 0x20 &&
+        cellData.flags & (CellFlags.underline | CellFlags.strikethrough) == 0) {
+      return;
+    }
 
     final cacheKey = cellData.getHash() ^ _textScaler.hashCode;
     var paragraph = _paragraphCache.getLayoutFromCache(cacheKey);
@@ -219,26 +265,29 @@ class TerminalPainter {
     canvas.drawParagraph(paragraph, offset);
   }
 
+  @pragma('vm:prefer-inline')
+  Color? _resolveCellBackground(CellData cellData) {
+    if (cellData.flags & CellFlags.inverse != 0) {
+      return resolveForegroundColor(cellData.foreground);
+    }
+    if (cellData.background & CellColor.typeMask == CellColor.normal) {
+      return null;
+    }
+    return resolveBackgroundColor(cellData.background);
+  }
+
   /// Paints the background of a cell represented by [cellData] to [canvas] at
   /// [offset].
   @pragma('vm:prefer-inline')
   void paintCellBackground(Canvas canvas, Offset offset, CellData cellData) {
-    late Color color;
-    final colorType = cellData.background & CellColor.typeMask;
+    final color = _resolveCellBackground(cellData);
+    if (color == null) return;
 
-    if (cellData.flags & CellFlags.inverse != 0) {
-      color = resolveForegroundColor(cellData.foreground);
-    } else if (colorType == CellColor.normal) {
-      return;
-    } else {
-      color = resolveBackgroundColor(cellData.background);
-    }
-
-    final paint = Paint()..color = color;
+    _bgPaint.color = color;
     final doubleWidth = cellData.content >> CellContent.widthShift == 2;
     final widthScale = doubleWidth ? 2 : 1;
     final size = Size(_cellSize.width * widthScale + 1, _cellSize.height);
-    canvas.drawRect(offset & size, paint);
+    canvas.drawRect(offset & size, _bgPaint);
   }
 
   /// Get the effective foreground color for a cell from information encoded in
