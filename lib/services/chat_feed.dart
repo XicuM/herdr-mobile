@@ -381,10 +381,12 @@ sed -n "$first,${last}p;${last}q" "$f" | sed -E 's/^\{"type":"api-request.*/{}/;
   ///
   /// Finds the conversation from the open fd on `<appDataDir>/presence/<id>.lock` (or
   /// `<appDataDir>/conversations/<id>.db`), then reads `<appDataDir>/brain/<id>/.system_generated/logs/transcript.jsonl`.
+  /// A live process with no open conversation yet answers `none transcript`.
   static const agyScript = r'''
 export LC_ALL=C
 pid=$1 have=$2 at=$3 sum=$4 page=$5 before=$6
 match=
+inspected=
 scan_proc() {
   for fd in "/proc/$1"/fd/*; do
     t=$(readlink "$fd" 2>/dev/null) || continue
@@ -395,14 +397,16 @@ scan_proc() {
   done
   return 1
 }
-if [ -d "/proc/$pid/fd" ]; then
+if [ -d "/proc/$pid/fd" ] && [ -r "/proc/$pid/fd" ]; then
+  inspected=1
   scan_proc "$pid" || {
     for p in $(ps -eo pid=,pgid= 2>/dev/null | awk -v g="$pid" '$2==g{print $1}'); do
       [ "$p" = "$pid" ] && continue
       scan_proc "$p" && break
     done
   }
-elif command -v lsof >/dev/null 2>&1; then
+elif [ ! -d /proc ] && command -v lsof >/dev/null 2>&1 && kill -0 "$pid" 2>/dev/null; then
+  inspected=1
   for t in $(lsof -Fn -p "$pid" 2>/dev/null | sed -n 's/^n//p'); do
     case "$t" in
       */presence/*.lock) match=$t; break ;;
@@ -410,7 +414,10 @@ elif command -v lsof >/dev/null 2>&1; then
     esac
   done
 fi
-[ -n "$match" ] || { echo "none session"; exit 0; }
+if [ -z "$match" ]; then
+  if [ -n "$inspected" ]; then echo "none transcript"; else echo "none session"; fi
+  exit 0
+fi
 case "$match" in
   */presence/*.lock)
     d=${match%/presence/*}

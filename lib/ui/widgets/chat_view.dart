@@ -192,7 +192,7 @@ class _ChatViewState extends State<ChatView> {
       case ChatState.unavailable:
         return _notice(context, Icons.speaker_notes_off_outlined, "Can't show this chat", feed.reason);
       case ChatState.empty when sending.isEmpty && widget.status != 'blocked':
-        return _notice(context, Icons.forum_outlined, 'No messages yet',
+        return _notice(context, Icons.forum_outlined, 'New conversation',
             'What you and ${feed.format.displayName} say will show here.');
       case ChatState.empty || ChatState.ready:
         break;

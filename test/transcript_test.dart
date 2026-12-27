@@ -382,7 +382,8 @@ void main() {
       lock.closeSync();
       lock = null;
       await feed.poll();
-      expect(feed.state, ChatState.unavailable);
+      expect(feed.state, ChatState.empty);
+      expect(feed.items, isEmpty);
 
       final lock2 = File('${lockDir.path}/conv-2.lock')..createSync();
       final brain2 = Directory('${dir.path}/.gemini/antigravity-cli/brain/conv-2/.system_generated/logs')
@@ -398,6 +399,11 @@ void main() {
       expect(feed.state, ChatState.ready);
       expect(say(feed.items), ['me: Second']);
       feed.dispose();
+
+      final missing = ChatFeed(pid: () => 999999999, exec: run, format: TranscriptFormat.antigravity);
+      await missing.poll();
+      expect(missing.state, ChatState.unavailable);
+      missing.dispose();
     });
   }, skip: Platform.isWindows);
 
