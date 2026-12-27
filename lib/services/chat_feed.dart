@@ -10,9 +10,10 @@ enum ChatState { loading, ready, empty, unavailable }
 
 /// A message sent from the chat, until the transcript shows the agent has it.
 class PendingMessage {
-  PendingMessage(this.text, this._known) : at = DateTime.now();
+  PendingMessage(this.text, this._known, {this.queued = false}) : at = DateTime.now();
   final String text;
-  final DateTime at;
+  DateTime at;
+  bool queued;
 
   /// The person's messages already there, which can't be this one.
   final Set<String> _known;
@@ -21,7 +22,7 @@ class PendingMessage {
   String? error;
 
   /// Long enough that it should have shown up.
-  bool get late => DateTime.now().difference(at) > const Duration(seconds: 12);
+  bool get late => !queued && DateTime.now().difference(at) > const Duration(seconds: 12);
 }
 
 /// Follows the transcript of the agent running as [pid] on a machine, through [exec].
@@ -40,6 +41,7 @@ class ChatFeed extends ChangeNotifier {
     List<PendingMessage>? pending,
     SavedChat? saved,
     this.save,
+    this.onDispose,
   }) : pending = pending ?? [] {
     // One of another agent's, that ran in the same terminal before, isn't this one's.
     if (saved == null || saved.format != format) return;
@@ -59,7 +61,8 @@ class ChatFeed extends ChangeNotifier {
   /// session for the wanted folder from the database.
   final String? Function()? sessionHint;
   final String? Function()? cwd;
-  final void Function(SavedChat chat)? save;
+  final void Function(SavedChat? chat)? save;
+  final VoidCallback? onDispose;
 
   /// While it changes, it's kept this often, and once more when it's left.
   static const saveEvery = Duration(seconds: 15);
@@ -83,6 +86,9 @@ class ChatFeed extends ChangeNotifier {
   bool loadingEarlier = false;
   bool get hasEarlier => _first > 1;
 
+  String get session => _session;
+  bool get resetting => _resetting;
+
   String _session = '';
   final _lines = <String>[];
   int _first = 1; // the first line loaded, from 1
@@ -90,8 +96,8 @@ class ChatFeed extends ChangeNotifier {
   String _sum = '';
   int _page = pageLines;
   int _failures = 0;
-  bool _busy = false, _disposed = false, _again = false;
-  Timer? _timer;
+  bool _busy = false, _disposed = false, _again = false, _resetting = false;
+  Timer? _timer, _resetTimer;
 
   bool get running => _timer != null;
 
@@ -117,10 +123,34 @@ class ChatFeed extends ChangeNotifier {
     save!((format: format, session: _session, first: _first + from, last: _last, sum: _sum, lines: _lines.sublist(from)));
   }
 
+  void startReset() {
+    _resetting = true;
+    _resetTimer?.cancel();
+    _resetTimer = Timer(const Duration(seconds: 6), finishReset);
+    notifyListeners();
+  }
+
+  void finishReset() {
+    _resetTimer?.cancel();
+    _resetTimer = null;
+    if (!_resetting) return;
+    _resetting = false;
+    if (!_disposed) notifyListeners();
+  }
+
+  void clearPending() {
+    if (pending.isEmpty) return;
+    pending.clear();
+    if (!_disposed) notifyListeners();
+  }
+
   @override
   void dispose() {
     _disposed = true;
+    _resetTimer?.cancel();
+    _resetTimer = null;
     stop();
+    onDispose?.call();
     super.dispose();
   }
 
@@ -158,6 +188,9 @@ class ChatFeed extends ChangeNotifier {
       if (r.reset) {
         _lines.clear();
         _first = r.first;
+        _resetting = false;
+        _resetTimer?.cancel();
+        _resetTimer = null;
       }
       _session = r.session;
       _lines.addAll(r.lines);
@@ -167,7 +200,7 @@ class ChatFeed extends ChangeNotifier {
       _save(now: false);
       if (changed) {
         _parse();
-      } else if (wasStale || pending.isNotEmpty) {
+      } else if (wasStale || pending.any((p) => !p.queued)) {
         notifyListeners();
       }
     } catch (e) {
@@ -253,6 +286,22 @@ class ChatFeed extends ChangeNotifier {
     return p;
   }
 
+  /// Holds [text] in [pending] until the agent is ready or the user sends it now.
+  PendingMessage queue(String text) {
+    final p = PendingMessage(text, {..._mine()}, queued: true);
+    pending.add(p);
+    notifyListeners();
+    return p;
+  }
+
+  /// Moves a queued message into sending state and resets its confirmation timer.
+  void markSending(PendingMessage p) {
+    p.queued = false;
+    p.at = DateTime.now();
+    p._known.addAll(_mine());
+    if (!_disposed) notifyListeners();
+  }
+
   void failed(PendingMessage p, String why) {
     p.error = why;
     if (!_disposed) notifyListeners();
@@ -267,7 +316,7 @@ class ChatFeed extends ChangeNotifier {
   void _settle() {
     final taken = <String>{};
     pending.removeWhere((p) {
-      if (p.error != null) return false;
+      if (p.error != null || p.queued) return false;
       final text = _words(p.text);
       for (final i in items) {
         if (i is ChatMessage && i.mine && !p._known.contains(i.id) && !taken.contains(i.id) && _words(i.text).contains(text)) {
@@ -309,13 +358,19 @@ class ChatFeed extends ChangeNotifier {
         case 'session':
           _unavailable("${format.possessive} session wasn't found on that computer.");
         case 'transcript':
+          final wasResetting = _resetting;
+          final wasStale = stale;
           _forget();
-          if (state != ChatState.empty) {
-            state = ChatState.empty;
-            notifyListeners();
-          }
+          _unsaved = false;
+          save?.call(null);
+          _resetting = false;
+          _resetTimer?.cancel();
+          _resetTimer = null;
           _failures = 0;
           stale = false;
+          final changed = state != ChatState.empty || wasStale || wasResetting;
+          state = ChatState.empty;
+          if (changed) notifyListeners();
       }
       return null;
     }

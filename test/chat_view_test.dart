@@ -663,4 +663,210 @@ void main() {
     expect(find.descendant(of: find.byType(AppBar), matching: find.byTooltip('Show as chat')), findsOneWidget);
     await close(tester);
   });
+
+  testWidgets('Sending while working queues with Send now and Dismiss; Dismiss removes it', (tester) async {
+    await open(tester, status: 'working');
+    await tester.enterText(find.byType(TextField), 'Follow up');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump();
+    expect(sent, isEmpty);
+    expect(find.text('Follow up'), findsOneWidget);
+    expect(find.text('Queued'), findsOneWidget);
+    expect(find.text('Send now'), findsOneWidget);
+    expect(find.text('Dismiss'), findsOneWidget);
+    await tester.tap(find.text('Dismiss'));
+    await tester.pump();
+    expect(sent, isEmpty);
+    expect(find.text('Follow up'), findsNothing);
+    expect(find.text('Queued'), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('Send now sends a queued message immediately and settles once in transcript', (tester) async {
+    await open(tester, status: 'working');
+    await tester.enterText(find.byType(TextField), 'Urgent');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump();
+    expect(sent, isEmpty);
+    await tester.tap(find.text('Send now'));
+    await tester.pump();
+    await tester.pump();
+    expect(sent, ['Urgent']);
+    expect(find.text('Sending…'), findsOneWidget);
+    expect(find.text('Queued'), findsNothing);
+    log.add(user('u2', 'Urgent'));
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    expect(find.text('Sending…'), findsNothing);
+    expect(find.text('Urgent'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('Queued messages auto-send FIFO when the agent finishes each turn', (tester) async {
+    await open(tester, status: 'working');
+    await tester.enterText(find.byType(TextField), 'First');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), 'Second');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump();
+    expect(sent, isEmpty);
+
+    client.setSnapshotForTesting(snap(status: 'idle'));
+    await tester.pump();
+    await tester.pump();
+    expect(sent, ['First']);
+    expect(find.text('Sending…'), findsOneWidget);
+    expect(find.text('Queued'), findsOneWidget);
+
+    client.setSnapshotForTesting(snap(status: 'working'));
+    await tester.pump();
+    expect(sent, ['First']);
+
+    client.setSnapshotForTesting(snap(status: 'idle'));
+    await tester.pump();
+    await tester.pump();
+    expect(sent, ['First', 'Second']);
+    expect(find.text('Queued'), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('Transitioning from working to blocked does not auto-send and disables Send now', (tester) async {
+    await open(tester, status: 'working');
+    await tester.enterText(find.byType(TextField), 'Later');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump();
+    expect(sent, isEmpty);
+
+    client.setSnapshotForTesting(snap(status: 'blocked'));
+    await tester.pump();
+    await tester.pump();
+    expect(sent, isEmpty);
+    expect(find.text('Queued'), findsOneWidget);
+    final sendNow = tester.widget<TextButton>(find.widgetWithText(TextButton, 'Send now'));
+    expect(sendNow.onPressed, isNull);
+    await close(tester);
+  });
+
+  testWidgets('/new and /clear stay in chat, show progress, and transition to New conversation', (tester) async {
+    for (final cmd in ['/new', '/clear']) {
+      await open(tester, chat: false);
+      var empty = false;
+      client.chatExec = (argv) async => empty
+          ? (code: 0, out: 'none transcript\n', err: '', truncated: false)
+          : (code: 0, out: 'chat s1 1 ${log.length} x reset\n${log.map((l) => '$l\n').join()}', err: '', truncated: false);
+      await tester.tap(find.byTooltip('Show as chat'));
+      await tester.pump();
+      await tester.pump();
+      final hold = Completer<void>();
+      client.chatSend = (text) async {
+        sent.add(text);
+        await hold.future;
+      };
+      await tester.enterText(find.byType(TextField), cmd);
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pump();
+      expect(find.byType(ChatView), findsOneWidget);
+      expect(find.text('Starting new conversation…'), findsOneWidget);
+      expect(find.text('Sending…'), findsNothing);
+      expect(sent, [cmd]);
+
+      empty = true;
+      hold.complete();
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('New conversation'), findsOneWidget);
+      expect(find.text('Starting new conversation…'), findsNothing);
+      await close(tester);
+    }
+  });
+
+  testWidgets('/new <prompt> stays in chat, shows prompt as Sending, and settles in new session', (tester) async {
+    await open(tester, chat: false);
+    final newLog = [user('n1', 'fix tests')];
+    var switched = false;
+    client.chatSend = (text) async {
+      sent.add(text);
+      switched = true;
+    };
+    client.chatExec = (argv) async {
+      if (!switched) {
+        return (code: 0, out: 'chat s1 1 ${log.length} x reset\n${log.map((l) => '$l\n').join()}', err: '', truncated: false);
+      }
+      return (code: 0, out: 'chat s2 1 ${newLog.length} y reset\n${newLog.map((l) => '$l\n').join()}', err: '', truncated: false);
+    };
+    await tester.tap(find.byTooltip('Show as chat'));
+    await tester.pump();
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), '/new fix tests');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump();
+    expect(find.byType(ChatView), findsOneWidget);
+    expect(sent, ['/new fix tests']);
+    expect(find.text('fix tests'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump();
+    expect(find.text('Sending…'), findsNothing);
+    expect(find.text('fix tests'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('If /new fails, resetting clears and onError is called', (tester) async {
+    await open(tester);
+    String? reported;
+    client.onError = (e) => reported = e;
+    client.chatSend = (_) async => throw HcError('blocked', 'blocked');
+    await tester.enterText(find.byType(TextField), '/new');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(ChatView), findsOneWidget);
+    expect(find.text('Starting new conversation…'), findsNothing);
+    expect(reported, contains('Not sent: the agent is waiting'));
+    await close(tester);
+  });
+
+  testWidgets('Scrolled-back hold state clears when transcript resets to empty', (tester) async {
+    await open(tester, chat: false);
+    var empty = false;
+    client.chatExec = (argv) async {
+      if (empty) return (code: 0, out: 'none transcript\n', err: '', truncated: false);
+      final have = int.parse(argv[6]);
+      final more = argv[5] == 's1' ? log.sublist(have) : log;
+      final first = argv[5] == 's1' ? have + 1 : 1;
+      return (
+        code: 0,
+        out: 'chat s1 $first ${log.length} x ${argv[5] == 's1' ? 'more' : 'reset'}\n${more.map((l) => '$l\n').join()}',
+        err: '',
+        truncated: false
+      );
+    };
+    await tester.tap(find.byTooltip('Show as chat'));
+    await tester.pump();
+    await tester.pump();
+    log.addAll([for (var i = 0; i < 40; i++) said('b$i', 'Line $i')]);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    await tester.drag(find.descendant(of: find.byType(ChatView), matching: find.byType(CustomScrollView)), const Offset(0, 500));
+    await tester.pump();
+    log.add(said('b40', 'Line 40'));
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    expect(find.text('1 new'), findsOneWidget);
+
+    empty = true;
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    expect(find.text('New conversation'), findsOneWidget);
+    expect(find.text('1 new'), findsNothing);
+    await close(tester);
+  });
 }

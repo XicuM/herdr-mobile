@@ -405,6 +405,21 @@ void main() {
       expect(missing.state, ChatState.unavailable);
       missing.dispose();
     });
+
+    test('none transcript calls save(null) to clear the cached chat', () async {
+      session('s-1');
+      log.writeAsStringSync('${user('u1', null, 'hi')}\n');
+      final saved = <Object?>[];
+      final feed = ChatFeed(pid: () => p, exec: run, save: saved.add);
+      await feed.poll();
+      expect(feed.state, ChatState.ready);
+      saved.clear();
+      log.deleteSync();
+      await feed.poll();
+      expect(feed.state, ChatState.empty);
+      expect(saved, [null]);
+      feed.dispose();
+    });
   }, skip: Platform.isWindows);
 
   group('parseAgyTranscript', () {

@@ -648,19 +648,37 @@ class HerdrClientService extends ChangeNotifier {
   }
 
   /// Follows the transcript of the agent in [paneId] on [m].
-  ChatFeed chatFeed(String m, String paneId) => ChatFeed(
-        pid: () => (_conns[m]?.terminals[paneId]?['foreground'] as Map?)?['pid'] as int?,
-        exec: chatExec ?? (argv) => _exec(m, argv, timeout: 20),
-        format: _chatFormat(m, paneId) ?? TranscriptFormat.claude,
-        sessionHint: () => _openCodeSession(m, paneId),
-        cwd: () => cwdOf(m, paneId),
-        pending: _sending.putIfAbsent('$m/$paneId', () => []),
-        saved: saved?.chat(m, paneId),
-        save: saved == null
-            ? null
-            // Not one whose terminal or machine went while it was open.
-            : (chat) => _conns[m]?.terminals.containsKey(paneId) == true ? saved!.saveChat(m, paneId, chat) : null,
-      );
+  ChatFeed chatFeed(String m, String paneId) {
+    final key = '$m/$paneId';
+    late final ChatFeed feed;
+    feed = ChatFeed(
+      pid: () => (_conns[m]?.terminals[paneId]?['foreground'] as Map?)?['pid'] as int?,
+      exec: chatExec ?? (argv) => _exec(m, argv, timeout: 20),
+      format: _chatFormat(m, paneId) ?? TranscriptFormat.claude,
+      sessionHint: () => _openCodeSession(m, paneId),
+      cwd: () => cwdOf(m, paneId),
+      pending: _sending.putIfAbsent(key, () => []),
+      saved: saved?.chat(m, paneId),
+      save: saved == null
+          ? null
+          // Not one whose terminal or machine went while it was open.
+          : (chat) {
+              if (_conns[m]?.terminals.containsKey(paneId) != true) return;
+              if (chat == null) {
+                saved!.deleteChat(m, paneId);
+              } else {
+                saved!.saveChat(m, paneId, chat);
+              }
+            },
+      onDispose: () {
+        final feeds = _feeds[key];
+        feeds?.remove(feed);
+        if (feeds != null && feeds.isEmpty) _feeds.remove(key);
+      },
+    );
+    _feeds.putIfAbsent(key, () => {}).add(feed);
+    return feed;
+  }
 
   /// What's kept to read without a connection, if anywhere: set before [load].
   SavedChats? saved;
@@ -713,6 +731,76 @@ class HerdrClientService extends ChangeNotifier {
 
   /// Messages sent from each chat that aren't in its transcript yet, by `machine/pane_id`.
   final _sending = <String, List<PendingMessage>>{};
+  final _feeds = <String, Set<ChatFeed>>{};
+  final _flushing = <String, int>{};
+
+  /// Sends a pending (or queued) chat message [p] to [paneId] on [m], updating any open [ChatFeed]s.
+  Future<void> sendPending(String m, String paneId, PendingMessage p) async {
+    final key = '$m/$paneId';
+    if (_sending[key]?.contains(p) != true) return;
+    final feeds = _feeds[key]?.toList();
+    if (feeds != null && feeds.isNotEmpty) {
+      for (final f in feeds) {
+        f.markSending(p);
+      }
+    } else {
+      p.queued = false;
+      p.at = DateTime.now();
+    }
+    _flushing[key] = (_flushing[key] ?? 0) + 1;
+    notifyListeners();
+    String? error;
+    try {
+      error = await sendChat(m, paneId, p.text);
+    } finally {
+      final left = (_flushing[key] ?? 1) - 1;
+      if (left <= 0) {
+        _flushing.remove(key);
+      } else {
+        _flushing[key] = left;
+      }
+    }
+    if (_disposed) return;
+    final openFeeds = _feeds[key]?.toList();
+    if (error != null) {
+      if (openFeeds != null && openFeeds.isNotEmpty) {
+        for (final f in openFeeds) {
+          f.failed(p, error);
+        }
+      } else {
+        p.error = error;
+        onError?.call(error);
+      }
+    } else if (openFeeds != null) {
+      for (final f in openFeeds) {
+        f.poll();
+      }
+    }
+    notifyListeners();
+  }
+
+  /// Auto-sends the next queued message in FIFO order when its agent is no longer working or blocked.
+  void _drainQueues(String m, SessionSnapshot? before, SessionSnapshot now) {
+    final prefix = '$m/';
+    for (final entry in _sending.entries.toList()) {
+      if (!entry.key.startsWith(prefix)) continue;
+      final list = entry.value;
+      if ((_flushing[entry.key] ?? 0) > 0 || list.any((p) => p.error != null)) continue;
+      final next = list.where((p) => p.queued).firstOrNull;
+      if (next == null) continue;
+      final paneId = entry.key.substring(prefix.length);
+      final pane = now.panes.where((p) => p.id == paneId).firstOrNull;
+      if (pane == null) continue;
+      final status = now.agents.where((a) => a.paneId == paneId).firstOrNull?.status ?? pane.agentStatus;
+      if (status == 'working' || status == 'blocked') continue;
+      final wasWorking = (before?.agents.where((a) => a.paneId == paneId).firstOrNull?.status ??
+              before?.panes.where((p) => p.id == paneId).firstOrNull?.agentStatus) ==
+          'working';
+      final inFlight = list.any((p) => !p.queued && p.error == null);
+      if (!wasWorking && inFlight) continue;
+      sendPending(m, paneId, next).ignore();
+    }
+  }
 
   @visibleForTesting
   Future<ExecResult> Function(List<String> argv)? chatExec;
@@ -2156,6 +2244,7 @@ done''';
     }
     // A pane gone mustn't leave its completion count, nor its mute, to a later one.
     c.completions.removeWhere((id, _) => !snapshot.panes.any((p) => p.id == id));
+    if (c.connected && !c.restored) _drainQueues(m, before, snapshot);
     // Until the layout is in, tabbed panes without a running agent are missing, not gone.
     if (c.layout == null || c.restored) return notifyListeners();
     // A pane id has no slash, so the key's machine is all before its last one.

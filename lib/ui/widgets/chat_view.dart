@@ -27,6 +27,7 @@ class ChatView extends StatefulWidget {
   final void Function(String url) onOpenUrl;
   final VoidCallback onTerminal;
   final void Function(String text) onRetry;
+  final void Function(PendingMessage pending) onSendNow;
 
   const ChatView({
     super.key,
@@ -39,6 +40,7 @@ class ChatView extends StatefulWidget {
     required this.onOpenUrl,
     required this.onTerminal,
     required this.onRetry,
+    required this.onSendNow,
   });
 
   @override
@@ -60,11 +62,24 @@ class _ChatViewState extends State<ChatView> {
   final _built = <String, BuildContext>{};
   final _area = GlobalKey();
   final _current = ValueNotifier<String?>(null);
+  String _lastSession = '';
 
   @override
   void initState() {
     super.initState();
+    _lastSession = widget.feed.session;
     _scroll.addListener(_onScroll);
+  }
+
+  @override
+  void didUpdateWidget(ChatView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.feed != widget.feed) {
+      _lastSession = widget.feed.session;
+      _heldAt = null;
+      _anchor = null;
+      _current.value = null;
+    }
   }
 
   @override
@@ -182,6 +197,12 @@ class _ChatViewState extends State<ChatView> {
 
   Widget _body(BuildContext context) {
     final feed = widget.feed;
+    if (feed.session != _lastSession || feed.state == ChatState.empty) {
+      _lastSession = feed.session;
+      _heldAt = null;
+      _anchor = null;
+      if (_current.value != null) _current.value = null;
+    }
     final sending = [for (final p in feed.pending) _pending(context, p)];
     switch (feed.state) {
       case ChatState.loading when widget.offline != null:
@@ -191,7 +212,7 @@ class _ChatViewState extends State<ChatView> {
         return const Center(child: CircularProgressIndicator());
       case ChatState.unavailable:
         return _notice(context, Icons.speaker_notes_off_outlined, "Can't show this chat", feed.reason);
-      case ChatState.empty when sending.isEmpty && widget.status != 'blocked':
+      case ChatState.empty when sending.isEmpty && !feed.resetting && widget.status != 'blocked':
         return _notice(context, Icons.forum_outlined, 'New conversation',
             'What you and ${feed.format.displayName} say will show here.');
       case ChatState.empty || ChatState.ready:
@@ -208,10 +229,11 @@ class _ChatViewState extends State<ChatView> {
     }
     final foot = <Widget>[
       ...sending,
+      if (feed.resetting && widget.offline == null) _working(context, 'working', 'Starting new conversation…'),
       if (widget.status == 'blocked') _needsYou(context),
       if (widget.shells.isNotEmpty) _shells(context),
       // Out of reach, whether it still runs isn't known.
-      if (widget.status == 'working' && widget.offline == null) _working(context, 'working', 'Working…'),
+      if (widget.status == 'working' && !feed.resetting && widget.offline == null) _working(context, 'working', 'Working…'),
       if (widget.status == 'monitoring' && widget.shells.isEmpty && widget.offline == null) _working(context, 'monitoring', 'Monitoring…'),
     ];
     // Whole conversation, what waits below included; one message is nowhere to jump.
@@ -436,6 +458,20 @@ class _ChatViewState extends State<ChatView> {
   }
 
   Widget _pending(BuildContext context, PendingMessage p) {
+    if (p.queued) {
+      final disabled = widget.offline != null || widget.status == 'blocked';
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Opacity(opacity: 0.6, child: _Bubble(p.text)),
+          Text('Queued', style: Theme.of(context).textTheme.bodySmall),
+          Wrap(children: [
+            TextButton(onPressed: disabled ? null : () => widget.onSendNow(p), child: const Text('Send now')),
+            TextButton(onPressed: () => widget.feed.discard(p), child: const Text('Dismiss')),
+          ]),
+        ],
+      );
+    }
     final scheme = Theme.of(context).colorScheme;
     final trouble = p.error ?? (p.late ? 'Not confirmed yet. Check the terminal before sending it again.' : null);
     return Column(

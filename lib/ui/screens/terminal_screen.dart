@@ -624,7 +624,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     if (_showingHistory && command == null) return;
     if (_showingHistory) _closeHistory();
     // Slash commands often open a menu, which only the terminal shows.
-    if (_chat && typed.trim().startsWith('/')) _setChat(false, visit: true);
+    if (_chat && typed.trim().startsWith('/') && !_isNewChatCommand(typed)) _setChat(false, visit: true);
     final chat = _chat;
     if (chat && (text.trim().isEmpty || _currentAgent()?.status == 'blocked')) return;
     if (!chat) _toLive();
@@ -1954,19 +1954,54 @@ class _TerminalScreenState extends State<TerminalScreen> {
     client.connected && seen ? _feed?.start() : _feed?.stop();
   }
 
+  /// Slash commands that start a fresh conversation without opening a terminal menu.
+  static bool _isNewChatCommand(String text) {
+    final t = text.trim();
+    return t == '/new' || t == '/clear' || t.startsWith('/new ');
+  }
+
   /// Sends [text] from the chat, where it shows as on its way until the transcript has it.
   Future<void> _sendChat(String text) async {
     final feed = _feed, client = widget.client, pane = client.selectedPaneId;
     if (feed == null || pane == null) return;
-    final p = feed.sending(text);
-    final error = await client.sendChat(client.machine, pane, text);
-    if (error != null) {
-      feed.failed(p, error);
-      // Its chat, which shows this, isn't on screen any more.
-      if (_feed != feed) client.onError?.call(error);
-    } else {
-      feed.poll();
+    final trimmed = text.trim();
+    if (trimmed == '/new' || trimmed == '/clear') {
+      feed.startReset();
+      final error = await client.sendChat(client.machine, pane, text);
+      if (error != null) {
+        feed.finishReset();
+        client.onError?.call(error);
+      } else {
+        feed.clearPending();
+        feed.poll();
+        Future.delayed(const Duration(milliseconds: 500), () {
+          if (_feed == feed) feed.poll();
+        });
+      }
+      return;
     }
+    if (trimmed.startsWith('/new ')) {
+      final prompt = trimmed.substring(4).trim();
+      feed.clearPending();
+      final p = feed.sending(prompt);
+      final error = await client.sendChat(client.machine, pane, text);
+      if (error != null) {
+        feed.failed(p, error);
+        if (_feed != feed) client.onError?.call(error);
+      } else {
+        feed.poll();
+        Future.delayed(const Duration(milliseconds: 500), () {
+          if (_feed == feed) feed.poll();
+        });
+      }
+      return;
+    }
+    if (_currentAgent()?.status == 'working' || feed.pending.any((p) => p.queued)) {
+      feed.queue(text);
+      return;
+    }
+    final p = feed.sending(text);
+    await client.sendPending(client.machine, pane, p);
   }
 
   /// (Re)attaches when the selected pane or bridge address changes, or the app comes back on screen.
@@ -2670,6 +2705,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                           onOpenUrl: client.openUrl,
                           onTerminal: () => _setChat(false, visit: true),
                           onRetry: (text) => _sendChat(text),
+                          onSendNow: (p) => client.sendPending(client.machine, pane.id, p),
                         ),
                       ),
                     // Recent messages float over the terminal's foot, so opening them never resizes it.
