@@ -3,6 +3,14 @@ import 'package:flutter/material.dart';
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
+    '2.5.1',
+    [
+      'Drag sideways on the terminal to scroll the wide tables and code blocks Claude Code cuts off at the right edge.',
+      'A tab whose agent is monitoring a background shell has a still blue ring around its logo.',
+      'Usage and the new-tab list of agents now also work on computers without the Herdr app, once the herdr-usage program is installed there.',
+    ]
+  ),
+  (
     '2.5.0',
     [
       'Claude agents open as a chat: your messages in bubbles, its replies formatted, and every command it ran, each opening to its full output. The button in the top bar switches to the terminal, and Settings picks which one agents open in.',
