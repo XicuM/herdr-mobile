@@ -1870,6 +1870,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(client.hideMessageTerminal, isTrue);
 
+      client.setChatByDefault(false); // a chat has no control keys
       // In TerminalScreen, the message terminal (TextField) should not be rendered
       await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
       await tester.pump(const Duration(milliseconds: 300));

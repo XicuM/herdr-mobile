@@ -5,6 +5,7 @@ import 'package:herdr_mobile/changelog.dart';
 import 'package:herdr_mobile/models/session.dart';
 import 'package:herdr_mobile/services/hc.dart';
 import 'package:herdr_mobile/services/herdr_client.dart';
+import 'package:herdr_mobile/ui/screens/settings_screen.dart';
 import 'package:herdr_mobile/ui/screens/terminal_screen.dart';
 import 'package:herdr_mobile/ui/widgets/chat_view.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -76,7 +77,7 @@ void main() {
           truncated: false
         );
       };
-    if (chat) client.setChat(m, 'p1', true);
+    if (!chat) client.setChatByDefault(false);
     await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
     await tester.pump();
     await tester.pump();
@@ -91,7 +92,7 @@ void main() {
   String shown(WidgetTester tester) =>
       tester.widgetList<RichText>(find.byType(RichText)).map((t) => t.text.toPlainText()).join('\n');
 
-  testWidgets('The terminal is the default, and the button switches both ways', (tester) async {
+  testWidgets('With the terminal as the default, the button switches both ways', (tester) async {
     await open(tester, chat: false);
     expect(find.byType(ChatView), findsNothing);
     await tester.tap(find.byTooltip('Show as chat'));
@@ -122,8 +123,8 @@ void main() {
     Iterable<Object?> decorations(Finder f) => tester
         .widgetList<Container>(find.ancestor(of: f, matching: find.byType(Container)))
         .map((c) => (c.decoration as BoxDecoration?)?.color);
-    expect(decorations(find.text('Run the tests')), contains(scheme.secondaryContainer));
-    expect(decorations(find.byType(ChatMarkdown)), isNot(contains(scheme.secondaryContainer)));
+    expect(decorations(find.text('Run the tests')), contains(scheme.primaryContainer));
+    expect(decorations(find.byType(ChatMarkdown)), isNot(contains(scheme.primaryContainer)));
     final text = shown(tester);
     expect(text, contains('They pass. See docs and <Widget>.'));
     expect(text, contains('<div>'));
@@ -257,5 +258,49 @@ void main() {
     expect(find.text('keep me'), findsOneWidget);
     expect(find.text('Send again'), findsOneWidget);
     await close(tester);
+  });
+
+  testWidgets('My words are as large as the replies', (tester) async {
+    await open(tester);
+    double size(String text) => tester
+        .widgetList<RichText>(find.byType(RichText))
+        .firstWhere((t) => t.text.toPlainText().contains(text))
+        .text
+        .style!
+        .fontSize!;
+    expect(size('Run the tests'), Theme.of(tester.element(find.byType(ChatView))).textTheme.bodyLarge!.fontSize);
+    await close(tester);
+  });
+
+  testWidgets('Answering visits the terminal; the chat is back with the agent', (tester) async {
+    await open(tester, status: 'blocked');
+    await tester.tap(find.text('Answer'));
+    await tester.pump();
+    expect(find.byType(ChatView), findsNothing);
+    expect(client.isChat(m, 'p1'), isTrue); // still its view
+    await tester.tap(find.byTooltip('Show as chat'));
+    await tester.pump();
+    expect(find.byType(ChatView), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('Settings picks the default view, over those switched by hand', (tester) async {
+    await open(tester);
+    expect(client.isChat(m, 'p1'), isTrue);
+    client.setChat(m, 'p1', false);
+    expect(client.isChat(m, 'p1'), isFalse);
+    await close(tester);
+    await tester.pumpWidget(MaterialApp(home: SettingsScreen(client: client)));
+    await tester.scrollUntilVisible(find.text('Default view'), 200);
+    await tester.ensureVisible(find.widgetWithText(SegmentedButton<bool>, 'Chat'));
+    await tester.pump();
+    await tester.tap(find.descendant(of: find.byType(SegmentedButton<bool>), matching: find.text('Terminal')));
+    await tester.pump();
+    expect(client.chatByDefault, isFalse);
+    await tester.tap(find.descendant(of: find.byType(SegmentedButton<bool>), matching: find.text('Chat')));
+    await tester.pump();
+    expect(client.isChat(m, 'p1'), isTrue);
+    final p = await SharedPreferences.getInstance();
+    expect(p.getBool('chat_by_default'), isTrue);
   });
 }

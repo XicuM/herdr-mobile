@@ -118,8 +118,11 @@ class HerdrClientService extends ChangeNotifier {
   /// Panes that never raise an alert, as `machine/pane_id`.
   Set<String> _muted = {};
 
-  /// Agents shown as a chat rather than their terminal, as `machine/pane_id`.
-  Set<String> _chats = {};
+  /// Whether agents with a chat open in it, rather than in their terminal.
+  bool _chatByDefault = true;
+
+  /// The agents switched to the other view, as `machine/pane_id`.
+  Set<String> _otherView = {};
 
   bool _keyBar = false;
   VolumeKeys _volumeKeys = VolumeKeys.fontSize;
@@ -535,12 +538,24 @@ class HerdrClientService extends ChangeNotifier {
   bool canChat(String m, String paneId) => snapshotOf(m)?.agentOf(paneId)?.name == 'claude';
 
   /// Whether [paneId] on [m] is shown as a chat rather than its terminal.
-  bool isChat(String m, String paneId) => _chats.contains('$m/$paneId') && canChat(m, paneId);
+  bool isChat(String m, String paneId) => canChat(m, paneId) && _otherView.contains('$m/$paneId') != _chatByDefault;
 
   void setChat(String m, String paneId, bool on) {
     final key = '$m/$paneId';
-    _chats = on ? {..._chats, key} : ({..._chats}..remove(key));
-    SharedPreferences.getInstance().then((p) => p.setStringList('chat_panes', _chats.toList()));
+    _otherView = on != _chatByDefault ? {..._otherView, key} : ({..._otherView}..remove(key));
+    SharedPreferences.getInstance().then((p) => p.setStringList('other_view_panes', _otherView.toList()));
+    notifyListeners();
+  }
+
+  bool get chatByDefault => _chatByDefault;
+
+  /// Every agent follows the new default, those switched by hand included.
+  void setChatByDefault(bool on) {
+    _chatByDefault = on;
+    _otherView = {};
+    SharedPreferences.getInstance().then((p) => p
+      ..setBool('chat_by_default', on)
+      ..setStringList('other_view_panes', []));
     notifyListeners();
   }
 
@@ -708,7 +723,8 @@ class HerdrClientService extends ChangeNotifier {
     _hideMessageTerminal = p.getBool('hide_message_terminal') ?? false;
     _enterBehavior = EnterBehavior.values.asNameMap()[p.getString('enter_behavior')] ?? EnterBehavior.newline;
     _muted = (p.getStringList('muted_panes') ?? []).toSet();
-    _chats = (p.getStringList('chat_panes') ?? []).toSet();
+    _chatByDefault = p.getBool('chat_by_default') ?? true;
+    _otherView = (p.getStringList('other_view_panes') ?? []).toSet();
     final alerts = p.getBool('background_alerts');
     alerts == null ? setAlerts(true) : _alerts = alerts;
     _alertBlocked = p.getBool('alert_blocked') ?? true;

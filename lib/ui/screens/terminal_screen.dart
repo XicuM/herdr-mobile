@@ -99,6 +99,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
   String? _draftKey; // the pane whose draft is in the message box
   ChatFeed? _feed; // the shown agent's conversation, while it's shown as a chat
   String? _feedKey; // whose it is, as `machine/pane`
+  String? _visiting; // the chat (`machine/pane`) whose terminal is open for an answer or a menu, until it's left
   final _termScroll = ScrollController(); // xterm's view of its scrollback
   bool _scrolledBack = false; // that view is above the bottom
   bool _left = false; // popped back to the agents, since the machine went off
@@ -612,7 +613,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     if (_showingHistory && command == null) return;
     if (_showingHistory) _closeHistory();
     // Slash commands often open a menu, which only the terminal shows.
-    if (_chat && text.trim().startsWith('/')) _setChat(false);
+    if (_chat && text.trim().startsWith('/')) _setChat(false, visit: true);
     final chat = _chat;
     if (chat && (text.trim().isEmpty || _currentAgent()?.status == 'blocked')) return;
     if (!chat) _toLive();
@@ -1824,6 +1825,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     final paneId = widget.client.selectedPaneId;
     final key = paneId == null ? null : '${widget.client.machine}/$paneId';
     if (key != _draftKey) _swapDraft(key);
+    if (key != _visiting) _visiting = null;
     _takeSharedImage();
     // Switched off (e.g. from the notification, or its sheet) or removed: nothing to show, so back to the
     // agents, once, along with whatever is open over it.
@@ -1841,10 +1843,13 @@ class _TerminalScreenState extends State<TerminalScreen> {
   /// Whether the pane on screen is shown as a chat, over its terminal.
   bool get _chat {
     final pane = widget.client.selectedPaneId;
-    return pane != null && widget.client.isChat(widget.client.machine, pane);
+    final m = widget.client.machine;
+    return pane != null && _visiting != '$m/$pane' && widget.client.isChat(m, pane);
   }
 
-  void _setChat(bool on) {
+  /// Switches the pane on screen between its chat and its terminal; to [visit] the terminal, only until the
+  /// pane is left or switched back.
+  void _setChat(bool on, {bool visit = false}) {
     final pane = widget.client.selectedPaneId;
     if (pane == null) return;
     if (_showingHistory) _closeHistory();
@@ -1854,7 +1859,13 @@ class _TerminalScreenState extends State<TerminalScreen> {
       // A CTRL armed for the terminal's next key isn't for later.
       _ctrl = false;
     }
-    widget.client.setChat(widget.client.machine, pane, on);
+    _visiting = visit ? '${widget.client.machine}/$pane' : null;
+    if (visit) {
+      setState(() {});
+      _connectChat();
+    } else {
+      widget.client.setChat(widget.client.machine, pane, on);
+    }
   }
 
   /// Follows the transcript only while its chat is on screen.
@@ -2519,7 +2530,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                           offline: _stale || !client.connected ? _ended ?? 'Reconnecting…' : null,
                           background: background,
                           onOpenUrl: client.openUrl,
-                          onTerminal: () => _setChat(false),
+                          onTerminal: () => _setChat(false, visit: true),
                           onRetry: (text) => _sendChat(text),
                         ),
                       ),

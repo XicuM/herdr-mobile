@@ -228,6 +228,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ),
             const Divider(),
+            section('Claude agents'),
+            const ListTile(
+              leading: Icon(Icons.forum_outlined),
+              title: Text('Default view'),
+              subtitle: Text('What an agent opens in. The button in its top bar switches just that one. '
+                  'Other agents always open in their terminal.'),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: SegmentedButton<bool>(
+                segments: const [
+                  ButtonSegment(value: true, label: Text('Chat'), icon: Icon(Icons.forum_outlined)),
+                  ButtonSegment(value: false, label: Text('Terminal'), icon: Icon(Icons.terminal)),
+                ],
+                selected: {client.chatByDefault},
+                onSelectionChanged: (s) => setState(() => client.setChatByDefault(s.first)),
+              ),
+            ),
+            const Divider(),
             section('Terminal'),
             ListTile(
               leading: const Icon(Icons.format_size),

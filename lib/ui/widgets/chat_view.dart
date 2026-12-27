@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
@@ -118,7 +120,6 @@ class _ChatViewState extends State<ChatView> {
       if (widget.status == 'blocked') _needsYou(context),
       if (widget.status == 'working') _working(context),
     ];
-    final count = foot.length + items.length + 1;
     return Column(
       children: [
         if (widget.offline case final why?)
@@ -128,35 +129,7 @@ class _ChatViewState extends State<ChatView> {
         Expanded(
           child: Stack(
             children: [
-              SelectionArea(
-                // From the bottom up, so it opens on the latest and earlier pages don't move it.
-                child: ListView.builder(
-                  controller: _scroll,
-                  reverse: true,
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                  itemCount: count,
-                  findChildIndexCallback: (key) {
-                    if (key is! ValueKey<String>) return null;
-                    final i = items.lastIndexWhere((x) => x.id == key.value);
-                    return i < 0 ? null : foot.length + items.length - 1 - i;
-                  },
-                  itemBuilder: (context, i) {
-                    if (i < foot.length) return foot[foot.length - 1 - i];
-                    i -= foot.length;
-                    if (i < items.length) {
-                      final item = items[items.length - 1 - i];
-                      return _Item(item, key: ValueKey(item.id), onOpenUrl: widget.onOpenUrl);
-                    }
-                    if (!feed.hasEarlier) return const SizedBox.shrink();
-                    return Center(
-                      child: TextButton(
-                        onPressed: feed.loadingEarlier ? null : feed.loadEarlier,
-                        child: Text(feed.loadingEarlier ? 'Loading…' : 'Load earlier messages'),
-                      ),
-                    );
-                  },
-                ),
-              ),
+              LayoutBuilder(builder: (context, box) => _list(context, box.maxWidth, items, foot)),
               if (_heldAt != null)
                 Positioned(
                   bottom: 12,
@@ -175,6 +148,48 @@ class _ChatViewState extends State<ChatView> {
         ),
       ],
     );
+  }
+
+  Widget _list(BuildContext context, double width, List<ChatItem> items, List<Widget> foot) {
+    final feed = widget.feed;
+    final count = foot.length + items.length + 1;
+    return SelectionArea(
+                // From the bottom up, so it opens on the latest and earlier pages don't move it.
+                child: ListView.builder(
+                  controller: _scroll,
+                  reverse: true,
+                  // No wider than reads well, on a tablet.
+                  padding: EdgeInsets.symmetric(horizontal: math.max(16, (width - 760) / 2), vertical: 12),
+                  itemCount: count,
+                  findChildIndexCallback: (key) {
+                    if (key is! ValueKey<String>) return null;
+                    final i = items.lastIndexWhere((x) => x.id == key.value);
+                    return i < 0 ? null : foot.length + items.length - 1 - i;
+                  },
+                  itemBuilder: (context, i) {
+                    if (i < foot.length) return foot[foot.length - 1 - i];
+                    i -= foot.length;
+                    if (i < items.length) {
+                      final item = items[items.length - 1 - i];
+                      final at = items.length - 1 - i;
+                      return _Item(
+                        item,
+                        key: ValueKey(item.id),
+                        onOpenUrl: widget.onOpenUrl,
+                        follows: at > 0 && items[at - 1] is ChatCommand,
+                        followed: at < items.length - 1 && items[at + 1] is ChatCommand,
+                      );
+                    }
+                    if (!feed.hasEarlier) return const SizedBox.shrink();
+                    return Center(
+                      child: TextButton(
+                        onPressed: feed.loadingEarlier ? null : feed.loadEarlier,
+                        child: Text(feed.loadingEarlier ? 'Loading…' : 'Load earlier messages'),
+                      ),
+                    );
+                  },
+                ),
+              );
   }
 
   Widget _notice(BuildContext context, IconData icon, String title, String text) => Center(
@@ -197,26 +212,50 @@ class _ChatViewState extends State<ChatView> {
       );
 
   Widget _working(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 12),
         child: Row(children: [
-          const StatusGlyph('working', size: 14),
-          const SizedBox(width: 10),
-          Text('Working…', style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
+          const StatusGlyph('working', size: 20),
+          const SizedBox(width: 12),
+          Text('Working…',
+              style: Theme.of(context)
+                  .textTheme
+                  .bodyMedium
+                  ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant)),
         ]),
       );
 
   Widget _needsYou(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Card(
+    return Card.filled(
       color: scheme.errorContainer,
       margin: const EdgeInsets.symmetric(vertical: 8),
-      child: ListTile(
-        textColor: scheme.onErrorContainer,
-        iconColor: scheme.onErrorContainer,
-        leading: const Icon(Icons.front_hand_outlined),
-        title: const Text('Claude needs you'),
-        subtitle: const Text('It is asking something in its terminal.'),
-        trailing: FilledButton(onPressed: widget.onTerminal, child: const Text('Answer')),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              Icon(Icons.front_hand_outlined, color: scheme.onErrorContainer),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Text('Claude needs you',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(color: scheme.onErrorContainer)),
+              ),
+            ]),
+            const SizedBox(height: 8),
+            Text('It is asking something in its terminal.',
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: scheme.onErrorContainer)),
+            const SizedBox(height: 16),
+            Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: scheme.error, foregroundColor: scheme.onError),
+                onPressed: widget.onTerminal,
+                child: const Text('Answer'),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -231,7 +270,8 @@ class _ChatViewState extends State<ChatView> {
         if (trouble == null)
           Text('Sending…', style: Theme.of(context).textTheme.bodySmall)
         else ...[
-          Text(trouble, textAlign: TextAlign.end, style: TextStyle(color: scheme.error)),
+          Text(trouble,
+              textAlign: TextAlign.end, style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: scheme.error)),
           Wrap(children: [
             TextButton(onPressed: widget.onTerminal, child: const Text('Terminal')),
             if (p.error != null)
@@ -287,11 +327,16 @@ class _Bubble extends StatelessWidget {
       alignment: Alignment.centerRight,
       child: Container(
         constraints: BoxConstraints(maxWidth: (MediaQuery.sizeOf(context).width * 0.8).clamp(0, 560)),
-        margin: const EdgeInsets.only(top: 12, bottom: 4),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        decoration: BoxDecoration(color: scheme.secondaryContainer, borderRadius: BorderRadius.circular(20)),
+        margin: const EdgeInsets.only(top: 16, bottom: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
+          color: scheme.primaryContainer,
+          // M3's extra-large shape, with the corner it's said from squared.
+          borderRadius: const BorderRadius.all(Radius.circular(24)).copyWith(bottomRight: const Radius.circular(4)),
+        ),
         child: DefaultTextStyle.merge(
-          style: TextStyle(color: scheme.onSecondaryContainer),
+          // As large as the replies.
+          style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: scheme.onPrimaryContainer),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -335,8 +380,11 @@ class _LongState extends State<_Long> {
 }
 
 class _Item extends StatelessWidget {
-  const _Item(this.item, {super.key, required this.onOpenUrl});
+  const _Item(this.item, {super.key, required this.onOpenUrl, this.follows = false, this.followed = false});
   final ChatItem item;
+
+  /// Whether a command is right before it, and right after.
+  final bool follows, followed;
   final void Function(String url) onOpenUrl;
 
   @override
@@ -354,7 +402,7 @@ class _Item extends StatelessWidget {
       case ChatMessage(:final text):
         return Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: ChatMarkdown(text, onOpenUrl: onOpenUrl));
       case final ChatCommand command:
-        return _Command(command);
+        return _Command(command, follows: follows, followed: followed);
       case final ChatNote note:
         return _Note(note, onOpenUrl: onOpenUrl);
     }
@@ -378,20 +426,96 @@ class ChatMarkdown extends StatelessWidget {
         [md.StrikethroughSyntax(), md.AutolinkExtensionSyntax()],
       ),
       softLineBreak: true,
+      builders: {'pre': _CodeBlock()},
       onTapLink: (_, href, __) {
         if (href != null && RegExp(r'^https?://', caseSensitive: false).hasMatch(href)) onOpenUrl(href);
       },
       imageBuilder: (uri, _, alt) => Text('[${alt == null || alt.isEmpty ? 'image' : alt}: $uri]'),
       styleSheet: MarkdownStyleSheet.fromTheme(theme).copyWith(
         p: theme.textTheme.bodyLarge,
+        listBullet: theme.textTheme.bodyLarge,
+        h1: theme.textTheme.headlineSmall,
+        h2: theme.textTheme.titleLarge,
+        h3: theme.textTheme.titleMedium,
+        h4: theme.textTheme.titleSmall,
+        a: TextStyle(color: scheme.primary, decoration: TextDecoration.underline, decorationColor: scheme.primary),
+        blockSpacing: 12,
+        tableHead: theme.textTheme.titleSmall,
+        tableBody: theme.textTheme.bodyMedium,
+        tableBorder: TableBorder.all(color: scheme.outlineVariant, borderRadius: BorderRadius.circular(12)),
+        tableCellsPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         code: TextStyle(fontFamily: _mono, fontSize: 13, color: scheme.onSurface, backgroundColor: scheme.surfaceContainerHighest),
-        codeblockDecoration: BoxDecoration(color: scheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(12)),
-        codeblockPadding: const EdgeInsets.all(12),
+        codeblockDecoration: BoxDecoration(color: scheme.surfaceContainer, borderRadius: BorderRadius.circular(12)),
+        codeblockPadding: EdgeInsets.zero,
         blockquoteDecoration: BoxDecoration(border: Border(left: BorderSide(color: scheme.outlineVariant, width: 3))),
         tableColumnWidth: const IntrinsicColumnWidth(),
       ),
     );
   }
+}
+
+/// A block of code: its language and a Copy over it, and long lines slide sideways.
+class _CodeBlock extends MarkdownElementBuilder {
+  @override
+  Widget? visitElementAfterWithContext(
+      BuildContext context, md.Element element, TextStyle? preferredStyle, TextStyle? parentStyle) {
+    final code = element.textContent.trimRight();
+    final inner = element.children?.firstOrNull;
+    final language = inner is md.Element ? (inner.attributes['class'] ?? '').replaceFirst('language-', '') : '';
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 16, right: 4),
+          child: Row(children: [
+            Expanded(
+              child: Text(language.isEmpty ? 'Code' : language,
+                  style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+            ),
+            _Copy(code),
+          ]),
+        ),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Text(code, style: TextStyle(fontFamily: _mono, fontSize: 13, height: 1.4, color: theme.colorScheme.onSurface)),
+        ),
+      ],
+    );
+  }
+}
+
+/// Copies [text], turning into a tick for a moment.
+class _Copy extends StatefulWidget {
+  const _Copy(this.text);
+  final String text;
+
+  @override
+  State<_Copy> createState() => _CopyState();
+}
+
+class _CopyState extends State<_Copy> {
+  Timer? _done;
+
+  @override
+  void dispose() {
+    _done?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+        tooltip: 'Copy',
+        iconSize: 20,
+        icon: Icon(_done == null ? Icons.content_copy : Icons.check),
+        onPressed: () {
+          Clipboard.setData(ClipboardData(text: widget.text));
+          _done?.cancel();
+          setState(() => _done = Timer(const Duration(seconds: 2), () => setState(() => _done = null)));
+        },
+      );
 }
 
 /// HTML at the start of a line, as written: the widget leaves out whole blocks of it otherwise.
@@ -417,8 +541,9 @@ class _HtmlAsText extends md.BlockSyntax {
 
 /// A command the agent ran: a line, and all of it and what it wrote once tapped.
 class _Command extends StatefulWidget {
-  const _Command(this.command);
+  const _Command(this.command, {required this.follows, required this.followed});
   final ChatCommand command;
+  final bool follows, followed;
 
   @override
   State<_Command> createState() => _CommandState();
@@ -436,12 +561,25 @@ class _CommandState extends State<_Command> with AutomaticKeepAliveClientMixin {
     final c = widget.command;
     final scheme = Theme.of(context).colorScheme;
     final shell = c.name == 'Bash';
-    const mono = TextStyle(fontFamily: _mono, fontSize: 12.5);
+    const mono = TextStyle(fontFamily: _mono, fontSize: 13);
+    final theme = Theme.of(context);
+    // Commands in a row are one group: rounded outside, nearly square where they meet.
+    const outer = Radius.circular(16), inner = Radius.circular(4);
+    // What it's for, when the agent said, over the command itself.
+    final title = switch (c.input['description']) {
+      final String s when shell && s.trim().isNotEmpty => s.trim(),
+      _ => c.byUser ? 'You ran' : shell ? 'Command' : c.name,
+    };
+    final (status, color, label) = !c.done
+        ? (Icons.more_horiz, scheme.onSurfaceVariant, 'No result yet')
+        : c.failed
+            ? (Icons.error_outline, scheme.error, 'Failed')
+            : (Icons.check, scheme.onSurfaceVariant, 'Done');
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
+      padding: EdgeInsets.only(top: widget.follows ? 1 : 8, bottom: widget.followed ? 1 : 8),
       child: Material(
-        color: scheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(12),
+        color: scheme.surfaceContainer,
+        borderRadius: BorderRadius.vertical(top: widget.follows ? inner : outer, bottom: widget.followed ? inner : outer),
         clipBehavior: Clip.antiAlias,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -452,30 +590,45 @@ class _CommandState extends State<_Command> with AutomaticKeepAliveClientMixin {
                 updateKeepAlive();
               }),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
                 child: Row(children: [
                   Icon(
-                    !c.done ? Icons.more_horiz : c.failed ? Icons.close : Icons.check,
-                    size: 16,
-                    color: c.failed ? scheme.error : scheme.onSurfaceVariant,
-                    semanticLabel: !c.done ? 'No result yet' : c.failed ? 'Failed' : 'Done',
+                    switch (c.name) {
+                      'Bash' => Icons.terminal,
+                      'Edit' || 'MultiEdit' || 'Write' || 'NotebookEdit' => Icons.edit_outlined,
+                      'Read' => Icons.description_outlined,
+                      'Grep' || 'Glob' || 'WebSearch' || 'ToolSearch' => Icons.search,
+                      'WebFetch' => Icons.public,
+                      'Agent' || 'Task' => Icons.smart_toy_outlined,
+                      _ => Icons.build_outlined,
+                    },
+                    color: scheme.onSurfaceVariant,
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 16),
                   Expanded(
-                    child: Text(
-                      shell ? '${c.byUser ? '!' : r'$'} ${c.summary}' : '${c.name} ${c.summary}'.trim(),
-                      maxLines: _open ? 1 : 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: mono,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodyLarge),
+                        if (c.summary.isNotEmpty)
+                          Text(
+                            shell ? '${c.byUser ? '!' : r'$'} ${c.summary}' : c.summary,
+                            maxLines: _open ? 1 : 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: mono.copyWith(color: scheme.onSurfaceVariant),
+                          ),
+                      ],
                     ),
                   ),
-                  Icon(_open ? Icons.expand_less : Icons.expand_more, size: 18, color: scheme.onSurfaceVariant),
+                  const SizedBox(width: 12),
+                  Icon(status, size: 20, color: color, semanticLabel: label),
+                  Icon(_open ? Icons.expand_less : Icons.expand_more, color: scheme.onSurfaceVariant),
                 ]),
               ),
             ),
             if (_open)
               Padding(
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -490,12 +643,7 @@ class _CommandState extends State<_Command> with AutomaticKeepAliveClientMixin {
                       _Long(c.output!.trimRight(), style: mono.copyWith(color: c.failed ? scheme.error : null)),
                     Align(
                       alignment: Alignment.centerRight,
-                      child: IconButton(
-                        tooltip: 'Copy',
-                        icon: const Icon(Icons.content_copy, size: 18),
-                        onPressed: () => Clipboard.setData(ClipboardData(
-                            text: [shell ? c.summary : '${c.name} ${c.summary}', c.output ?? ''].join('\n').trim())),
-                      ),
+                      child: _Copy([shell ? c.summary : '${c.name} ${c.summary}', c.output ?? ''].join('\n').trim()),
                     ),
                   ],
                 ),
@@ -549,11 +697,15 @@ class _NoteState extends State<_Note> with AutomaticKeepAliveClientMixin {
     final more = note.body.isNotEmpty || note.items.isNotEmpty;
     final bad = note.kind == NoteKind.error || note.kind == NoteKind.unsupported;
     final color = bad ? scheme.error : scheme.onSurfaceVariant;
+    // A break in the conversation is a labelled divider.
+    final rule = note.kind == NoteKind.compacted
+        ? const Expanded(child: Divider(indent: 12))
+        : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         InkWell(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(12),
           onTap: more
               ? () => setState(() {
                     _open = !_open;
@@ -561,7 +713,7 @@ class _NoteState extends State<_Note> with AutomaticKeepAliveClientMixin {
                   })
               : null,
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 12),
             child: Row(children: [
               Icon(
                 switch (note.kind) {
@@ -573,25 +725,28 @@ class _NoteState extends State<_Note> with AutomaticKeepAliveClientMixin {
                   NoteKind.rewound => Icons.history,
                   NoteKind.unsupported => Icons.help_outline,
                 },
-                size: 16,
+                size: 20,
                 color: color,
               ),
-              const SizedBox(width: 8),
-              Expanded(
+              const SizedBox(width: 12),
+              Flexible(
+                flex: rule == null ? 1 : 0,
+                fit: rule == null ? FlexFit.tight : FlexFit.loose,
                 child: Text(
                   note.kind == NoteKind.rewound
                       ? 'Rewound: ${note.items.length} ${note.items.length == 1 ? 'entry' : 'entries'} left behind'
                       : note.title,
-                  style: TextStyle(color: color),
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: color),
                 ),
               ),
-              if (more) Icon(_open ? Icons.expand_less : Icons.expand_more, size: 18, color: color),
+              if (rule != null) rule,
+              if (more) Icon(_open ? Icons.expand_less : Icons.expand_more, color: color),
             ]),
           ),
         ),
         if (_open && note.body.isNotEmpty)
           Padding(
-            padding: const EdgeInsets.only(left: 24, bottom: 8),
+            padding: const EdgeInsets.only(left: 36, bottom: 12),
             child: _Long(note.body, style: TextStyle(color: scheme.onSurfaceVariant)),
           ),
         if (_open && note.items.isNotEmpty)
@@ -601,7 +756,15 @@ class _NoteState extends State<_Note> with AutomaticKeepAliveClientMixin {
             decoration: BoxDecoration(border: Border(left: BorderSide(color: scheme.outlineVariant, width: 2))),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [for (final i in note.items) _Item(i, onOpenUrl: widget.onOpenUrl)],
+              children: [
+                for (final (at, i) in note.items.indexed)
+                  _Item(
+                    i,
+                    onOpenUrl: widget.onOpenUrl,
+                    follows: at > 0 && note.items[at - 1] is ChatCommand,
+                    followed: at < note.items.length - 1 && note.items[at + 1] is ChatCommand,
+                  ),
+              ],
             ),
           ),
       ],

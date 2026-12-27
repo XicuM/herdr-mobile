@@ -34,7 +34,7 @@
 - ⚡ **The real terminal**: each agent's terminal is streamed from herdr-core with its history, so scrolling back
   is instant. Its tabs, and the panes of a split, sit under the top bar as chips. Tap a link to open it, a file
   path to read the file at that line, or a terminal's address (`t7`) to go there. Pinch to zoom.
-- 🗨️ **Or a chat**: show a Claude Code agent as a conversation, your messages in bubbles and its replies and every
+- 🗨️ **Or a chat**: Claude Code agents open as a conversation (or in the terminal: pick in Settings), your messages in bubbles and its replies and every
   command it ran below them, each opening to its full output. Its terminal is one tap away.
 - ⌨️ **Two ways to type**: a message box with autocorrect and voice, sent as one paste plus Enter, with a draft
   per terminal, your sent messages and recent slash commands one tap away, and pictures picked, pasted or
