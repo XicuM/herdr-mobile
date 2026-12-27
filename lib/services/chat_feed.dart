@@ -1,0 +1,316 @@
+import 'dart:async';
+import 'package:flutter/foundation.dart';
+import '../models/transcript.dart';
+
+/// What a command run on the agent's machine wrote; [truncated] when it wrote more than herdr-core keeps.
+typedef ExecResult = ({int code, String out, String err, bool truncated});
+
+enum ChatState { loading, ready, empty, unavailable }
+
+/// A message sent from the chat, until the transcript shows the agent has it.
+class PendingMessage {
+  PendingMessage(this.text, this._known) : at = DateTime.now();
+  final String text;
+  final DateTime at;
+
+  /// The person's messages already there, which can't be this one.
+  final Set<String> _known;
+
+  /// Why it wasn't sent, if it wasn't.
+  String? error;
+
+  /// Long enough that it should have shown up.
+  bool get late => DateTime.now().difference(at) > const Duration(seconds: 12);
+}
+
+/// Follows the transcript of the Claude Code running as [pid] on a machine, through [exec].
+///
+/// Every read names the session anew, as `/clear` and `/resume` change it, and checks itself: a count of the
+/// lines sent, and a checksum of the last line already here, so a transcript that was rewritten, or a read cut
+/// short, is read again whole rather than shown wrong.
+class ChatFeed extends ChangeNotifier {
+  ChatFeed({required this.pid, required this.exec});
+
+  final int? Function() pid;
+  final Future<ExecResult> Function(List<String> argv) exec;
+
+  static const pageLines = 250;
+  static const period = Duration(seconds: 2);
+
+  ChatState state = ChatState.loading;
+
+  /// Why there's no chat, while [state] is unavailable.
+  String reason = '';
+  List<ChatItem> items = const [];
+  final pending = <PendingMessage>[];
+
+  /// The last reads failed: what's shown may be behind.
+  bool stale = false;
+  bool loadingEarlier = false;
+  bool get hasEarlier => _first > 1;
+
+  String _session = '';
+  final _lines = <String>[];
+  int _first = 1; // the first line loaded, from 1
+  int _last = 0;
+  String _sum = '';
+  int _page = pageLines;
+  int _failures = 0;
+  bool _busy = false, _disposed = false, _again = false;
+  Timer? _timer;
+
+  bool get running => _timer != null;
+
+  void start() {
+    if (_timer != null || _disposed) return;
+    _timer = Timer.periodic(period, (_) => poll());
+    poll();
+  }
+
+  void stop() {
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    stop();
+    super.dispose();
+  }
+
+  /// Reads what's new. One at a time: a read asked for meanwhile follows.
+  Future<void> poll() async {
+    if (_busy) {
+      _again = true;
+      return;
+    }
+    _busy = true;
+    try {
+      do {
+        _again = false;
+        await _poll();
+      } while (_again && !_disposed);
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Future<void> _poll() async {
+    final p = pid();
+    if (p == null) return _unavailable("This agent's process isn't known yet.");
+    try {
+      final r = await _fetch(['$p', _session, '$_last', _sum.isEmpty ? '-' : _sum, '$_page', '0']);
+      if (_disposed) return;
+      if (r == null) return; // said why
+      final wasStale = stale;
+      _failures = 0;
+      stale = false;
+      final changed = r.reset || r.lines.isNotEmpty || state != ChatState.ready;
+      if (r.reset) {
+        _lines.clear();
+        _first = r.first;
+      }
+      _session = r.session;
+      _lines.addAll(r.lines);
+      _last = r.last;
+      _sum = r.sum;
+      if (changed) {
+        _parse();
+      } else if (wasStale || pending.isNotEmpty) {
+        notifyListeners();
+      }
+    } catch (e) {
+      _failed(e);
+    }
+  }
+
+  /// Loads the page before what's loaded.
+  Future<void> loadEarlier() async {
+    if (_busy || !hasEarlier || loadingEarlier) return;
+    final p = pid();
+    if (p == null) return;
+    _busy = loadingEarlier = true;
+    notifyListeners();
+    try {
+      final before = _first;
+      final r = await _fetch(['$p', _session, '$_last', _sum, '$_page', '$before']);
+      if (_disposed) return;
+      // The session changed meanwhile: the next poll starts it over.
+      if (r != null && r.session == _session && !r.reset && r.last == before - 1) {
+        _lines.insertAll(0, r.lines);
+        _first = r.first;
+        loadingEarlier = false;
+        _parse();
+      }
+    } catch (e) {
+      if (!_disposed) _failed(e);
+    } finally {
+      _busy = false;
+      if (!_disposed) {
+        loadingEarlier = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  void _parse() {
+    items = parseTranscript(_lines);
+    state = items.isEmpty && !hasEarlier ? ChatState.empty : ChatState.ready;
+    _settle();
+    notifyListeners();
+  }
+
+  void _failed(Object e) {
+    debugPrint('Reading the transcript failed: $e');
+    _failures++;
+    if (state == ChatState.loading && _failures >= 3) return _unavailable('The transcript could not be read: $e');
+    if (_failures >= 2 && !stale) {
+      stale = true;
+      notifyListeners();
+    }
+  }
+
+  void _unavailable(String why) {
+    if (state == ChatState.unavailable && reason == why) return;
+    state = ChatState.unavailable;
+    reason = why;
+    _forget();
+    notifyListeners();
+  }
+
+  void _forget() {
+    _session = _sum = '';
+    _last = 0;
+    _first = 1;
+    _lines.clear();
+    items = const [];
+  }
+
+  static String _words(String s) => s.replaceAll(RegExp(r'\s+'), ' ').trim();
+
+  Set<String> _mine() => {for (final i in items) if (i is ChatMessage && i.mine) i.id};
+
+  /// Shows [text] as on its way; the caller sends it and sets its error if that fails.
+  PendingMessage sending(String text) {
+    final p = PendingMessage(text, {..._mine()});
+    pending.add(p);
+    notifyListeners();
+    return p;
+  }
+
+  void failed(PendingMessage p, String why) {
+    p.error = why;
+    if (!_disposed) notifyListeners();
+  }
+
+  void discard(PendingMessage p) {
+    pending.remove(p);
+    notifyListeners();
+  }
+
+  /// Lets go of each pending message the transcript now has, one for one.
+  void _settle() {
+    final taken = <String>{};
+    pending.removeWhere((p) {
+      if (p.error != null) return false;
+      final text = _words(p.text);
+      for (final i in items) {
+        if (i is ChatMessage && i.mine && !p._known.contains(i.id) && !taken.contains(i.id) && _words(i.text).contains(text)) {
+          taken.add(i.id);
+          for (final other in pending) {
+            other._known.add(i.id);
+          }
+          return true;
+        }
+      }
+      return false;
+    });
+  }
+
+  /// Runs [script] and checks what came; null when there's no transcript, having set [state].
+  Future<({String session, int first, int last, String sum, bool reset, List<String> lines})?> _fetch(List<String> args) async {
+    final r = await exec(['sh', '-c', script, 'sh', ...args]);
+    if (_disposed) return null;
+    if (r.truncated) {
+      // Too much for one answer: smaller pages, and what was asked for is asked again.
+      if (_page <= 10) throw 'its entries are too large';
+      _page = _page ~/ 4 < 10 ? 10 : _page ~/ 4;
+      if (args[5] == '0') _forget();
+      throw 'more than fits in one read';
+    }
+    final nl = r.out.indexOf('\n');
+    final head = (nl < 0 ? r.out : r.out.substring(0, nl)).split(' ');
+    if (head.first == 'none') {
+      switch (head.elementAtOrNull(1)) {
+        case 'session':
+          _unavailable("Claude Code's session wasn't found on that computer.");
+        case 'transcript':
+          _forget();
+          if (state != ChatState.empty) {
+            state = ChatState.empty;
+            notifyListeners();
+          }
+          _failures = 0;
+          stale = false;
+      }
+      return null;
+    }
+    if (head.first != 'chat' || head.length != 6) {
+      throw r.err.trim().isEmpty ? 'unexpected answer (exit ${r.code})' : r.err.trim();
+    }
+    final first = int.parse(head[2]), last = int.parse(head[3]);
+    final body = nl < 0 ? '' : r.out.substring(nl + 1);
+    final lines = body.isEmpty ? <String>[] : (body.endsWith('\n') ? body.substring(0, body.length - 1) : body).split('\n');
+    final want = last < first ? 0 : last - first + 1;
+    if (lines.length != want) throw 'got ${lines.length} lines of $want';
+    return (session: head[1], first: first, last: last, sum: head[4], reset: head[5] == 'reset', lines: lines);
+  }
+
+  /// Arguments: Claude's process, the session and last line already here and that line's checksum, how many
+  /// lines a page is, and the line to read the page before (0: read what's new).
+  ///
+  /// Answers `none session|transcript`, or `chat <session> <first> <last> <checksum> reset|more` and the lines.
+  /// Only whole lines count (`wc -l`), so one being written waits. Pictures, signatures and copies of
+  /// API requests are left out: they are most of the bytes, and aren't shown.
+  static const script = r'''
+export LC_ALL=C
+pid=$1 have=$2 at=$3 sum=$4 page=$5 before=$6
+d=
+[ -r "/proc/$pid/environ" ] && d=$(tr '\0' '\n' <"/proc/$pid/environ" | sed -n 's/^CLAUDE_CONFIG_DIR=//p' | head -n 1)
+[ -n "$d" ] || d=$HOME/.claude
+s=$d/sessions/$pid.json
+if [ ! -f "$s" ]; then
+  s=
+  for x in "$d"/sessions/*.json; do
+    p=${x##*/}; p=${p%.json}
+    [ "$(ps -o pgid= -p "$p" 2>/dev/null | tr -d ' ')" = "$pid" ] && s=$x && break
+  done
+fi
+[ -n "$s" ] || { echo "none session"; exit 0; }
+id=$(sed -n 's/.*"sessionId" *: *"\([A-Za-z0-9-]*\)".*/\1/p' "$s" | head -n 1)
+[ -n "$id" ] || { echo "none session"; exit 0; }
+f=
+for x in "$d"/projects/*/"$id.jsonl"; do
+  [ -f "$x" ] && { [ -z "$f" ] || [ "$x" -nt "$f" ]; } && f=$x
+done
+[ -n "$f" ] || { echo "none transcript"; exit 0; }
+sumof() { sed -n "$1{p;q;}" "$f" | cksum | tr ' ' '-'; }
+total=$(wc -l <"$f" | tr -d ' ')
+[ "$total" -gt 0 ] || { echo "none transcript"; exit 0; }
+how=reset
+if [ "$id" = "$have" ] && [ "$at" -gt 0 ] && [ "$at" -le "$total" ] && [ "$(sumof "$at")" = "$sum" ]; then how=more; fi
+if [ "$how" = more ] && [ "$before" -gt 0 ]; then
+  last=$((before - 1)) first=$((before - page))
+elif [ "$how" = more ]; then
+  last=$total first=$((at + 1))
+else
+  last=$total first=$((total - page + 1))
+fi
+[ "$first" -ge 1 ] || first=1
+if [ "$how" = more ] && [ "$last" -eq "$at" ]; then check=$sum; else check=$(sumof "$last"); fi
+echo "chat $id $first $last $check $how"
+[ "$first" -le "$last" ] || exit 0
+sed -n "$first,${last}p;${last}q" "$f" | sed -E 's/^\{"type":"api-request.*/{}/; s/"(data|base64|signature)":"[A-Za-z0-9+\/=]{200,}"/"\1":""/g'
+''';
+}

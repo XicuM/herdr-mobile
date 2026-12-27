@@ -1,0 +1,385 @@
+import 'dart:convert';
+
+/// One thing the chat shows, in the order it happened.
+sealed class ChatItem {
+  ChatItem(this.id, this.time);
+
+  /// Unique and stable across rebuilds: the entry's uuid and the block's place in it, or a tool call's id.
+  final String id;
+  final DateTime? time;
+}
+
+/// Something said: by the person ([mine], in a bubble) or by the agent (Markdown on the background).
+class ChatMessage extends ChatItem {
+  ChatMessage(super.id, super.time, this.text, {required this.mine, this.images = 0, this.queued = false});
+  final String text;
+  final bool mine;
+
+  /// Pictures sent with it, which aren't downloaded.
+  final int images;
+
+  /// Typed while the agent worked, and not read by it yet.
+  final bool queued;
+}
+
+/// A tool call and, once it's in, its result.
+class ChatCommand extends ChatItem {
+  ChatCommand(super.id, super.time, this.name, this.input, {this.byUser = false});
+  final String name;
+  final Map input;
+
+  /// Run by the person with `!`, not by the agent.
+  final bool byUser;
+  String? output;
+  bool failed = false;
+  int images = 0;
+  bool get done => output != null;
+
+  /// What it does, in a line: the command, the file, the query…
+  String get summary {
+    for (final key in const ['command', 'file_path', 'notebook_path', 'pattern', 'query', 'url', 'skill', 'description', 'path', 'prompt']) {
+      if (input[key] case final String s when s.trim().isNotEmpty) return s.trim();
+    }
+    return input.isEmpty ? '' : jsonEncode(input);
+  }
+}
+
+enum NoteKind { info, error, compacted, thinking, event, rewound, unsupported }
+
+/// Anything else: a divider or a small line, with [body] behind a tap.
+class ChatNote extends ChatItem {
+  ChatNote(super.id, super.time, this.kind, this.title, [this.body = '', this.items = const []]);
+  final NoteKind kind;
+  final String title;
+  final String body;
+
+  /// The conversation a rewind left behind.
+  final List<ChatItem> items;
+}
+
+/// Reads Claude Code's transcript (`~/.claude/projects/*/<session>.jsonl`) into [ChatItem]s.
+///
+/// The format is Claude Code's own and undocumented, so the rule is that nothing said or run is ever dropped
+/// silently: an entry or block with content this doesn't know becomes a [NoteKind.unsupported] note.
+///
+/// Entries form a tree by `parentUuid`. Parallel tool calls fork it, each result hanging from its own call, so
+/// the branch the last entry is on isn't the whole conversation: what's off it was rewound only where another
+/// prompt, or another reply, took its place.
+List<ChatItem> parseTranscript(Iterable<String> lines) {
+  final entries = <Map>[];
+  final byId = <String, Map>{};
+  final out = <ChatItem>[];
+  var n = 0;
+  for (final line in lines) {
+    n++;
+    if (line.trim().isEmpty) continue;
+    Object? e;
+    try {
+      e = jsonDecode(line);
+    } on FormatException {
+      e = null;
+    }
+    if (e is! Map) {
+      e = {'type': 'unreadable', 'line': line};
+    }
+    final id = e['uuid'];
+    if (id is String) {
+      if (byId.containsKey(id)) continue; // repeated by a resume
+      byId[id] = e;
+    }
+    e['#'] = (id is String) ? id : 'line$n';
+    entries.add(e);
+  }
+
+  Object? parentOf(Map e) => e['parentUuid'] ?? e['logicalParentUuid'];
+  Object? messageId(Map e) {
+    final message = e['message'];
+    return e['type'] == 'assistant' && message is Map ? message['id'] : null;
+  }
+
+  final live = <String>{};
+  final liveMessages = <Object>{};
+  Map? at = entries.where((e) => e['uuid'] is String && e['isSidechain'] != true).lastOrNull;
+  while (at != null && live.add(at['uuid'])) {
+    if (messageId(at) case final id?) liveMessages.add(id);
+    at = byId[parentOf(at)];
+  }
+
+  // Whether an entry was rewound, worked out from its parent's so each is looked at once.
+  final gone = <String, bool>{};
+  bool rewound(Map e) {
+    final path = <Map>[];
+    Map? x = e;
+    var result = false;
+    while (x != null) {
+      final id = x['uuid'];
+      if (id is! String || live.contains(id)) break;
+      if (gone[id] case final known?) {
+        result = known;
+        break;
+      }
+      if (path.contains(x)) break;
+      path.add(x);
+      x = byId[parentOf(x)];
+    }
+    // From the fork down. One whose parent isn't loaded can't be judged: it shows.
+    for (final p in path.reversed) {
+      final parent = byId[parentOf(p)];
+      if (!result && parent != null && live.contains(parent['uuid'])) {
+        result = switch (p['type']) {
+          'assistant' => !liveMessages.contains(messageId(p)),
+          'user' => p['isMeta'] != true && !_isResult(p),
+          _ => false,
+        };
+      }
+      gone[p['uuid']] = result;
+    }
+    return result;
+  }
+
+  final calls = <String, ChatCommand>{};
+  final shells = <String, ChatCommand>{};
+  final queue = <(String, DateTime?, String)>[];
+  List<ChatItem>? branch;
+
+  for (final e in entries) {
+    if (e['isSidechain'] == true) continue; // a sub-agent's own talk; its call shows what it answered
+    if (e['type'] == 'queue-operation') {
+      _queue(queue, e);
+      continue;
+    }
+    final items = _read(e, calls, shells);
+    if (items.isEmpty) continue;
+    if (e['uuid'] is String && rewound(e)) {
+      if (branch == null) {
+        branch = [];
+        out.add(ChatNote('rewound:${e['#']}', _time(e), NoteKind.rewound, 'Rewound', '', branch));
+      }
+      branch.addAll(items);
+    } else {
+      branch = null;
+      out.addAll(items);
+    }
+  }
+  for (final (id, time, text) in queue) {
+    out.add(ChatMessage(id, time, text, mine: true, queued: true));
+  }
+  return out;
+}
+
+/// Messages waiting for the agent: each leaves when it's read, and is then an entry of its own.
+void _queue(List<(String, DateTime?, String)> queue, Map e) {
+  final text = e['content'];
+  switch (e['operation']) {
+    case 'enqueue':
+      // One without words holds its place, so a dequeue takes the right one.
+      queue.add(('queued:${e['#']}:${e['timestamp']}', _time(e), text is String ? text : ''));
+    case 'dequeue':
+      if (queue.isNotEmpty) queue.removeAt(0);
+    case 'remove':
+      final i = queue.indexWhere((q) => q.$3 == text);
+      if (i >= 0) {
+        queue.removeAt(i);
+      } else if (text == null && queue.isNotEmpty) {
+        queue.removeAt(0);
+      }
+    default: // popAll: back in the prompt to edit
+      queue.clear();
+  }
+}
+
+DateTime? _time(Map e) => DateTime.tryParse('${e['timestamp']}')?.toLocal();
+
+bool _isResult(Map e) {
+  final message = e['message'];
+  final c = message is Map ? message['content'] : null;
+  return c is List && c.any((b) => b is Map && b['type'] == 'tool_result');
+}
+
+final _ansi = RegExp(r'\x1b\[[0-9;:?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)');
+
+String? _tag(String text, String name) =>
+    RegExp('<$name>(.*)</$name>', dotAll: true).firstMatch(text)?.group(1)?.replaceAll(_ansi, '').trim();
+
+ChatNote _unsupported(String id, DateTime? time, String what, Object? body) => ChatNote(id, time,
+    NoteKind.unsupported, "Can't show this here: $what", body is String ? body : const JsonEncoder.withIndent('  ').convert(body));
+
+List<ChatItem> _read(Map e, Map<String, ChatCommand> calls, Map<String, ChatCommand> shells) {
+  final id = e['#'] as String, time = _time(e);
+  try {
+    switch (e['type']) {
+      case 'assistant':
+        return _assistant(e, id, time, calls);
+      case 'user':
+        return _user(e, id, time, calls, shells);
+      case 'system':
+        final content = e['content'];
+        if (e['subtype'] == 'compact_boundary') return [ChatNote(id, time, NoteKind.compacted, 'Conversation compacted')];
+        if (content is! String || content.trim().isEmpty) {
+          return [if (e['error'] != null) ChatNote(id, time, NoteKind.error, 'Error', '${e['error']}')];
+        }
+        if (_command(id, time, content) case final item?) return [item];
+        return [ChatNote(id, time, e['level'] == 'error' ? NoteKind.error : NoteKind.info, content.replaceAll(_ansi, '').trim())];
+      case 'attachment':
+        final a = e['attachment'];
+        if (a is! Map || a['type'] != 'queued_command') return const []; // context for the model
+        final human = a['isMeta'] != true &&
+            a['commandMode'] != 'task-notification' &&
+            ((a['origin'] as Map?)?['kind'] ?? 'human') == 'human';
+        final (text, images, rest) = _content(a['prompt'], id, time);
+        return [
+          if (!human)
+            _event(id, time, text)
+          else if (text.isNotEmpty || images > 0)
+            _command(id, time, text) ?? ChatMessage(id, time, text, mine: true, images: images),
+          ...rest,
+        ];
+      case 'unreadable':
+        return [_unsupported(id, time, 'a line that could not be read', '${e['line']}')];
+      default:
+        // Bookkeeping (modes, titles, copies of the API's requests) has no message or no place in the
+        // conversation's tree; anything with both is shown.
+        return [if (e['message'] != null && e['uuid'] != null) _unsupported(id, time, 'a "${e['type']}" entry', e['message'])];
+    }
+  } catch (error) {
+    // Not shaped as expected: a field changed type.
+    return [_unsupported(id, time, 'a "${e['type']}" entry', {...e}..remove('#'))];
+  }
+}
+
+List<ChatItem> _assistant(Map e, String id, DateTime? time, Map<String, ChatCommand> calls) {
+  final content = (e['message'] as Map)['content'];
+  final blocks = content is String ? [{'type': 'text', 'text': content}] : content as List;
+  final out = <ChatItem>[];
+  for (final (i, b) in blocks.indexed) {
+    final at = '$id:$i';
+    switch (b['type']) {
+      case 'text':
+        final text = b['text'] as String;
+        if (text.trim().isEmpty) break;
+        out.add(e['isApiErrorMessage'] == true
+            ? ChatNote(at, time, NoteKind.error, text)
+            : ChatMessage(at, time, text, mine: false));
+      case 'thinking':
+        final text = b['thinking'];
+        if (text is String && text.trim().isNotEmpty) out.add(ChatNote(at, time, NoteKind.thinking, 'Thought', text));
+      case 'redacted_thinking':
+        break; // encrypted: there's nothing to show
+      case 'tool_use' || 'server_tool_use' || 'mcp_tool_use':
+        final call = ChatCommand(b['id'] as String, time, b['name'] as String, b['input'] as Map? ?? const {});
+        // Its result may be in already, when it's from before what's loaded.
+        if (calls.containsKey(call.id)) break;
+        calls[call.id] = call;
+        out.add(call);
+      case final String type when type.endsWith('_tool_result') && calls[b['tool_use_id']] != null:
+        _result(calls[b['tool_use_id']]!, b);
+      default:
+        out.add(_unsupported(at, time, 'a "${b['type']}" block', b));
+    }
+  }
+  return out;
+}
+
+List<ChatItem> _user(Map e, String id, DateTime? time, Map<String, ChatCommand> calls, Map<String, ChatCommand> shells) {
+  final content = (e['message'] as Map)['content'];
+  final out = <ChatItem>[];
+  if (content is List) {
+    for (final b in content) {
+      if (b is! Map || b['type'] != 'tool_result') continue;
+      final callId = b['tool_use_id'] as String;
+      var call = calls[callId];
+      if (call == null) {
+        // Its call is further back than what's loaded.
+        call = calls[callId] = ChatCommand(callId, time, 'Result of an earlier command', const {});
+        out.add(call);
+      }
+      _result(call, b);
+    }
+  }
+  final (text, images, rest) = _content(content, id, time);
+  out.addAll(rest);
+  if (text.trim().isEmpty && images == 0) return out;
+  if (e['isCompactSummary'] == true) return out..add(ChatNote(id, time, NoteKind.compacted, 'Summary of the conversation so far', text));
+  if (text.startsWith('<local-command-caveat>')) return out; // a note to the model about the next entry
+  if (text.startsWith('<bash-input>')) {
+    final call = ChatCommand(id, time, 'Bash', {'command': _tag(text, 'bash-input') ?? text}, byUser: true);
+    shells[id] = call;
+    return out..add(call);
+  }
+  if (text.startsWith('<bash-stdout>') || text.startsWith('<bash-stderr>')) {
+    final output = [_tag(text, 'bash-stdout'), _tag(text, 'bash-stderr')].nonNulls.where((s) => s.isNotEmpty).join('\n');
+    if (shells[e['parentUuid']] case final call?) {
+      call.output = output;
+      return out;
+    }
+    return out..add(ChatNote(id, time, NoteKind.info, 'Command output', output));
+  }
+  if (_command(id, time, text) case final item?) return out..add(item);
+  if (RegExp(r'^\[Request interrupted by user[^\]]*\]$').hasMatch(text.trim())) {
+    return out..add(ChatNote(id, time, NoteKind.info, 'Interrupted'));
+  }
+  final kind = (e['origin'] as Map?)?['kind'];
+  if (e['isMeta'] == true || (kind != null && kind != 'human') || text.startsWith('<task-notification>')) {
+    return out..add(_event(id, time, text));
+  }
+  return out..add(ChatMessage(id, time, text, mine: true, images: images));
+}
+
+/// A slash command, or what one answered.
+ChatItem? _command(String id, DateTime? time, String text) {
+  if (text.startsWith('<command-name>') || text.startsWith('<command-message>')) {
+    final name = _tag(text, 'command-name');
+    if (name == null) return null;
+    return ChatMessage(id, time, '$name ${_tag(text, 'command-args') ?? ''}'.trim(), mine: true);
+  }
+  for (final tag in const ['local-command-stdout', 'local-command-stderr']) {
+    if (!text.startsWith('<$tag>')) continue;
+    final output = _tag(text, tag) ?? text;
+    return ChatNote(id, time, tag.endsWith('err') ? NoteKind.error : NoteKind.info, output.isEmpty ? 'Done' : output);
+  }
+  return null;
+}
+
+/// What reached the agent without the person typing it: a background task's end, another agent's message.
+ChatNote _event(String id, DateTime? time, String text) =>
+    ChatNote(id, time, NoteKind.event, _tag(text, 'summary') ?? 'Sent to the agent automatically', text);
+
+/// The words and pictures of a message's content, and a note for each block that's neither.
+(String, int, List<ChatItem>) _content(Object? content, String id, DateTime? time) {
+  if (content is String) return (content, 0, const []);
+  final text = <String>[], rest = <ChatItem>[];
+  var images = 0;
+  for (final (i, b) in (content as List).indexed) {
+    switch (b['type']) {
+      case 'text':
+        text.add(b['text'] as String);
+      case 'image':
+        images++;
+      case 'tool_result':
+        break;
+      default:
+        rest.add(_unsupported('$id:$i', time, 'a "${b['type']}" block', b));
+    }
+  }
+  return (text.join('\n'), images, rest);
+}
+
+void _result(ChatCommand call, Map b) {
+  final content = b['content'];
+  call.failed = b['is_error'] == true;
+  final text = <String>[];
+  if (content is List) {
+    for (final part in content) {
+      if (part is Map && part['type'] == 'text') {
+        text.add('${part['text']}');
+      } else if (part is Map && part['type'] == 'image') {
+        call.images++;
+      } else {
+        text.add(part is Map && part['type'] == 'tool_reference' ? '${part['tool_name']}' : jsonEncode(part));
+      }
+    }
+  } else if (content != null) {
+    text.add(content is String ? content : jsonEncode(content));
+  }
+  call.output = text.join('\n').replaceAll(_ansi, '');
+}

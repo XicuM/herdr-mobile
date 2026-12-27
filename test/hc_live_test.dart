@@ -2,6 +2,8 @@
 import "dart:io";
 import "dart:typed_data";
 import 'package:flutter_test/flutter_test.dart';
+import 'package:herdr_mobile/models/transcript.dart';
+import 'package:herdr_mobile/services/chat_feed.dart';
 import 'package:herdr_mobile/services/hc.dart';
 import 'package:herdr_mobile/services/herdr_client.dart';
 import 'package:herdr_mobile/services/pty_channel.dart';
@@ -102,4 +104,45 @@ void main() {
       client.dispose();
     }
   }, skip: !usage);
+
+  test('A live Claude reads as a chat, and a program that asks something is never sent a message', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    SharedPreferences.setMockInitialValues({});
+    final link = await HcLink.local();
+    final client = HerdrClientService()..setMachines(['local'], [], ['local']);
+    await client.connectForTesting('local', link);
+    final claudes = [for (final a in client.snapshotOf('local')!.agents) if (client.canChat('local', a.paneId)) a.paneId];
+    for (final pane in claudes) {
+      final feed = client.chatFeed('local', pane);
+      await feed.poll();
+      expect(feed.state, isIn([ChatState.ready, ChatState.empty]), reason: '$pane: ${feed.reason}');
+      expect(feed.items.where((i) => i is ChatNote && i.kind == NoteKind.unsupported), isEmpty, reason: pane);
+      // ignore: avoid_print
+      print('$pane: ${feed.items.length} items');
+      feed.dispose();
+    }
+
+    // A terminal of its own, whose program says it's blocked, as an agent asking for permission does.
+    final run = await link.call('terminal.run', {
+      'argv': ['bash', '-c', r'''printf '\033]7501;state=blocked:app=chat-test\007'; read -r x; echo "got:$x"; sleep 30'''],
+      'bg': true,
+      'labels': {'herdr-mobile-test': '1'},
+    }) as Map;
+    final address = (run['terminal'] ?? run)['address'] as String;
+    try {
+      Map t = {};
+      for (var i = 0; i < 40 && (t['status'] as Map?)?['state'] != 'blocked'; i++) {
+        await Future.delayed(const Duration(milliseconds: 100));
+        final got = await link.call('terminal.get', {'terminal': address}) as Map;
+        t = got['terminal'] ?? got;
+      }
+      expect((t['status'] as Map?)?['state'], 'blocked');
+      expect(await client.sendChat('local', address, 'yes'), contains('waiting for an answer'));
+      final screen = await link.call('terminal.read', {'terminal': address}) as Map;
+      expect('$screen', isNot(contains('got:')));
+    } finally {
+      await link.call('terminal.kill', {'terminal': address}).catchError((_) => null);
+      client.dispose();
+    }
+  }, skip: !local);
 }

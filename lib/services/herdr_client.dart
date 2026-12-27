@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/session.dart';
 import '../ui/widgets/agent_avatar.dart';
+import 'chat_feed.dart';
 import 'hc.dart';
 
 /// What the volume keys do on the terminal screen; [volume] leaves them to the system.
@@ -116,6 +117,9 @@ class HerdrClientService extends ChangeNotifier {
 
   /// Panes that never raise an alert, as `machine/pane_id`.
   Set<String> _muted = {};
+
+  /// Agents shown as a chat rather than their terminal, as `machine/pane_id`.
+  Set<String> _chats = {};
 
   bool _keyBar = false;
   VolumeKeys _volumeKeys = VolumeKeys.fontSize;
@@ -527,6 +531,56 @@ class HerdrClientService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Whether [paneId] on [m] can be shown as a chat: only Claude Code's transcript is understood.
+  bool canChat(String m, String paneId) => snapshotOf(m)?.agentOf(paneId)?.name == 'claude';
+
+  /// Whether [paneId] on [m] is shown as a chat rather than its terminal.
+  bool isChat(String m, String paneId) => _chats.contains('$m/$paneId') && canChat(m, paneId);
+
+  void setChat(String m, String paneId, bool on) {
+    final key = '$m/$paneId';
+    _chats = on ? {..._chats, key} : ({..._chats}..remove(key));
+    SharedPreferences.getInstance().then((p) => p.setStringList('chat_panes', _chats.toList()));
+    notifyListeners();
+  }
+
+  /// Follows the transcript of the agent in [paneId] on [m].
+  ChatFeed chatFeed(String m, String paneId) => ChatFeed(
+        pid: () => (_conns[m]?.terminals[paneId]?['foreground'] as Map?)?['pid'] as int?,
+        exec: chatExec ?? (argv) => _exec(m, argv, timeout: 20),
+      );
+
+  @visibleForTesting
+  Future<ExecResult> Function(List<String> argv)? chatExec;
+
+  /// Sends [text] to the agent in [paneId] on [m] through herdr-core, which pastes it and presses Enter, and
+  /// refuses when the agent is asking something, so a message never answers a permission prompt. Null once
+  /// it's in, else why it isn't.
+  Future<String?> sendChat(String m, String paneId, String text) async {
+    try {
+      if (chatSend != null) {
+        await chatSend!(text);
+        return null;
+      }
+      final link = linkOf(m);
+      if (link == null) return 'Not sent: ${nameOf(m)} is not connected.';
+      await link.call('terminal.send', {'terminal': addressOf(m, paneId), 'text': text}).timeout(const Duration(seconds: 90));
+      return null;
+    } on HcError catch (e) {
+      return switch (e.kind) {
+        'blocked' => 'Not sent: the agent is waiting for an answer in its terminal.',
+        // The connection dropped with the request out: it may have arrived.
+        'unavailable' => 'Connection lost. Check the terminal before sending it again.',
+        _ => 'Not sent: ${e.message}',
+      };
+    } on TimeoutException {
+      return 'No answer. Check the terminal before sending it again.';
+    }
+  }
+
+  @visibleForTesting
+  Future<void> Function(String text)? chatSend;
+
   /// Whether the agent in [paneId] on [machine] (or the active machine) is pinned: its `herdr.pinned`
   /// label, so every Herdr client shows it first.
   bool isPinned(String paneId, [String? machine]) =>
@@ -650,6 +704,7 @@ class HerdrClientService extends ChangeNotifier {
     _hideMessageTerminal = p.getBool('hide_message_terminal') ?? false;
     _enterBehavior = EnterBehavior.values.asNameMap()[p.getString('enter_behavior')] ?? EnterBehavior.newline;
     _muted = (p.getStringList('muted_panes') ?? []).toSet();
+    _chats = (p.getStringList('chat_panes') ?? []).toSet();
     final alerts = p.getBool('background_alerts');
     alerts == null ? setAlerts(true) : _alerts = alerts;
     _alertBlocked = p.getBool('alert_blocked') ?? true;
@@ -2040,7 +2095,7 @@ done''';
       };
     }
     try {
-      final ({int code, String out, String err}) res;
+      final ExecResult res;
       try {
         res = await _exec(root, ['herdr-app', 'do', command, jsonEncode(args)], timeout: 20);
       } on HcError catch (e) {
@@ -2075,7 +2130,7 @@ done''';
 
   /// Runs [argv] (no shell) on [m], through the herdr-core of the machine the phone dials: its exit code and
   /// what it wrote. Throws when it can't run.
-  Future<({int code, String out, String err})> _exec(String m, List<String> argv, {int timeout = 60}) async {
+  Future<ExecResult> _exec(String m, List<String> argv, {int timeout = 60}) async {
     final root = parentOf(m) ?? m;
     final link = _conns[root]?.link;
     if (link == null) throw '${nameOf(root)} is not connected';
@@ -2085,7 +2140,12 @@ done''';
       'timeout': timeout,
     }) as Map;
     String text(Object? b) => utf8.decode(base64.decode('${b ?? ''}'), allowMalformed: true);
-    return (code: res['code'] as int? ?? -1, out: text(res['stdout']), err: text(res['stderr']));
+    return (
+      code: res['code'] as int? ?? -1,
+      out: text(res['stdout']),
+      err: text(res['stderr']),
+      truncated: res['truncated'] == true || res['timed_out'] == true,
+    );
   }
 
   String _parseError(dynamic e) {

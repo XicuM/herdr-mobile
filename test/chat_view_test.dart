@@ -1,0 +1,233 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:herdr_mobile/changelog.dart';
+import 'package:herdr_mobile/models/session.dart';
+import 'package:herdr_mobile/services/hc.dart';
+import 'package:herdr_mobile/services/herdr_client.dart';
+import 'package:herdr_mobile/ui/screens/terminal_screen.dart';
+import 'package:herdr_mobile/ui/widgets/chat_view.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:xterm/xterm.dart';
+
+const m = '100.1.2.3:7788';
+
+SessionSnapshot snap({String agent = 'claude', String status = 'idle'}) => SessionSnapshot.fromJson({
+      'workspaces': [
+        {'workspace_id': 'w1', 'label': 'app', 'active_tab_id': 't1'}
+      ],
+      'tabs': [
+        {'tab_id': 't1', 'workspace_id': 'w1', 'label': 'one'}
+      ],
+      'panes': [
+        {'pane_id': 'p1', 'workspace_id': 'w1', 'tab_id': 't1', 'agent_status': status}
+      ],
+      'agents': [
+        {'agent': agent, 'pane_id': 'p1', 'workspace_id': 'w1', 'tab_id': 't1', 'status': status}
+      ],
+    });
+
+String user(String id, String text) => jsonEncode({'type': 'user', 'uuid': id, 'message': {'content': text}});
+String said(String id, String text) => jsonEncode({
+      'type': 'assistant', 'uuid': id, 'message': {'id': id, 'content': [{'type': 'text', 'text': text}]}
+    });
+
+void main() {
+  late List<String> log;
+  late List<String> sent;
+  late HerdrClientService client;
+
+  Future<void> open(WidgetTester tester, {String agent = 'claude', String status = 'idle', bool chat = true}) async {
+    SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+    log = [
+      user('u1', 'Run the tests'),
+      jsonEncode({
+        'type': 'assistant', 'uuid': 'a1', 'message': {
+          'id': 'a1',
+          'content': [{'type': 'tool_use', 'id': 'c1', 'name': 'Bash', 'input': {'command': 'flutter test', 'description': 'Tests'}}]
+        }
+      }),
+      jsonEncode({
+        'type': 'user', 'uuid': 'r1', 'message': {'content': [{'type': 'tool_result', 'tool_use_id': 'c1', 'content': 'All 127 passed'}]}
+      }),
+      said('a2', 'They **pass**. See [docs](https://herdr.dev) and <Widget>.\n\n<div>\nraw\n</div>'),
+    ];
+    sent = [];
+    client = HerdrClientService()
+      ..setMachines([m], [])
+      ..setSnapshotForTesting(snap(agent: agent, status: status))
+      ..selectPane('p1')
+      ..setConnectedForTesting(m, true)
+      // The process isn't known without herdr-core's records: give it one.
+      ..resetForTesting(m, [
+        {'address': 'p1', 'state': 'live', 'status': {'app': agent, 'state': status}, 'foreground': {'pid': 7, 'name': agent, 'cwd': '/x'}, 'cwd': '/x'}
+      ])
+      ..setSnapshotForTesting(snap(agent: agent, status: status))
+      ..selectPane('p1')
+      ..chatSend = ((text) async => sent.add(text))
+      ..chatExec = (argv) async {
+        final have = int.parse(argv[6]);
+        final more = argv[5] == 's1' ? log.sublist(have) : log;
+        final first = argv[5] == 's1' ? have + 1 : 1;
+        return (
+          code: 0,
+          out: 'chat s1 $first ${log.length} x ${argv[5] == 's1' ? 'more' : 'reset'}\n${more.map((l) => '$l\n').join()}',
+          err: '',
+          truncated: false
+        );
+      };
+    if (chat) client.setChat(m, 'p1', true);
+    await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
+    await tester.pump();
+    await tester.pump();
+  }
+
+  /// Ends the feed's and the terminal's timers.
+  Future<void> close(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 2));
+  }
+
+  String shown(WidgetTester tester) =>
+      tester.widgetList<RichText>(find.byType(RichText)).map((t) => t.text.toPlainText()).join('\n');
+
+  testWidgets('The terminal is the default, and the button switches both ways', (tester) async {
+    await open(tester, chat: false);
+    expect(find.byType(ChatView), findsNothing);
+    await tester.tap(find.byTooltip('Show as chat'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(ChatView), findsOneWidget);
+    expect(find.byTooltip('Control keys'), findsNothing); // they type into the terminal
+    expect(find.byType(TerminalView), findsOneWidget); // still attached under it
+    expect(find.text('Run the tests'), findsOneWidget);
+    await tester.tap(find.byTooltip('Show terminal'));
+    await tester.pump();
+    expect(find.byType(ChatView), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('Only Claude has a chat', (tester) async {
+    await open(tester, agent: 'codex');
+    expect(find.byType(ChatView), findsNothing);
+    expect(find.byTooltip('Show as chat'), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('My words are in a bubble; replies are on the background, with their tags', (tester) async {
+    String? url;
+    await open(tester);
+    client.onOpenUrl = (u) async => url = u;
+    final scheme = Theme.of(tester.element(find.byType(ChatView))).colorScheme;
+    Iterable<Object?> decorations(Finder f) => tester
+        .widgetList<Container>(find.ancestor(of: f, matching: find.byType(Container)))
+        .map((c) => (c.decoration as BoxDecoration?)?.color);
+    expect(decorations(find.text('Run the tests')), contains(scheme.secondaryContainer));
+    expect(decorations(find.byType(ChatMarkdown)), isNot(contains(scheme.secondaryContainer)));
+    final text = shown(tester);
+    expect(text, contains('They pass. See docs and <Widget>.'));
+    expect(text, contains('<div>'));
+    expect(text, contains('</div>'));
+    await tester.tapOnText(find.textRange.ofSubstring('docs'));
+    expect(url, 'https://herdr.dev');
+    await close(tester);
+  });
+
+  testWidgets('A command opens to all of it and its output', (tester) async {
+    await open(tester);
+    expect(find.text(r'$ flutter test'), findsOneWidget);
+    expect(find.text('All 127 passed'), findsNothing);
+    await tester.tap(find.text(r'$ flutter test'));
+    await tester.pump();
+    expect(find.text('All 127 passed'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('A sent message is on its way until the transcript has it', (tester) async {
+    await open(tester);
+    await tester.enterText(find.byType(TextField), 'Now lint');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump();
+    expect(sent, ['Now lint']);
+    expect(find.text('Sending…'), findsOneWidget);
+    log.add(user('u2', 'Now lint'));
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    expect(find.text('Sending…'), findsNothing);
+    expect(find.text('Now lint'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('One that was refused says so, and keeps its words', (tester) async {
+    await open(tester);
+    client.chatSend = (_) async => throw HcError('blocked', 'blocked');
+    await tester.enterText(find.byType(TextField), 'yes');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.textContaining('Not sent: the agent is waiting'), findsOneWidget);
+    expect(find.text('Send again'), findsOneWidget);
+    expect(find.text('yes'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('While it needs me nothing can be sent from the chat', (tester) async {
+    await open(tester, status: 'blocked');
+    expect(find.text('Claude needs you'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'y');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'), warnIfMissed: false);
+    await tester.pump();
+    expect(sent, isEmpty);
+    await tester.tap(find.text('Answer'));
+    await tester.pump();
+    expect(find.byType(ChatView), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('A slash command goes to the terminal', (tester) async {
+    await open(tester);
+    await tester.enterText(find.byType(TextField), '/model');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(sent, isEmpty);
+    expect(find.byType(ChatView), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('Without a transcript it says why and offers the terminal', (tester) async {
+    await open(tester, chat: false);
+    client.chatExec = (_) async => (code: 0, out: 'none session\n', err: '', truncated: false);
+    await tester.tap(find.byTooltip('Show as chat'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text("Can't show this chat"), findsOneWidget);
+    await tester.tap(find.text('Open terminal'));
+    await tester.pump();
+    expect(find.byType(ChatView), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('Scrolled back, what is being read stays put when more arrives', (tester) async {
+    await open(tester);
+    log.addAll([for (var i = 0; i < 40; i++) said('b$i', 'Line $i')]);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    await tester.drag(find.byType(ListView).last, const Offset(0, 500));
+    await tester.pump();
+    final line = find.textContaining('Line 2', findRichText: true).first;
+    final at = tester.getTopLeft(line);
+    log.addAll([for (var i = 40; i < 45; i++) said('b$i', 'Line $i')]);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    expect(tester.getTopLeft(line), at);
+    expect(find.text('5 new'), findsOneWidget);
+    await tester.tap(find.text('5 new'));
+    await tester.pump();
+    expect(find.textContaining('Line 44', findRichText: true), findsWidgets);
+    await close(tester);
+  });
+}

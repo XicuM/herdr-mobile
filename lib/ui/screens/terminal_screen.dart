@@ -13,10 +13,12 @@ import 'package:xterm/src/ui/palette_builder.dart'; // the palette xterm paints 
 import '../../models/agent_status.dart';
 import '../../models/session.dart';
 import '../../services/attached_image.dart';
+import '../../services/chat_feed.dart';
 import '../../services/herdr_client.dart';
 import '../../services/pty_channel.dart';
 import 'agents_home_screen.dart';
 import '../widgets/agent_avatar.dart';
+import '../widgets/chat_view.dart';
 import '../widgets/keyboard_accessory_bar.dart';
 import '../widgets/workspaces.dart';
 
@@ -95,6 +97,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
   bool _showingHistory = false; // the recent-messages panel above the pill; the pill filters it
   String _historyDraft = ''; // the box's text when the panel opened, restored on close without a pick
   String? _draftKey; // the pane whose draft is in the message box
+  ChatFeed? _feed; // the shown agent's conversation, while it's shown as a chat
+  String? _feedKey; // whose it is, as `machine/pane`
   final _termScroll = ScrollController(); // xterm's view of its scrollback
   bool _scrolledBack = false; // that view is above the bottom
   bool _left = false; // popped back to the agents, since the machine went off
@@ -271,6 +275,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
         return KeyEventResult.handled;
       }
       _messageFocus.unfocus();
+      if (_chat) return KeyEventResult.handled;
       _termFocus.canRequestFocus = true;
       _termFocus.requestFocus();
       return KeyEventResult.handled;
@@ -553,6 +558,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     }
 
     if (key != LogicalKeyboardKey.audioVolumeUp && key != LogicalKeyboardKey.audioVolumeDown) return false;
+    if (_chat && client.volumeKeys == VolumeKeys.arrows) return false; // they'd type into the covered terminal
     if (client.volumeKeys == VolumeKeys.volume || !Platform.isAndroid) return false;
     if (event is! KeyUpEvent) {
       final up = key == LogicalKeyboardKey.audioVolumeUp;
@@ -605,9 +611,15 @@ class _TerminalScreenState extends State<TerminalScreen> {
     // The pill is a search query while the history panel is open: only one-tap resends go out.
     if (_showingHistory && command == null) return;
     if (_showingHistory) _closeHistory();
-    _toLive();
+    // Slash commands often open a menu, which only the terminal shows.
+    if (_chat && text.trim().startsWith('/')) _setChat(false);
+    final chat = _chat;
+    if (chat && (text.trim().isEmpty || _currentAgent()?.status == 'blocked')) return;
+    if (!chat) _toLive();
     final channel = _ptyChannel;
-    if (text.isEmpty) {
+    if (chat) {
+      _sendChat(text);
+    } else if (text.isEmpty) {
       channel?.sendInput('\r');
     } else {
       // Bracketed only for a program that asked for it: others would get the markers as text.
@@ -1826,8 +1838,55 @@ class _TerminalScreenState extends State<TerminalScreen> {
     _connectTerminal();
   }
 
+  /// Whether the pane on screen is shown as a chat, over its terminal.
+  bool get _chat {
+    final pane = widget.client.selectedPaneId;
+    return pane != null && widget.client.isChat(widget.client.machine, pane);
+  }
+
+  void _setChat(bool on) {
+    final pane = widget.client.selectedPaneId;
+    if (pane == null) return;
+    if (_showingHistory) _closeHistory();
+    if (_controller.selection != null) _controller.clearSelection();
+    if (on) {
+      _termFocus.unfocus();
+      // A CTRL armed for the terminal's next key isn't for later.
+      _ctrl = false;
+    }
+    widget.client.setChat(widget.client.machine, pane, on);
+  }
+
+  /// Follows the transcript only while its chat is on screen.
+  void _connectChat() {
+    final client = widget.client;
+    final key = _chat ? '${client.machine}/${client.selectedPaneId}' : null;
+    if (key != _feedKey) {
+      _feed?.dispose();
+      _feedKey = key;
+      _feed = key == null ? null : client.chatFeed(client.machine, client.selectedPaneId!);
+    }
+    final state = WidgetsBinding.instance.lifecycleState;
+    final seen = state == null || state == AppLifecycleState.resumed || state == AppLifecycleState.inactive;
+    client.connected && seen ? _feed?.start() : _feed?.stop();
+  }
+
+  /// Sends [text] from the chat, where it shows as on its way until the transcript has it.
+  Future<void> _sendChat(String text) async {
+    final feed = _feed, client = widget.client, pane = client.selectedPaneId;
+    if (feed == null || pane == null) return;
+    final p = feed.sending(text);
+    final error = await client.sendChat(client.machine, pane, text);
+    if (error != null) {
+      feed.failed(p, error);
+    } else {
+      feed.poll();
+    }
+  }
+
   /// (Re)attaches when the selected pane or bridge address changes, or the app comes back on screen.
   void _connectTerminal() {
+    _connectChat();
     final client = widget.client;
     final paneId = client.selectedPaneId;
     final pty = _ptyChannel;
@@ -1895,6 +1954,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     _message.dispose();
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     _ptyChannel?.dispose();
+    _feed?.dispose();
     _staleTimer?.cancel();
     _bgTimer?.cancel();
     _terminal.removeListener(_scheduleFindBackground);
@@ -1950,6 +2010,10 @@ class _TerminalScreenState extends State<TerminalScreen> {
         }
       });
     }
+
+    final chat = _chat && unavailable == null;
+    // The keys type into the terminal, which a chat covers.
+    final keyBar = client.keyBar && !chat;
 
     final title = workspace == null ? 'workspace' : snapshot?.titleOf(workspace) ?? workspace.displayName;
 
@@ -2053,6 +2117,12 @@ class _TerminalScreenState extends State<TerminalScreen> {
                   ),
                 );
               },
+            ),
+          if (pane != null && client.canChat(client.machine, pane.id))
+            IconButton(
+              icon: Icon(chat ? Icons.terminal : Icons.forum_outlined),
+              tooltip: chat ? 'Show terminal' : 'Show as chat',
+              onPressed: () => _setChat(!chat),
             ),
           // What the space's checkout changed; a space outside git has nothing to show. Right of
           // the usage.
@@ -2297,7 +2367,11 @@ class _TerminalScreenState extends State<TerminalScreen> {
                             child: Container(
                                 color: background,
                                 padding: EdgeInsets.symmetric(horizontal: widget.embedded ? 4 : 0),
-                                child: TerminalView(
+                                child: ExcludeFocus(
+                                  excluding: chat,
+                                  child: ExcludeSemantics(
+                                    excluding: chat,
+                                    child: TerminalView(
                                       _terminal,
                                       key: _view,
                                       controller: _controller,
@@ -2349,6 +2423,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                       autofocus: !Platform.isAndroid,
                                       simulateScroll: false,
                                     ),
+                                  ),
+                                ),
                             ),
                           ),
                         ),
@@ -2431,8 +2507,21 @@ class _TerminalScreenState extends State<TerminalScreen> {
                       ],
                     ),
                   ),
+                    // The conversation covers the terminal, which stays attached under it at its size.
+                    if (chat && _feed != null)
+                      Positioned.fill(
+                        child: ChatView(
+                          key: ValueKey(_feedKey),
+                          feed: _feed!,
+                          status: currentAgent?.status,
+                          background: background,
+                          onOpenUrl: client.openUrl,
+                          onTerminal: () => _setChat(false),
+                          onRetry: (text) => _sendChat(text),
+                        ),
+                      ),
                     // Recent messages float over the terminal's foot, so opening them never resizes it.
-                    if (_showingHistory && !client.keyBar)
+                    if (_showingHistory && !keyBar)
                       Positioned(
                         left: 4,
                         right: 4,
@@ -2554,9 +2643,12 @@ class _TerminalScreenState extends State<TerminalScreen> {
                   children: [
                     Row(
                       children: [
-                    Theme(
+                    if (chat)
+                      const SizedBox(width: 4)
+                    else
+                      Theme(
                       data: onBackground,
-                      child: client.keyBar
+                      child: keyBar
                           ? IconButton(
                               tooltip: 'Message box',
                               icon: const Icon(Icons.chat_bubble_outline),
@@ -2585,7 +2677,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                             ),
                     ),
                     Expanded(
-                      child: client.keyBar
+                      child: keyBar
                           ? KeyboardAccessoryBar(
                               ctrl: _ctrl,
                               onCtrl: () => setState(() => _ctrl = !_ctrl),
@@ -2608,7 +2700,11 @@ class _TerminalScreenState extends State<TerminalScreen> {
                               // An M3 filled text field, pill-shaped like a search bar.
                               // With the history panel open it is the panel's search box.
                               decoration: InputDecoration(
-                                hintText: _showingHistory ? 'Search recent messages…' : 'Message terminal…',
+                                hintText: _showingHistory
+                                    ? 'Search recent messages…'
+                                    : chat
+                                        ? (currentAgent?.status == 'blocked' ? 'Answer in the terminal first' : 'Message Claude…')
+                                        : 'Message terminal…',
                                 filled: true,
                                 fillColor: scheme.surfaceContainerHigh,
                                 isDense: true,
@@ -2643,7 +2739,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                               ),
                             ),
                     ),
-                    if (client.keyBar)
+                    if (keyBar)
                       Theme(
                         data: onBackground,
                         child: _termFocus.hasFocus && MediaQuery.viewInsetsOf(context).bottom > 0
@@ -2659,7 +2755,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                               ),
                       ),
                     // While searching the pill filters; sending waits for a pick.
-                    if (!client.keyBar && !_showingHistory) ...[
+                    if (!keyBar && !_showingHistory) ...[
                       const SizedBox(width: 6),
                       ValueListenableBuilder<TextEditingValue>(
                         valueListenable: _message,
@@ -2669,9 +2765,9 @@ class _TerminalScreenState extends State<TerminalScreen> {
                             backgroundColor: scheme.primary,
                             foregroundColor: scheme.onPrimary,
                           ),
-                          tooltip: val.text.isEmpty ? 'Enter' : 'Send',
-                          icon: Icon(val.text.isEmpty ? Icons.keyboard_return : Icons.send_rounded),
-                          onPressed: _sendMessage,
+                          tooltip: val.text.isEmpty && !chat ? 'Enter' : 'Send',
+                          icon: Icon(val.text.isEmpty && !chat ? Icons.keyboard_return : Icons.send_rounded),
+                          onPressed: chat && (val.text.trim().isEmpty || currentAgent?.status == 'blocked') ? null : _sendMessage,
                         ),
                       ),
                       const SizedBox(width: 4),
