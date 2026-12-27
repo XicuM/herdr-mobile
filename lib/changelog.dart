@@ -3,6 +3,20 @@ import 'package:flutter/material.dart';
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
+    '2.7.0',
+    [
+      'Codex agents open as a chat too.',
+      'When an agent asks you a question, answer it in the chat instead of in its terminal.',
+      'Agents can send files to your phone, with tools/herdr-send on their computer: open, install or share them from the chat.',
+      'See and change the agent\'s model from the message box.',
+      'Images and files you sent show in your messages in the chat, and open with a tap.',
+      'An agent\'s to-do list shows in the chat as a checklist.',
+      'With alerts on, the app talks to your computers far less while it\'s in the background, to save battery.',
+      'Projects show their logo as GitLab does, or their initial.',
+      'At the end of a chat, the marks on the right point to your latest message.',
+    ]
+  ),
+  (
     '2.6.0',
     [
       'OpenCode agents open as a chat too. Their computer needs sqlite3 installed.',
