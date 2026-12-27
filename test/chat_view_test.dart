@@ -701,6 +701,28 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('At the end of the chat the last mark is the current one', (tester) async {
+    await talk(tester);
+    // Short enough that the answer before it still fills the top of the screen.
+    log.addAll([user('ok', 'Ok'), said('okay', 'Checking.')]);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    await tester.pump();
+    String? current() => tester
+        .widgetList<Semantics>(find.descendant(of: find.byType(ChatView), matching: find.byType(Semantics)))
+        .firstWhere((s) => s.properties.label == 'Your messages')
+        .properties
+        .value;
+    expect(tester.getTopLeft(find.text('Ok')).dy - top(tester), greaterThan(80));
+    expect(current(), '14 of 14');
+    // Scrolled back, it's again the one the top of the screen belongs to.
+    await tester.drag(find.descendant(of: find.byType(ChatView), matching: find.byType(CustomScrollView)), const Offset(0, 100));
+    await tester.pump();
+    await tester.pump();
+    expect(current(), '13 of 14');
+    await close(tester);
+  });
+
   testWidgets('No marks for one message, nor when switched off', (tester) async {
     await open(tester);
     expect(rail, findsNothing);

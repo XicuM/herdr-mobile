@@ -156,7 +156,8 @@ class _ChatViewState extends State<ChatView> {
 
   bool _finding = false;
 
-  /// Works out, once laid out, whose message the top of the screen belongs to.
+  /// Works out, once laid out, whose message the top of the screen belongs to; at the end of the chat, the
+  /// latest, which may be too near it to ever reach the top.
   void _findCurrent() {
     if (_finding || !widget.options.rail) return;
     _finding = true;
@@ -164,6 +165,8 @@ class _ChatViewState extends State<ChatView> {
       _finding = false;
       final area = mounted ? _area.currentContext?.findRenderObject() : null;
       if (area is! RenderBox || !area.hasSize) return;
+      final p = _scroll.hasClients ? _scroll.position : null;
+      final atEnd = p != null && p.hasContentDimensions && p.pixels - p.minScrollExtent < 1;
       final top = area.localToGlobal(Offset.zero).dy;
       final showing = <String>{
         for (final e in _built.entries)
@@ -172,8 +175,8 @@ class _ChatViewState extends State<ChatView> {
       };
       String? mine;
       for (final i in _items) {
-        if (i is ChatMessage && i.mine) mine = i.id;
-        if (showing.contains(i.id)) break;
+        if (i is ChatMessage && i.mine && !i.queued) mine = i.id;
+        if (!atEnd && showing.contains(i.id)) break;
       }
       _current.value = mine;
     });
