@@ -89,17 +89,16 @@ class ChatCommands extends ChatItem {
   final List<ChatCommand> commands;
 }
 
-/// What of the agent's work its chat shows. Commands are never left out, only folded.
+/// What of the agent's work its chat shows. Commands in a row are always folded into [ChatCommands].
 class ChatOptions {
-  const ChatOptions({this.groupCommands = false, this.thinking = true, this.events = true, this.rail = true, this.textScale = 1});
-  final bool groupCommands, thinking, events;
+  const ChatOptions({this.thinking = true, this.events = true, this.rail = true, this.textScale = 1});
+  final bool thinking, events;
 
   /// Marks on the left to jump between the person's messages.
   final bool rail;
   final double textScale;
 
   List<ChatItem> apply(List<ChatItem> items) {
-    if (!groupCommands && thinking && events) return items;
     final out = <ChatItem>[];
     var run = <ChatCommand>[];
     void flush() {
@@ -1085,6 +1084,7 @@ List<ChatItem> parseOpenCodeTranscript(Iterable<String> lines) {
     }
   }
   return out;
+}
 
 /// One selectable choice on an agent's question prompt.
 class QuestionOption {
@@ -1500,5 +1500,4 @@ List<ChatItem> parseCodexTranscript(Iterable<String> lines) {
     }
   }
   return out;
-}
 }

@@ -1,0 +1,80 @@
+#!/bin/sh
+# Send a file to herdr-mobile by labelling a herdr-core terminal.
+# Usage: herdr-send [-t <terminal>] <file> [title]
+set -eu
+
+term="${HC_TERMINAL_ID:-}"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -t)
+      [ "$#" -ge 2 ] || { echo "herdr-send: -t requires a terminal address" >&2; exit 2; }
+      term="$2"
+      shift 2
+      ;;
+    -h|--help)
+      echo "Usage: herdr-send [-t <terminal>] <file> [title]"
+      exit 0
+      ;;
+    --)
+      shift
+      break
+      ;;
+    -*)
+      echo "herdr-send: unknown option: $1" >&2
+      exit 2
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
+
+[ "$#" -ge 1 ] || { echo "Usage: herdr-send [-t <terminal>] <file> [title]" >&2; exit 2; }
+[ -n "$term" ] || { echo "herdr-send: HC_TERMINAL_ID is not set (pass -t <terminal>)" >&2; exit 1; }
+
+file="$1"
+title="${2:-}"
+[ -f "$file" ] || { echo "herdr-send: file not found: $file" >&2; exit 1; }
+
+if command -v realpath >/dev/null 2>&1; then
+  abs="$(realpath "$file")"
+elif command -v readlink >/dev/null 2>&1 && readlink -f "$file" >/dev/null 2>&1; then
+  abs="$(readlink -f "$file")"
+else
+  case "$file" in
+    /*) abs="$file" ;;
+    *) abs="$PWD/$file" ;;
+  esac
+fi
+
+name="$(basename "$abs")"
+size="$(stat -c%s "$abs" 2>/dev/null || stat -f%z "$abs" 2>/dev/null || wc -c < "$abs" | tr -d ' ')"
+id="$(date +%s)_$$"
+
+json_escape() {
+  printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\t/\\t/g' | tr '\n' ' '
+}
+
+if command -v python3 >/dev/null 2>&1; then
+  payload="$(python3 - "$id" "$abs" "$name" "$size" "$title" <<'PY'
+import json, sys
+id_, path, name, size, title = sys.argv[1:6]
+obj = {"id": id_, "path": path, "name": name, "size": int(size)}
+if title:
+    obj["title"] = title
+print(json.dumps(obj, separators=(",", ":")))
+PY
+)"
+else
+  eid="$(json_escape "$id")"
+  epath="$(json_escape "$abs")"
+  ename="$(json_escape "$name")"
+  if [ -n "$title" ]; then
+    etitle="$(json_escape "$title")"
+    payload="{\"id\":\"$eid\",\"path\":\"$epath\",\"name\":\"$ename\",\"size\":$size,\"title\":\"$etitle\"}"
+  else
+    payload="{\"id\":\"$eid\",\"path\":\"$epath\",\"name\":\"$ename\",\"size\":$size}"
+  fi
+fi
+
+exec hc label "$term" "herdr-mobile.deliver.$id=$payload"

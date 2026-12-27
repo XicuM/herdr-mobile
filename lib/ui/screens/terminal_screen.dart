@@ -96,6 +96,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
   String _savedDraft = '';
   PtyChannel? _ptyChannel;
   bool _stale = false; // the pane hasn't streamed for a while: the screen is its last frame, dimmed
+  bool _allFiles = false; // every file the agent sent is listed, not only the newest
   String? _ended; // why herdr-core ended or refused the stream (its program exited), until it streams again
   Timer? _staleTimer;
   late final AppLifecycleListener _lifecycle;
@@ -1733,16 +1734,80 @@ class _TerminalScreenState extends State<TerminalScreen> {
     _terminal.mouseInput(TerminalMouseButton.left, TerminalMouseButtonState.up, at);
   }
 
-  /// Opens [path] on [m], from the pane's folder, at [line]; a click at [at] instead when it's no file.
+  /// Opens [path] on [m], from the pane's folder, at [line]; a binary file downloads as a delivery,
+  /// else a click at [at] when it's no file.
   Future<void> _openFile(String m, String path, int? line, CellOffset at) async {
     final client = widget.client;
     final file = await client.readFile(m, path, cwd: client.cwdOf(m, client.selectedPaneId ?? ''));
     if (!mounted) return;
-    if (file == null) return _click(at);
+    if (file == null) {
+      if (line == null && Delivery.isBinaryName(path)) {
+        if (await client.downloadIfExists(m, path, paneId: client.selectedPaneId)) return;
+      }
+      return _click(at);
+    }
     Navigator.of(context).push(MaterialPageRoute(
       fullscreenDialog: true,
       builder: (_) => _FileView(path: path, text: file.text, lines: file.lines, line: line),
     ));
+  }
+
+  /// A file the agent sent: its name and what it is, and Install (an APK, on Android) or Open, which
+  /// downloads it first, showing how far.
+  Widget _deliveryCard(Delivery d, ColorScheme scheme) {
+    final text = Theme.of(context).textTheme;
+    return Container(
+      color: scheme.surfaceContainerHigh,
+      padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
+      child: Row(
+        children: [
+          Icon(d.isApk ? Icons.android : Icons.insert_drive_file_outlined, color: scheme.onSurfaceVariant),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(d.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.titleSmall),
+                if (d.detail.isNotEmpty)
+                  Text(d.detail,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          ValueListenableBuilder<double?>(
+            valueListenable: d.progress,
+            builder: (context, progress, _) => progress != null
+                ? SizedBox(
+                    width: 72,
+                    child: LinearProgressIndicator(value: progress > 0 ? progress : null),
+                  )
+                : Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      FilledButton.tonal(
+                        onPressed: () => widget.client.openDelivery(d),
+                        child: Text(d.isApk && Platform.isAndroid ? 'Install' : 'Open'),
+                      ),
+                      if (Platform.isAndroid)
+                        IconButton(
+                          tooltip: 'Share',
+                          icon: const Icon(Icons.share_outlined, size: 20),
+                          onPressed: () => widget.client.openDelivery(d, share: true),
+                        ),
+                    ],
+                  ),
+          ),
+          IconButton(
+            tooltip: 'Dismiss',
+            icon: const Icon(Icons.close, size: 20),
+            onPressed: () => widget.client.dismissDelivery(d),
+          ),
+        ],
+      ),
+    );
   }
 
   /// The stretch of path characters (with any `:line:col`) the tap at ([col], [row]) is in, if any, joining
@@ -2014,6 +2079,32 @@ class _TerminalScreenState extends State<TerminalScreen> {
     await client.sendPending(client.machine, pane, p);
   }
 
+  Future<void> _answerQuestion(QuestionPrompt prompt, List<QuestionAnswer> answers) async {
+    final channel = _ptyChannel, feed = _feed;
+    if (channel == null || feed == null || !widget.client.connected) return;
+    final steps = buildQuestionKeystrokes(feed.format, prompt, answers);
+    for (final step in steps) {
+      if (!mounted || _ptyChannel != channel) return;
+      channel.sendInput(step.data);
+      await Future.delayed(step.delay);
+    }
+    if (mounted && _feed == feed) {
+      feed.poll();
+      Future.delayed(const Duration(seconds: 1), () {
+        if (mounted && _feed == feed) feed.poll();
+      });
+    }
+  }
+
+  bool _hasActiveQuestion() {
+    final feed = _feed;
+    if (feed == null) return false;
+    for (final item in feed.items.reversed) {
+      if (item is ChatCommand && !item.done && isQuestionCommand(item)) return true;
+    }
+    return false;
+  }
+
   /// (Re)attaches when the selected pane or bridge address changes, or the app comes back on screen.
   void _connectTerminal() {
     _connectChat();
@@ -2079,32 +2170,6 @@ class _TerminalScreenState extends State<TerminalScreen> {
     _messageFocus.dispose();
     _termFocus.dispose();
     _lifecycle.dispose();
-  Future<void> _answerQuestion(QuestionPrompt prompt, List<QuestionAnswer> answers) async {
-    final channel = _ptyChannel, feed = _feed;
-    if (channel == null || feed == null || !widget.client.connected) return;
-    final steps = buildQuestionKeystrokes(feed.format, prompt, answers);
-    for (final step in steps) {
-      if (!mounted || _ptyChannel != channel) return;
-      channel.sendInput(step.data);
-      await Future.delayed(step.delay);
-    }
-    if (mounted && _feed == feed) {
-      feed.poll();
-      Future.delayed(const Duration(seconds: 1), () {
-        if (mounted && _feed == feed) feed.poll();
-      });
-    }
-  }
-
-  bool _hasActiveQuestion() {
-    final feed = _feed;
-    if (feed == null) return false;
-    for (final item in feed.items.reversed) {
-      if (item is ChatCommand && !item.done && isQuestionCommand(item)) return true;
-    }
-    return false;
-  }
-
     widget.client.removeListener(_onClientUpdate);
     _controller.dispose();
     _message.dispose();
@@ -2742,6 +2807,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                           onTerminal: () => _setChat(false, visit: true),
                           onRetry: (text) => _sendChat(text),
                           onSendNow: (p) => client.sendPending(client.machine, pane.id, p),
+                          onAnswerQuestion: _answerQuestion,
                         ),
                       ),
                     // Recent messages float over the terminal's foot, so opening them never resizes it.
@@ -2807,7 +2873,6 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                                     secondaryBackground: Container(
                                                       color: scheme.errorContainer,
                                                       alignment: Alignment.centerRight,
-                          onAnswerQuestion: _answerQuestion,
                                                       padding: const EdgeInsets.symmetric(horizontal: 16),
                                                       child: Icon(Icons.delete_outline, color: scheme.onErrorContainer),
                                                     ),
@@ -2853,6 +2918,25 @@ class _TerminalScreenState extends State<TerminalScreen> {
                 ],
               ),
             ),
+            // Files the agent sent (herdr-mobile.deliver labels or tapped binary files), above the box
+            // until opened or dismissed: the newest, and the others behind "N more".
+            ...() {
+              final files = client.deliveriesOf(client.machine, pane?.id).reversed.toList();
+              return [
+                for (final d in _allFiles ? files : files.take(1)) _deliveryCard(d, scheme),
+                if (files.length > 1)
+                  Container(
+                    color: scheme.surfaceContainerHigh,
+                    alignment: Alignment.centerLeft,
+                    padding: const EdgeInsets.only(left: 4),
+                    child: TextButton.icon(
+                      onPressed: () => setState(() => _allFiles = !_allFiles),
+                      icon: Icon(_allFiles ? Icons.expand_less : Icons.expand_more, size: 18),
+                      label: Text(_allFiles ? 'Show fewer' : '${files.length - 1} more'),
+                    ),
+                  ),
+              ];
+            }(),
             // Two places to type: the message box, or the terminal itself with the control keys in the
             // box's place. On a chat-capable pane with chat as the default, the left button switches
             // between chat and the terminal's control keys. Otherwise it swaps between the message box

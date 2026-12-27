@@ -97,6 +97,8 @@ class HerdrApp : Application() {
                 "privateDir" -> return@setMethodCallHandler result.success(noBackupFilesDir.path)
                 "openFile" -> return@setMethodCallHandler openFile(
                     call.argument<String>("path")!!, call.argument<String>("mime")!!, result)
+                "shareFile" -> return@setMethodCallHandler shareFile(
+                    call.argument<String>("path")!!, call.argument<String>("mime")!!, result)
                 "openUrl" -> return@setMethodCallHandler openUrl(
                     call.argument<String>("url")!!, result)
                 "cancel" -> nm.cancel(call.argument<String>("key").hashCode())
@@ -202,6 +204,25 @@ class HerdrApp : Application() {
             result.success(null)
         } catch (e: ActivityNotFoundException) {
             result.error("open", "No app on this phone opens $mime", null)
+        }
+    }
+
+    /**
+     * Shares a downloaded file (in the cache's deliveries folder, which [FileProvider] shares) with
+     * another app via the system share sheet.
+     */
+    private fun shareFile(path: String, mime: String, result: MethodChannel.Result) {
+        val activity = activity ?: return result.error("share", "The app isn't on screen", null)
+        val uri = FileProvider.getUriForFile(this, "$packageName.files", File(path))
+        val intent = Intent(Intent.ACTION_SEND)
+            .setType(mime)
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            activity.startActivity(Intent.createChooser(intent, null))
+            result.success(null)
+        } catch (e: ActivityNotFoundException) {
+            result.error("share", "No app on this phone accepts $mime", null)
         }
     }
 

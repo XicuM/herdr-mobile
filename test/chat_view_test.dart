@@ -220,6 +220,8 @@ void main() {
     await tester.tap(find.text(r'$ flutter test'));
     await tester.pump();
     expect(find.text('All 127 passed'), findsOneWidget);
+    expect(find.text('Command'), findsOneWidget);
+    expect(find.text('Output'), findsOneWidget);
     var copied = '';
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
       if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String;
@@ -507,12 +509,12 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
     await tester.pump();
     expect(find.text('Thought'), findsOneWidget);
-    expect(find.text(r'$ step 2'), findsOneWidget);
-    client.setChatOptions(groupCommands: true, thinking: false);
+    expect(find.text(r'$ step 2'), findsNothing);
+    expect(find.text('3 commands'), findsOneWidget);
+    expect(find.text('1 failed'), findsOneWidget);
+    client.setChatOptions(thinking: false);
     await tester.pump();
     expect(find.text('Thought'), findsNothing);
-    expect(find.text(r'$ step 2'), findsNothing);
-    expect(find.text('1 failed'), findsOneWidget);
     await tester.tap(find.text('3 commands'));
     await tester.pump();
     for (final n in [1, 2, 3]) {
@@ -911,7 +913,6 @@ void main() {
     expect(find.text('1 new'), findsNothing);
     await close(tester);
   });
-}
 
   testWidgets('Codex agent opens in ChatView and renders its transcript', (tester) async {
     await open(tester, agent: 'codex');
@@ -1176,3 +1177,4 @@ void main() {
       feed.dispose();
     });
   });
+}

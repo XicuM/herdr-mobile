@@ -33,6 +33,159 @@ enum SwipeAction {
 /// [send] sends the message (Shift+Enter inserts a new line).
 enum EnterBehavior { newline, send }
 
+/// A file an agent sent the user (via `herdr-mobile.deliver` label or `tools/herdr-send`),
+/// or a binary file tapped in the terminal, offered until opened or dismissed.
+class Delivery {
+  Delivery({
+    required this.machine,
+    required this.id,
+    this.labelKey = '',
+    required this.remotePath,
+    required this.name,
+    required this.mime,
+    this.size = 0,
+    this.title,
+    this.paneId,
+  });
+
+  final String machine;
+  final String id;
+
+  /// The terminal label key holding this delivery (`herdr-mobile.deliver.<id>`), or empty for ad-hoc taps.
+  final String labelKey;
+  final String remotePath;
+  final String name;
+  final String mime;
+  final int size;
+  final String? title;
+
+  /// The sending agent's pane; null if offered on every pane.
+  final String? paneId;
+
+  /// How much has arrived (0–1) while downloading, else null.
+  final progress = ValueNotifier<double?>(null);
+
+  /// Where it was saved locally, so opening it again doesn't fetch it again.
+  String? path;
+
+  bool get isApk => mime == 'application/vnd.android.package-archive';
+
+  String get sizeLabel {
+    if (size <= 0) return '';
+    if (size >= 1 << 30) return '${(size / (1 << 30)).toStringAsFixed(1)} GB';
+    if (size >= 1 << 20) return '${(size / (1 << 20)).toStringAsFixed(1)} MB';
+    if (size >= 1 << 10) return '${(size / (1 << 10)).round()} KB';
+    return '$size B';
+  }
+
+  /// The title, then its size: what the alert and the card say under its name.
+  String get detail => [if (title?.isNotEmpty == true) title!, if (sizeLabel.isNotEmpty) sizeLabel].join(' · ');
+
+  static String mimeForName(String name) {
+    final dot = name.lastIndexOf('.');
+    final ext = dot >= 0 ? name.substring(dot).toLowerCase() : '';
+    return switch (ext) {
+      '.apk' => 'application/vnd.android.package-archive',
+      '.pdf' => 'application/pdf',
+      '.png' => 'image/png',
+      '.jpg' || '.jpeg' => 'image/jpeg',
+      '.webp' => 'image/webp',
+      '.gif' => 'image/gif',
+      '.svg' => 'image/svg+xml',
+      '.mp4' => 'video/mp4',
+      '.mov' => 'video/quicktime',
+      '.webm' => 'video/webm',
+      '.mp3' => 'audio/mpeg',
+      '.wav' => 'audio/wav',
+      '.ogg' => 'audio/ogg',
+      '.zip' => 'application/zip',
+      '.tar' => 'application/x-tar',
+      '.gz' || '.tgz' => 'application/gzip',
+      '.json' => 'application/json',
+      '.csv' => 'text/csv',
+      '.md' || '.txt' || '.log' => 'text/plain',
+      '.html' || '.htm' => 'text/html',
+      '.xml' => 'application/xml',
+      '.doc' => 'application/msword',
+      '.docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      '.xls' => 'application/vnd.ms-excel',
+      '.xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      '.ppt' => 'application/vnd.ms-powerpoint',
+      '.pptx' => 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      _ => 'application/octet-stream',
+    };
+  }
+
+  static bool isBinaryName(String name) {
+    final lower = name.toLowerCase();
+    const exts = [
+      '.apk', '.pdf', '.png', '.jpg', '.jpeg', '.webp', '.gif',
+      '.mp4', '.mov', '.webm', '.mp3', '.wav', '.ogg',
+      '.zip', '.tar', '.gz', '.tgz',
+      '.docx', '.xlsx', '.pptx', '.dmg', '.deb', '.appimage',
+    ];
+    return exts.any(lower.endsWith);
+  }
+
+  static String _basename(String path) {
+    final slash = path.lastIndexOf('/');
+    return slash >= 0 ? path.substring(slash + 1) : path;
+  }
+
+  /// Parses a delivery from a terminal's label (`key` is `herdr-mobile.deliver` or `herdr-mobile.deliver.<id>`).
+  /// Accepts either a JSON object (`{id, path, name, size, mime, title}`) or a plain file path.
+  static Delivery? fromLabel(String machine, String paneId, String labelKey, String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    const prefix = '${HerdrClientService.deliverLabel}.';
+    final fallbackId = labelKey.startsWith(prefix) ? labelKey.substring(prefix.length) : '';
+    if (trimmed.startsWith('{')) {
+      try {
+        final decoded = jsonDecode(trimmed);
+        if (decoded is! Map) return null;
+        final path = decoded['path'];
+        if (path is! String || path.trim().isEmpty) return null;
+        final remotePath = path.trim();
+        final rawName = decoded['name'];
+        final name = rawName is String && rawName.trim().isNotEmpty ? rawName.trim() : _basename(remotePath);
+        final rawId = decoded['id'];
+        final id = rawId is String && rawId.trim().isNotEmpty
+            ? rawId.trim()
+            : (fallbackId.isNotEmpty ? fallbackId : remotePath);
+        final rawSize = decoded['size'];
+        final size = rawSize is num ? rawSize.toInt() : 0;
+        final rawMime = decoded['mime'];
+        final mime = rawMime is String && rawMime.trim().isNotEmpty ? rawMime.trim() : mimeForName(name);
+        final rawTitle = decoded['title'];
+        final title = rawTitle is String && rawTitle.trim().isNotEmpty ? rawTitle.trim() : null;
+        return Delivery(
+          machine: machine,
+          id: id,
+          labelKey: labelKey,
+          remotePath: remotePath,
+          name: name,
+          mime: mime,
+          size: size,
+          title: title,
+          paneId: paneId,
+        );
+      } catch (_) {
+        return null;
+      }
+    }
+    final name = _basename(trimmed);
+    return Delivery(
+      machine: machine,
+      id: fallbackId.isNotEmpty ? fallbackId : trimmed,
+      labelKey: labelKey,
+      remotePath: trimmed,
+      name: name,
+      mime: mimeForName(name),
+      paneId: paneId,
+    );
+  }
+}
+
 /// One machine's state: for a machine the phone dials ([HerdrClientService.parentOf] null), its herdr-core
 /// link; for one that core reaches, the root's link carries it. Its terminals and layout make [raw].
 class _Conn {
@@ -154,6 +307,14 @@ class HerdrClientService extends ChangeNotifier {
   bool _disposed = false;
   final _conns = <String, _Conn>{};
 
+  /// Files agents sent (via [deliverLabel]) or binary paths tapped in the terminal, oldest first.
+  final _deliveries = <Delivery>[];
+  final _seenDeliveries = <String>{};
+
+  /// Test hook overriding file downloads in [openDelivery].
+  @visibleForTesting
+  Future<void> Function(Delivery d, IOSink sink)? onDownload;
+
   /// HerdrApp.kt: the ongoing status notification, alerts, and taps on them.
   static const _android = MethodChannel('herdr/android');
 
@@ -185,6 +346,7 @@ class HerdrClientService extends ChangeNotifier {
       if (call.method != 'open') return;
       final String? m = call.arguments['machine'];
       final String? pane = call.arguments['pane'];
+      final String? deliveryId = call.arguments['delivery'];
       if (m != null && m != machine && _machines.contains(m)) switchMachine(m);
       if (pane != null && pane.isNotEmpty) {
         if (m == machine || m == null) selectPane(pane);
@@ -193,6 +355,10 @@ class HerdrClientService extends ChangeNotifier {
         } else {
           openTerminalRequested = true;
         }
+      }
+      if (deliveryId != null && deliveryId.isNotEmpty) {
+        final delivery = _deliveries.where((d) => d.id == deliveryId).firstOrNull;
+        if (delivery != null) openDelivery(delivery);
       }
     });
     _native('ready');
@@ -557,6 +723,7 @@ class HerdrClientService extends ChangeNotifier {
   TranscriptFormat? _chatFormat(String m, String paneId) => switch (snapshotOf(m)?.agentOf(paneId)?.name) {
         'claude' => TranscriptFormat.claude,
         'antigravity' || 'agy' => TranscriptFormat.antigravity,
+        'codex' => TranscriptFormat.codex,
         'opencode' => TranscriptFormat.opencode,
         _ => null,
       };
@@ -579,16 +746,14 @@ class HerdrClientService extends ChangeNotifier {
 
   ChatOptions get chatOptions => _chatOptions;
 
-  void setChatOptions({bool? groupCommands, bool? thinking, bool? events, bool? rail, double? textScale}) {
+  void setChatOptions({bool? thinking, bool? events, bool? rail, double? textScale}) {
     final o = _chatOptions = ChatOptions(
-      groupCommands: groupCommands ?? _chatOptions.groupCommands,
       thinking: thinking ?? _chatOptions.thinking,
       events: events ?? _chatOptions.events,
       rail: rail ?? _chatOptions.rail,
       textScale: textScale ?? _chatOptions.textScale,
     );
     SharedPreferences.getInstance().then((p) => p
-      ..setBool('chat_group_commands', o.groupCommands)
       ..setBool('chat_thinking', o.thinking)
       ..setBool('chat_events', o.events)
       ..setBool('chat_rail', o.rail)
@@ -723,7 +888,6 @@ class HerdrClientService extends ChangeNotifier {
     await Future.delayed(const Duration(seconds: 2));
     if (_disposed || !isConnected(m)) return;
     final feed = chatFeed(m, paneId);
-        'codex' => TranscriptFormat.codex,
     try {
       // A read too large for one answer asks for less the next time.
       for (var i = 0; i < 3; i++) {
@@ -992,7 +1156,6 @@ class HerdrClientService extends ChangeNotifier {
     _muted = (p.getStringList('muted_panes') ?? []).toSet();
     _chatByDefault = p.getBool('chat_by_default') ?? true;
     _chatOptions = ChatOptions(
-      groupCommands: p.getBool('chat_group_commands') ?? false,
       thinking: p.getBool('chat_thinking') ?? true,
       events: p.getBool('chat_events') ?? true,
       rail: p.getBool('chat_rail') ?? true,
@@ -1248,6 +1411,7 @@ class HerdrClientService extends ChangeNotifier {
       saved?.keepOnly(m, live);
     }
     for (final m in [root, ..._machines.where((x) => parentOf(x) == root)]) {
+      _syncDeliveries(m, notifyNew: false);
       _rebuild(m);
     }
   }
@@ -1271,11 +1435,13 @@ class HerdrClientService extends ChangeNotifier {
         switch (p['type']) {
           case 'created' || 'restarted':
             c.terminals[local] = Map.of(data);
+            _syncDeliveries(m, notifyNew: true);
           case 'removed' || 'finished':
             c.terminals.remove(local);
             saved?.deleteChat(m, local);
             _sending.remove('$m/$local');
             _keepPending(m, local);
+            _syncDeliveries(m, notifyNew: true);
           case 'status' when t != null:
             // Updates that only change the title or records keep when the state last changed.
             if ((t['status'] as Map?)?['state'] != (data['status'] as Map?)?['state']) {
@@ -1292,6 +1458,7 @@ class HerdrClientService extends ChangeNotifier {
           case 'labels' when t != null || data['record'] != null:
             if (data['record'] != null) c.terminals[local] = Map.of(data['record']);
             c.terminals[local]!['labels'] = data['labels'];
+            _syncDeliveries(m, notifyNew: true);
           case 'foreground' when t != null:
             t['foreground'] = data;
           default:
@@ -1326,7 +1493,8 @@ class HerdrClientService extends ChangeNotifier {
   /// and the name given its own tab ([termTab]) by [renameTab].
   static const spaceLabel = 'herdr-mobile.space',
       spaceNameLabel = 'herdr-mobile.space_name',
-      tabNameLabel = 'herdr-mobile.tab_name';
+      tabNameLabel = 'herdr-mobile.tab_name',
+      deliverLabel = 'herdr-mobile.deliver';
 
   /// The prefixes of the id of a space of terminals in no tab nor space (`loose:` and the folder they started
   /// in), of a space the phone made without the Herdr app, and of a tab that is one terminal outside the app's
@@ -2710,6 +2878,287 @@ done''';
   (String, String)? terminalAt(String m, String address) {
     final (on, local) = address.contains('/') ? _local(parentOf(m) ?? m, address) : (m, address);
     return snapshotOf(on)?.panes.any((p) => p.id == local) == true ? (on, local) : null;
+  }
+
+  /// Files sent to [paneId] on [m], oldest first: its agent's, and those with no pane.
+  List<Delivery> deliveriesOf(String m, String? paneId) =>
+      _deliveries.where((d) => d.machine == m && (d.paneId == null || d.paneId == paneId)).toList();
+
+  /// Reconciles [_deliveries] for [m] with the `herdr-mobile.deliver*` labels on its terminals.
+  void _syncDeliveries(String m, {required bool notifyNew}) {
+    final terminals = _conns[m]?.terminals;
+    if (terminals == null) return;
+    final found = <(String paneId, String labelKey), Delivery>{};
+    for (final entry in terminals.entries) {
+      final local = entry.key;
+      final labels = entry.value['labels'];
+      if (labels is! Map) continue;
+      for (final le in labels.entries) {
+        final k = le.key;
+        final v = le.value;
+        if (k is! String || v is! String || v.isEmpty) continue;
+        if (k != deliverLabel && !k.startsWith('$deliverLabel.')) continue;
+        final d = Delivery.fromLabel(m, local, k, v);
+        if (d != null) found[(local, k)] = d;
+      }
+    }
+    _deliveries.removeWhere((d) {
+      if (d.machine != m) return false;
+      if (d.labelKey.isEmpty) {
+        return d.paneId != null && !terminals.containsKey(d.paneId);
+      }
+      final next = found[(d.paneId, d.labelKey)];
+      return next == null || next.id != d.id || next.remotePath != d.remotePath;
+    });
+    for (final d in found.values) {
+      final exists = _deliveries.any((e) => e.machine == m && e.paneId == d.paneId && e.labelKey == d.labelKey);
+      if (exists) continue;
+      _deliveries.add(d);
+      final seenKey = '$m/${d.paneId}/${d.id}';
+      final isNew = _seenDeliveries.add(seenKey);
+      if (notifyNew && isNew) _alertDelivery(d);
+    }
+  }
+
+  void _alertDelivery(Delivery d) {
+    final m = d.machine;
+    if (!_alerts || (_watching(m) && (d.paneId == null || d.paneId == selectedPaneId))) return;
+    if (d.paneId != null && _muted.contains('$m/${d.paneId}')) return;
+    final snap = snapshotOf(m);
+    final pane = snap?.panes.where((p) => p.id == d.paneId).firstOrNull;
+    final agentName = snap?.agents.where((a) => a.paneId == d.paneId).firstOrNull?.name ?? '';
+    final who = agentName.isEmpty ? 'An agent' : agentName[0].toUpperCase() + agentName.substring(1);
+    final title = '$who sent ${d.name}';
+    final place = [if (pane != null) snap!.placeOf(pane), nameOf(m)].where((s) => s.isNotEmpty).join(' · ');
+    if (Platform.isAndroid) {
+      final iconBytes = agentIconBytes(agentName);
+      _native('alert', {
+        'key': '$m/delivery/${d.id}',
+        'title': title,
+        'text': d.detail,
+        'place': place,
+        'machine': m,
+        'pane': d.paneId ?? '',
+        'urgent': false,
+        'delivery': d.id,
+        'action': d.isApk ? 'Install' : 'Open',
+        if (iconBytes != null) 'icon': iconBytes,
+      });
+    } else if (Platform.isLinux && _alertDesktop) {
+      Process.run('notify-send', [
+        '-a',
+        'Herdr',
+        '-i',
+        agentIconPath(agentName) ?? 'document-save',
+        title,
+        [if (d.detail.isNotEmpty) d.detail, place].where((s) => s.isNotEmpty).join('\n'),
+      ]).ignore();
+    }
+  }
+
+  /// Removes [d] from the offered list, cancels its notification, and clears its terminal label if any.
+  void dismissDelivery(Delivery d) {
+    _deliveries.remove(d);
+    _native('cancel', {'key': '${d.machine}/delivery/${d.id}'});
+    if (d.labelKey.isNotEmpty && d.paneId != null) {
+      final t = _conns[d.machine]?.terminals[d.paneId!];
+      final labels = t?['labels'];
+      if (labels is Map) {
+        t!['labels'] = Map.of(labels)..remove(d.labelKey);
+      }
+      linkOf(d.machine)?.call('terminal.label', {
+        'terminal': addressOf(d.machine, d.paneId!),
+        'labels': {d.labelKey: ''},
+      }).catchError((_) {});
+    }
+    notifyListeners();
+  }
+
+  String _resolveRemotePath(String m, String? paneId, String rawPath, {required bool forSftp}) {
+    if (rawPath.startsWith('/')) return rawPath;
+    if (rawPath.startsWith('~/')) {
+      if (m == 'local') return '${Platform.environment['HOME'] ?? ''}/${rawPath.substring(2)}';
+      if (forSftp) return rawPath.substring(2);
+      return rawPath;
+    }
+    final cwd = paneId == null ? null : cwdOf(m, paneId);
+    if (cwd != null && cwd.isNotEmpty) {
+      return cwd.endsWith('/') ? '$cwd$rawPath' : '$cwd/$rawPath';
+    }
+    return rawPath;
+  }
+
+  /// Downloads [d] (once) and opens it (or shares it on Android when [share] is true).
+  Future<void> openDelivery(Delivery d, {bool share = false}) async {
+    if (d.progress.value != null) return;
+    try {
+      var path = d.path;
+      if (path == null || !File(path).existsSync()) {
+        d.progress.value = 0;
+        path = d.path = await _downloadDelivery(d);
+      }
+      if (Platform.isAndroid) {
+        await _android.invokeMethod(share ? 'shareFile' : 'openFile', {'path': path, 'mime': d.mime});
+      } else {
+        await Process.run('xdg-open', [path]);
+      }
+    } catch (e) {
+      onError?.call('Could not open ${d.name}: ${e is PlatformException ? e.message : _parseError(e)}');
+    } finally {
+      d.progress.value = null;
+    }
+  }
+
+  Future<String> _downloadDelivery(Delivery d) async {
+    final String dir;
+    if (Platform.isAndroid) {
+      dir = (await _android.invokeMethod<String>('deliveriesDir'))!;
+      final kept = {for (final o in _deliveries) o.path};
+      for (final f in Directory(dir).listSync()) {
+        if (!kept.contains(f.path)) f.deleteSync();
+      }
+    } else if (onDownload == null && d.machine == 'local') {
+      final localPath = _resolveRemotePath(d.machine, d.paneId, d.remotePath, forSftp: false);
+      if (File(localPath).existsSync()) return localPath;
+      throw 'File not found: $localPath';
+    } else {
+      final xdg = await Process.run('xdg-user-dir', ['DOWNLOAD']).then((r) => (r.stdout as String).trim(), onError: (_) => '');
+      dir = xdg.isNotEmpty ? xdg : '${Platform.environment['HOME']}/Downloads';
+    }
+    final name = d.name.replaceAll('/', '_');
+    var file = File('$dir/$name');
+    final dot = name.lastIndexOf('.');
+    for (var i = 1; !Platform.isAndroid && file.existsSync(); i++) {
+      file = File('$dir/${dot > 0 ? '${name.substring(0, dot)} ($i)${name.substring(dot)}' : '$name ($i)'}');
+    }
+    final sink = file.openWrite();
+    try {
+      if (onDownload != null) {
+        await onDownload!(d, sink);
+      } else if (d.machine == 'local') {
+        final localPath = _resolveRemotePath(d.machine, d.paneId, d.remotePath, forSftp: false);
+        final src = File(localPath);
+        final total = await src.length();
+        var got = 0;
+        await for (final chunk in src.openRead()) {
+          sink.add(chunk);
+          got += chunk.length;
+          d.progress.value = total > 0 ? (got / total).clamp(0.0, 1.0) : 1.0;
+        }
+      } else {
+        var streamed = false;
+        if (parentOf(d.machine) == null) {
+          final link = linkOf(d.machine);
+          if (link != null) {
+            final sftpPath = _resolveRemotePath(d.machine, d.paneId, d.remotePath, forSftp: true);
+            streamed = await link.downloadSftp(
+              sftpPath,
+              sink,
+              onProgress: (got, total) {
+                final denom = (total != null && total > 0) ? total : d.size;
+                d.progress.value = denom > 0 ? (got / denom).clamp(0.0, 1.0) : 0.0;
+              },
+            );
+          }
+        }
+        if (!streamed) {
+          await _downloadViaExec(d, sink);
+        }
+      }
+      await sink.close();
+    } catch (_) {
+      await sink.close().catchError((_) {});
+      if (file.existsSync()) file.deleteSync();
+      rethrow;
+    }
+    return file.path;
+  }
+
+  /// Streams [d] in 512 KB base64 chunks through `machine.exec` (used for sub-machines without direct SSH).
+  Future<void> _downloadViaExec(Delivery d, IOSink sink) async {
+    final (link, prefix) = _route(d.machine);
+    if (link == null) throw '${nameOf(d.machine)} is not connected';
+    final on = prefix.isNotEmpty ? prefix.substring(0, prefix.length - 1) : null;
+    final rawPath = _resolveRemotePath(d.machine, d.paneId, d.remotePath, forSftp: false);
+    final sizeRes = await link.call('machine.exec', {
+      'argv': ['sh', '-c', 'p="\$1"; case "\$p" in "~/"*) p="\$HOME/\${p#~/}";; esac; wc -c < "\$p"', '_', rawPath],
+      if (on != null) 'on': on,
+      'timeout': 30,
+    }) as Map;
+    final sizeCode = sizeRes['code'] as int? ?? -1;
+    final sizeOut = utf8.decode(base64.decode('${sizeRes['stdout'] ?? ''}'), allowMalformed: true).trim();
+    final total = sizeCode == 0 ? (int.tryParse(sizeOut) ?? d.size) : d.size;
+    if (sizeCode != 0 && total <= 0) throw 'File not found: $rawPath';
+    const chunkBytes = 512 * 1024;
+    var got = 0;
+    for (var i = 0; ; i++) {
+      final res = await link.call('machine.exec', {
+        'argv': [
+          'sh',
+          '-c',
+          'p="\$1"; case "\$p" in "~/"*) p="\$HOME/\${p#~/}";; esac; dd if="\$p" bs=$chunkBytes skip=$i count=1 2>/dev/null',
+          '_',
+          rawPath,
+        ],
+        if (on != null) 'on': on,
+        'timeout': 60,
+      }) as Map;
+      final code = res['code'] as int? ?? -1;
+      if (code != 0) throw 'Could not read $rawPath (exit $code)';
+      final bytes = base64.decode('${res['stdout'] ?? ''}');
+      if (bytes.isEmpty) break;
+      sink.add(bytes);
+      got += bytes.length;
+      d.progress.value = total > 0 ? (got / total).clamp(0.0, 1.0) : 0.0;
+      if (total > 0 && got >= total) break;
+    }
+  }
+
+  /// Checks whether [rawPath] is an existing regular file on [m]; if so, offers it as a [Delivery] and opens it.
+  Future<bool> downloadIfExists(String m, String rawPath, {String? paneId}) async {
+    int? size;
+    if (m == 'local') {
+      final f = File(_resolveRemotePath(m, paneId, rawPath, forSftp: false));
+      if (!f.existsSync()) return false;
+      size = f.lengthSync();
+    } else {
+      final link = linkOf(m);
+      if (link == null) return false;
+      if (parentOf(m) == null) {
+        size = await link.statSftp(_resolveRemotePath(m, paneId, rawPath, forSftp: true));
+      }
+      if (size == null) {
+        final (routeLink, prefix) = _route(m);
+        if (routeLink == null) return false;
+        final resolved = _resolveRemotePath(m, paneId, rawPath, forSftp: false);
+        try {
+          final res = await routeLink.call('machine.exec', {
+            'argv': ['sh', '-c', 'p="\$1"; case "\$p" in "~/"*) p="\$HOME/\${p#~/}";; esac; test -f "\$p" && wc -c < "\$p"', '_', resolved],
+            if (prefix.isNotEmpty) 'on': prefix.substring(0, prefix.length - 1),
+            'timeout': 15,
+          }) as Map;
+          if ((res['code'] as int? ?? -1) != 0) return false;
+          final out = utf8.decode(base64.decode('${res['stdout'] ?? ''}'), allowMalformed: true).trim();
+          size = int.tryParse(out) ?? 0;
+        } catch (_) {
+          return false;
+        }
+      }
+    }
+    final name = rawPath.contains('/') ? rawPath.substring(rawPath.lastIndexOf('/') + 1) : rawPath;
+    final d = Delivery(
+      machine: m,
+      id: 'tap_${DateTime.now().millisecondsSinceEpoch}_$name',
+      remotePath: rawPath,
+      name: name,
+      mime: Delivery.mimeForName(name),
+      size: size,
+      paneId: paneId,
+    );
+    _deliveries.add(d);
+    notifyListeners();
+    openDelivery(d).ignore();
+    return true;
   }
 
   /// Reads [path] on [m], from [cwd] when it's relative: at most [limit] lines of its text, and how many it

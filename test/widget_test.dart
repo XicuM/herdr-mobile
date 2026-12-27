@@ -9,6 +9,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:herdr_mobile/models/session.dart';
 import 'package:herdr_mobile/models/agent_status.dart';
+import 'package:herdr_mobile/services/hc.dart';
 import 'package:herdr_mobile/services/herdr_client.dart';
 import 'package:herdr_mobile/ui/screens/agents_home_screen.dart';
 import 'package:herdr_mobile/changelog.dart';
@@ -3508,6 +3509,204 @@ void main() {
       ..write('m\x1b\\e');
     expect(terminal.buffer.lines[0].toString().trimRight(), 'abcde');
   });
+
+  group('Deliveries', () {
+    test('Delivery.fromLabel parses full JSON, minimal JSON, plain path, and rejects empty', () {
+      final apk = Delivery.fromLabel(
+        'me@box',
+        't1',
+        '${HerdrClientService.deliverLabel}.abc',
+        jsonEncode({
+          'id': 'abc',
+          'path': '/tmp/app-release.apk',
+          'name': 'app-release.apk',
+          'size': 61022208,
+          'title': 'Debug build',
+        }),
+      )!;
+      expect(apk.isApk, isTrue);
+      expect(apk.mime, 'application/vnd.android.package-archive');
+      expect(apk.detail, 'Debug build · 58.2 MB');
+      expect(apk.paneId, 't1');
+      expect(apk.remotePath, '/tmp/app-release.apk');
+
+      final minimal = Delivery.fromLabel(
+        'me@box',
+        't1',
+        '${HerdrClientService.deliverLabel}.xyz',
+        jsonEncode({'path': '/home/me/report.pdf'}),
+      )!;
+      expect(minimal.id, 'xyz');
+      expect(minimal.name, 'report.pdf');
+      expect(minimal.mime, 'application/pdf');
+      expect(minimal.detail, '');
+
+      final plain = Delivery.fromLabel('me@box', 't2', HerdrClientService.deliverLabel, '/var/log/shot.png')!;
+      expect(plain.name, 'shot.png');
+      expect(plain.mime, 'image/png');
+      expect(plain.remotePath, '/var/log/shot.png');
+
+      expect(Delivery.fromLabel('me@box', 't1', HerdrClientService.deliverLabel, '   '), isNull);
+      expect(Delivery.isBinaryName('app-release.apk'), isTrue);
+      expect(Delivery.isBinaryName('diagram.png'), isTrue);
+      expect(Delivery.isBinaryName('lib/main.dart'), isFalse);
+    });
+
+    test('labels event adds multiple deliveries and dismissDelivery clears the label', () async {
+      SharedPreferences.setMockInitialValues({});
+      const root = 'me@box';
+      final calls = <Map<String, dynamic>>[];
+      final link = _FakeHcLink((method, params) {
+        calls.add({'method': method, 'params': params});
+        if (method == 'events.subscribe') return {'channel': 1, 'terminals': const []};
+        if (method == 'machine.list') return {'machines': const []};
+        return {};
+      });
+      final client = HerdrClientService()..setMachines([root], []);
+      client.resetForTesting(root, [
+        {'address': 't1', 'state': 'live', 'cwd': '/home/me', 'turn': 0, 'labels': <String, String>{}},
+      ]);
+      await client.connectForTesting(root, link);
+      client.resetForTesting(root, [
+        {'address': 't1', 'state': 'live', 'cwd': '/home/me', 'turn': 0, 'labels': <String, String>{}},
+      ]);
+
+      final l1 = jsonEncode({'id': 'd1', 'path': '/tmp/a.apk', 'name': 'a.apk', 'size': 2048});
+      final l2 = jsonEncode({'id': 'd2', 'path': '/tmp/b.pdf', 'name': 'b.pdf', 'size': 4096});
+      client.handleNotificationForTesting(root, {
+        'method': 'event',
+        'params': {
+          'type': 'labels',
+          'terminal': 't1',
+          'data': {
+            'labels': {
+              '${HerdrClientService.deliverLabel}.d1': l1,
+              '${HerdrClientService.deliverLabel}.d2': l2,
+            },
+          },
+        },
+      });
+
+      final items = client.deliveriesOf(root, 't1');
+      expect(items.map((d) => d.id).toSet(), {'d1', 'd2'});
+
+      final first = items.firstWhere((d) => d.id == 'd1');
+      client.dismissDelivery(first);
+      expect(client.deliveriesOf(root, 't1').map((d) => d.id), ['d2']);
+      final labelCall = calls.firstWhere((c) => c['method'] == 'terminal.label');
+      expect(labelCall['params'], {
+        'terminal': 't1',
+        'labels': {'${HerdrClientService.deliverLabel}.d1': ''},
+      });
+    });
+
+    test('openDelivery downloads via hook and resets progress', () async {
+      SharedPreferences.setMockInitialValues({});
+      final tempDir = await Directory.systemTemp.createTemp('herdr_deliv_test_');
+      try {
+        final d = Delivery(
+          machine: 'me@box',
+          id: 't_dl',
+          remotePath: '/tmp/out.bin',
+          name: 'out.bin',
+          mime: 'application/octet-stream',
+          size: 5,
+          paneId: 't1',
+        );
+        final client = HerdrClientService();
+        client.onDownload = (delivery, sink) async {
+          delivery.progress.value = 0.5;
+          sink.add([1, 2, 3, 4, 5]);
+        };
+        // Pre-seed path in temp dir after download by pointing HOME for Linux Downloads fallback.
+        final target = File('${tempDir.path}/out.bin');
+        d.path = null;
+        await client.openDelivery(d);
+        expect(d.progress.value, isNull);
+        expect(d.path, isNotNull);
+        expect(File(d.path!).existsSync(), isTrue);
+        expect(File(d.path!).lengthSync(), 5);
+        File(d.path!).deleteSync();
+        if (target.existsSync()) target.deleteSync();
+        client.dispose();
+      } finally {
+        tempDir.deleteSync(recursive: true);
+      }
+    });
+
+    testWidgets('TerminalScreen shows delivery card and collapses extras behind N more', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      const root = 'me@box';
+      final client = HerdrClientService()
+        ..setMachines([root], [])
+        ..configure(root, connect: false);
+      client.resetForTesting(root, [
+        {
+          'address': 't1',
+          'state': 'live',
+          'cwd': '/home/me',
+          'turn': 0,
+          'status': {'app': 'claude-code', 'state': 'idle'},
+          'labels': {
+            '${HerdrClientService.deliverLabel}.1':
+                jsonEncode({'id': '1', 'path': '/tmp/one.pdf', 'name': 'one.pdf', 'size': 3000}),
+            '${HerdrClientService.deliverLabel}.2':
+                jsonEncode({'id': '2', 'path': '/tmp/two.apk', 'name': 'two.apk', 'size': 1048576, 'title': 'Release'}),
+          },
+        },
+      ]);
+      client.selectPane('t1');
+
+      await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
+      await tester.pump();
+
+      expect(find.text('two.apk'), findsOneWidget);
+      expect(find.text('Release · 1.0 MB'), findsOneWidget);
+      expect(find.text('1 more'), findsOneWidget);
+      expect(find.text('one.pdf'), findsNothing);
+
+      await tester.tap(find.text('1 more'));
+      await tester.pump();
+      expect(find.text('one.pdf'), findsOneWidget);
+      expect(find.text('Show fewer'), findsOneWidget);
+    });
+
+    testWidgets('AgentsHomeScreen shows paperclip and delivered filename on agent row', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      const root = 'me@box';
+      final client = HerdrClientService()
+        ..setMachines([root], [])
+        ..configure(root, connect: false);
+      client.resetForTesting(root, [
+        {
+          'address': 't1',
+          'state': 'live',
+          'cwd': '/home/me/app',
+          'title': 'Built APK',
+          'turn': 0,
+          'status': {'app': 'claude-code', 'state': 'idle'},
+          'labels': {
+            '${HerdrClientService.deliverLabel}.1':
+                jsonEncode({'id': '1', 'path': '/tmp/app.apk', 'name': 'app.apk', 'size': 2097152}),
+          },
+        },
+      ]);
+
+      await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: client)));
+      await tester.pump();
+
+      expect(find.byIcon(Icons.attach_file), findsOneWidget);
+      expect(find.textContaining('app.apk'), findsOneWidget);
+    });
+  });
+}
+
+class _FakeHcLink extends HcLink {
+  _FakeHcLink(this._handler) : super(const Stream.empty(), (_) {}, () {});
+  final dynamic Function(String method, Map<String, dynamic> params) _handler;
+
+  @override
+  Future<dynamic> call(String method, [Map<String, dynamic> params = const {}]) async => _handler(method, params);
 }
 
 class _RecordingClient extends HerdrClientService {

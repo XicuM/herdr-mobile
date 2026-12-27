@@ -38,7 +38,8 @@ class PhoneKey {
 /// Every frame is `[channel u32 LE][kind u8][len u32 LE][payload]` (herdr-core `schema/README.md`).
 class HcLink {
   /// Speaks over [output] (what the core writes) and [write] (to it); [close] ends the transport.
-  HcLink(Stream<Uint8List> output, this._write, this._close, {Stream<Uint8List>? errors}) {
+  HcLink(Stream<Uint8List> output, this._write, this._close, {Stream<Uint8List>? errors, SSHClient? ssh})
+      : _ssh = ssh {
     final err = StringBuffer();
     errors?.listen((b) => err.write(utf8.decode(b, allowMalformed: true)));
     output.listen(_read, onDone: () => _drop(err.toString().trim()), onError: (e) => _drop('$e'));
@@ -52,6 +53,7 @@ class HcLink {
 
   final void Function(Uint8List) _write;
   final void Function() _close;
+  final SSHClient? _ssh;
   final _calls = <int, Completer<dynamic>>{};
   final _streams = <int, void Function(int kind, Uint8List payload)>{};
   final _early = <int, List<(int, Uint8List)>>{};
@@ -96,7 +98,7 @@ class HcLink {
     final link = HcLink(session.stdout, session.write, () {
       session.close();
       ssh.close();
-    }, errors: session.stderr);
+    }, errors: session.stderr, ssh: ssh);
     ssh.done.then((_) => link._drop(null), onError: (e) => link._drop('$e'));
     try {
       await link.hello();
@@ -266,6 +268,50 @@ class HcLink {
       send(channel, credit, (ByteData(4)..setUint32(0, payload.length, Endian.little)).buffer.asUint8List());
     });
     return res;
+  }
+
+  /// Returns the byte size of [remotePath] over SFTP, or null when this link has no SSH client or stat fails.
+  Future<int?> statSftp(String remotePath) async {
+    final ssh = _ssh;
+    if (ssh == null) return null;
+    SftpClient? sftp;
+    try {
+      sftp = await ssh.sftp();
+      final attrs = await sftp.stat(remotePath);
+      return attrs.size ?? 0;
+    } catch (_) {
+      return null;
+    } finally {
+      await sftp?.close();
+    }
+  }
+
+  /// Streams [remotePath] over SFTP into [destination] (left open for the caller to close).
+  /// Returns false when this link has no SSH client (e.g. a local or unit-test link).
+  Future<bool> downloadSftp(
+    String remotePath,
+    StreamSink<List<int>> destination, {
+    void Function(int bytesRead, int? totalBytes)? onProgress,
+  }) async {
+    final ssh = _ssh;
+    if (ssh == null) return false;
+    final sftp = await ssh.sftp();
+    try {
+      final file = await sftp.open(remotePath, mode: SftpFileOpenMode.read);
+      try {
+        final total = (await file.stat()).size;
+        await file.downloadTo(
+          destination,
+          length: total,
+          onProgress: onProgress == null ? null : (n) => onProgress(n, total),
+        );
+      } finally {
+        await file.close();
+      }
+      return true;
+    } finally {
+      await sftp.close();
+    }
   }
 
   void dispose() {

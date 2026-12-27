@@ -267,13 +267,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             section('What the chat shows'),
             SwitchListTile(
-              secondary: const Icon(Icons.unfold_less),
-              title: const Text('Group commands'),
-              subtitle: const Text('Fold commands run in a row into one line. Tap it to see them all.'),
-              value: client.chatOptions.groupCommands,
-              onChanged: (v) => client.setChatOptions(groupCommands: v),
-            ),
-            SwitchListTile(
               secondary: const Icon(Icons.psychology_outlined),
               title: const Text('Thinking'),
               subtitle: const Text("The agent's thoughts, when it shares them"),
@@ -290,7 +283,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             SwitchListTile(
               secondary: const Icon(Icons.linear_scale),
               title: const Text('Message marks'),
-              subtitle: const Text('One on the left for each message of yours: tap to jump to it, or slide to find one'),
+              subtitle: const Text('One on the right for each message of yours: tap to jump to it, or slide to find one'),
               value: client.chatOptions.rail,
               onChanged: (v) => client.setChatOptions(rail: v),
             ),

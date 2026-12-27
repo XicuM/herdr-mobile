@@ -312,7 +312,7 @@ class _ChatViewState extends State<ChatView> {
     final split = found < 0 ? items.length : found;
     // No wider than reads well, on a tablet.
     final side = math.max(16.0, (width - 760) / 2);
-    final padding = EdgeInsets.only(left: rail ? math.max(side, _Rail.width + 4) : side, right: side);
+    final padding = EdgeInsets.only(left: side, right: rail ? math.max(side, _Rail.width + 4) : side);
 
     Widget itemAt(int at) {
       final item = items[at];
@@ -324,8 +324,6 @@ class _ChatViewState extends State<ChatView> {
           item,
           agentName: feed.format.displayName,
           onOpenUrl: widget.onOpenUrl,
-          follows: at > 0 && items[at - 1] is ChatCommand,
-          followed: at < items.length - 1 && items[at + 1] is ChatCommand,
         ),
       );
     }
@@ -558,7 +556,7 @@ class _BuiltState extends State<_Built> {
   Widget build(BuildContext context) => widget.child;
 }
 
-/// A mark on the left for each of the person's messages, the one being read longer: a tap jumps to the
+/// A mark on the right for each of the person's messages, the one being read longer: a tap jumps to the
 /// nearest, and sliding along them shows each until it's let go.
 class _Rail extends StatefulWidget {
   const _Rail({required this.marks, required this.current, required this.onJump});
@@ -587,7 +585,7 @@ class _RailState extends State<_Rail> {
         if (gap <= 0) return const SizedBox.shrink();
         final height = gap * n + 2 * _pad;
         final top = (box.maxHeight - height) / 2;
-        final left = math.max(0.0, (box.maxWidth - 760) / 2 - _Rail.width);
+        final right = math.max(0.0, (box.maxWidth - 760) / 2 - _Rail.width);
         int nearest(double y) => ((y - _pad) / gap).floor().clamp(0, n - 1);
         void slide(double y) {
           final at = nearest(y);
@@ -604,7 +602,7 @@ class _RailState extends State<_Rail> {
         return Stack(
           children: [
             Positioned(
-              left: left,
+              right: right,
               top: top,
               width: _Rail.width,
               height: height,
@@ -637,12 +635,12 @@ class _RailState extends State<_Rail> {
             ),
             if (_at case final at? when at < n)
               Positioned(
-                left: left + _Rail.width + 8,
-                right: 48,
+                left: 48,
+                right: right + _Rail.width + 8,
                 top: (top + _pad + gap * (at + 0.5) - 36).clamp(8.0, math.max(8.0, box.maxHeight - 80)),
                 child: IgnorePointer(
                   child: Align(
-                    alignment: Alignment.centerLeft,
+                    alignment: Alignment.centerRight,
                     child: Material(
                       color: scheme.inverseSurface,
                       elevation: 3,
@@ -682,7 +680,7 @@ class _Marks extends CustomPainter {
     final step = math.max(1, (5 / gap).ceil());
     void mark(int i, double length, Color c) {
       final y = pad + gap * (i + 0.5);
-      canvas.drawLine(Offset(8, y), Offset(8 + length, y), paint..color = c);
+      canvas.drawLine(Offset(size.width - 8, y), Offset(size.width - 8 - length, y), paint..color = c);
     }
 
     for (var i = 0; i < n; i += step) {
@@ -808,11 +806,11 @@ class _Item extends StatelessWidget {
           ],
         );
       case ChatMessage(:final text):
+        return Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: ChatMarkdown(text, onOpenUrl: onOpenUrl));
+      case final ChatCommand command:
         if (parseQuestionPrompt(command) case final prompt?) {
           return _AnsweredQuestionCard(prompt: prompt);
         }
-        return Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: ChatMarkdown(text, onOpenUrl: onOpenUrl));
-      case final ChatCommand command:
         return _Command(command, follows: follows, followed: followed);
       case final ChatCommands group:
         return _Group(group);
@@ -902,9 +900,10 @@ class _CodeBlock extends MarkdownElementBuilder {
 
 /// Copies [text], turning into a tick for a moment.
 class _Copy extends StatefulWidget {
-  const _Copy(this.text, {this.tooltip = 'Copy'});
+  const _Copy(this.text, {this.tooltip = 'Copy', this.label});
   final String text;
   final String tooltip;
+  final String? label;
 
   @override
   State<_Copy> createState() => _CopyState();
@@ -919,17 +918,32 @@ class _CopyState extends State<_Copy> {
     super.dispose();
   }
 
+  void _copy() {
+    Clipboard.setData(ClipboardData(text: widget.text));
+    _done?.cancel();
+    setState(() => _done = Timer(const Duration(seconds: 2), () => setState(() => _done = null)));
+  }
+
   @override
-  Widget build(BuildContext context) => IconButton(
-        tooltip: widget.tooltip,
-        iconSize: 20,
-        icon: Icon(_done == null ? Icons.content_copy : Icons.check),
-        onPressed: () {
-          Clipboard.setData(ClipboardData(text: widget.text));
-          _done?.cancel();
-          setState(() => _done = Timer(const Duration(seconds: 2), () => setState(() => _done = null)));
-        },
+  Widget build(BuildContext context) {
+    final icon = _done == null ? Icons.content_copy : Icons.check;
+    if (widget.label case final label?) {
+      return Tooltip(
+        message: widget.tooltip,
+        child: TextButton.icon(
+          onPressed: _copy,
+          icon: Icon(icon, size: 18),
+          label: Text(label),
+        ),
       );
+    }
+    return IconButton(
+      tooltip: widget.tooltip,
+      iconSize: 20,
+      icon: Icon(icon),
+      onPressed: _copy,
+    );
+  }
 }
 
 /// HTML at the start of a line, as written: the widget leaves out whole blocks of it otherwise.
@@ -1097,20 +1111,32 @@ class _CommandState extends State<_Command> with AutomaticKeepAliveClientMixin {
                     else
                       _Long(c.output!.trimRight(), style: mono.copyWith(color: c.failed ? scheme.error : null)),
                     const SizedBox(height: 4),
-                    Row(children: [
-                      TextButton.icon(
-                        onPressed: () => setState(() {
-                          _open = false;
-                          updateKeepAlive();
-                        }),
-                        icon: const Icon(Icons.expand_less, size: 20),
-                        label: const Text('Collapse'),
+                    SizedBox(
+                      width: double.infinity,
+                      child: Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          TextButton.icon(
+                            onPressed: () => setState(() {
+                              _open = false;
+                              updateKeepAlive();
+                            }),
+                            icon: const Icon(Icons.expand_less, size: 20),
+                            label: const Text('Collapse'),
+                          ),
+                          Wrap(
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              _Copy(shell ? c.summary : '${c.name} ${c.summary}'.trim(),
+                                  tooltip: 'Copy command', label: 'Command'),
+                              if (c.done && c.output!.trim().isNotEmpty)
+                                _Copy(c.output!.trimRight(), tooltip: 'Copy output', label: 'Output'),
+                            ],
+                          ),
+                        ],
                       ),
-                      const Spacer(),
-                      if (c.done && c.output!.trim().isNotEmpty)
-                        _Copy(c.output!.trimRight(), tooltip: 'Copy output'),
-                      _Copy(shell ? c.summary : '${c.name} ${c.summary}'.trim(), tooltip: 'Copy command'),
-                    ]),
+                    ),
                   ],
                 ),
               ),

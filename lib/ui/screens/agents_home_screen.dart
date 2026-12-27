@@ -931,6 +931,8 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     // As a chat: where it is in the name's place, and the summary its terminal shows as the last message.
     final place = pane != null ? snapshot.placeOf(pane) : '';
     final summary = pane?.terminalTitle ?? '';
+    // A file it sent leads the second line until opened or dismissed.
+    final file = client.deliveriesOf(machine, agent.paneId).where((d) => d.paneId == agent.paneId).lastOrNull;
     final dim = TextStyle(color: scheme.outline);
     final current = _isWide(context) && client.machine == machine && client.selectedPaneId == agent.paneId;
     final tileColor = selected ? scheme.secondaryContainer : scheme.surface;
@@ -1078,8 +1080,25 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
               child: Row(
                 children: [
                   Expanded(
-                    child: Text(summary.isEmpty ? agent.name : summary,
-                        maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: scheme.onSurfaceVariant)),
+                    child: file != null
+                        ? Text.rich(
+                            TextSpan(children: [
+                              WidgetSpan(
+                                alignment: PlaceholderAlignment.middle,
+                                child: Icon(Icons.attach_file, size: 14, color: scheme.onSurfaceVariant),
+                              ),
+                              TextSpan(
+                                text: file.name,
+                                style: const TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                              if (summary.isNotEmpty) TextSpan(text: ' · $summary'),
+                            ]),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: scheme.onSurfaceVariant),
+                          )
+                        : Text(summary.isEmpty ? agent.name : summary,
+                            maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: scheme.onSurfaceVariant)),
                   ),
                   if (muted) ...[
                     const SizedBox(width: 4),
