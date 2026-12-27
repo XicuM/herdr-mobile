@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import '../models/transcript.dart';
+import 'saved_chats.dart';
 
 /// What a command run on the agent's machine wrote; [truncated] when it wrote more than herdr-core keeps.
 typedef ExecResult = ({int code, String out, String err, bool truncated});
@@ -27,18 +28,36 @@ class PendingMessage {
 ///
 /// Every read names the session anew, as `/clear` and `/resume` change it, and checks itself: a count of the
 /// lines sent, and a checksum of the last line already here, so a transcript that was rewritten, or a read cut
-/// short, is read again whole rather than shown wrong.
+/// short, is read again whole rather than shown wrong. It starts from the chat the phone [saved], if any, which
+/// shows before anything is read, and goes on from there; [save] keeps what it has.
 class ChatFeed extends ChangeNotifier {
   ChatFeed({
     required this.pid,
     required this.exec,
     this.format = TranscriptFormat.claude,
     List<PendingMessage>? pending,
-  }) : pending = pending ?? [];
+    SavedChat? saved,
+    this.save,
+  }) : pending = pending ?? [] {
+    // One of another agent's, that ran in the same terminal before, isn't this one's.
+    if (saved == null || saved.format != format) return;
+    _session = saved.session;
+    _first = saved.first;
+    _last = saved.last;
+    _sum = saved.sum;
+    _lines.addAll(saved.lines);
+    _parse();
+  }
 
   final int? Function() pid;
   final Future<ExecResult> Function(List<String> argv) exec;
   final TranscriptFormat format;
+  final void Function(SavedChat chat)? save;
+
+  /// While it changes, it's kept this often, and once more when it's left.
+  static const saveEvery = Duration(seconds: 15);
+  DateTime? _savedAt;
+  bool _unsaved = false;
 
   static const pageLines = 250;
   static const period = Duration(seconds: 2);
@@ -78,6 +97,17 @@ class ChatFeed extends ChangeNotifier {
   void stop() {
     _timer?.cancel();
     _timer = null;
+    _save();
+  }
+
+  void _save({bool now = true}) {
+    if (!_unsaved || save == null || _lines.isEmpty) return;
+    if (!now && _savedAt != null && DateTime.now().difference(_savedAt!) < saveEvery) return;
+    _unsaved = false;
+    _savedAt = DateTime.now();
+    // Its latest page, however far back it was read.
+    final from = _lines.length > pageLines ? _lines.length - pageLines : 0;
+    save!((format: format, session: _session, first: _first + from, last: _last, sum: _sum, lines: _lines.sublist(from)));
   }
 
   @override
@@ -106,7 +136,10 @@ class ChatFeed extends ChangeNotifier {
 
   Future<void> _poll() async {
     final p = pid();
-    if (p == null) return _unavailable("This agent's process isn't known yet.");
+    if (p == null) {
+      const why = "This agent's process isn't known yet.";
+      return _lines.isEmpty ? _unavailable(why) : _failed(why); // what's here can be read meanwhile
+    }
     try {
       final r = await _fetch(['$p', _session, '$_last', _sum.isEmpty ? '-' : _sum, '$_page', '0']);
       if (_disposed) return;
@@ -123,6 +156,8 @@ class ChatFeed extends ChangeNotifier {
       _lines.addAll(r.lines);
       _last = r.last;
       _sum = r.sum;
+      if (r.reset || r.lines.isNotEmpty) _unsaved = true;
+      _save(now: false);
       if (changed) {
         _parse();
       } else if (wasStale || pending.isNotEmpty) {

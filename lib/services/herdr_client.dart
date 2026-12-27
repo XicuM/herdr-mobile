@@ -12,6 +12,7 @@ import '../ui/widgets/agent_avatar.dart';
 import '../models/transcript.dart';
 import 'chat_feed.dart';
 import 'hc.dart';
+import 'saved_chats.dart';
 
 /// What the volume keys do on the terminal screen; [volume] leaves them to the system.
 enum VolumeKeys { fontSize, arrows, volume }
@@ -68,6 +69,11 @@ class _Conn {
   /// (its `herdr-app` document: spaces, tabs, panes), null without the app.
   final terminals = <String, Map>{};
   Map? layout;
+
+  /// Its terminals and layout are those the phone kept, not yet replaced by the machine's own; and when what
+  /// the machine says was last kept.
+  bool restored = false;
+  DateTime? keptAt;
 
   /// Subscription usage by agent (`claude`, `opencode`…) as herdr-usage reads it on this machine (its program,
   /// else its mod's entries in the Herdr app's `shared.json`); roots only, the same account everywhere.
@@ -221,6 +227,9 @@ class HerdrClientService extends ChangeNotifier {
   /// a quick look elsewhere) they close, and [_sync] dials none until the app is back. With alerts, they stay.
   void _sleepSoon() {
     _stopDiscoveryTimer();
+    for (final m in _machines) {
+      _keep(m, now: true);
+    }
     _sleep?.cancel();
     _sleep = Timer(const Duration(minutes: 1), () {
       if (_alerts || _disposed) return;
@@ -623,7 +632,61 @@ class HerdrClientService extends ChangeNotifier {
         exec: chatExec ?? (argv) => _exec(m, argv, timeout: 20),
         format: _chatFormat(m, paneId) ?? TranscriptFormat.claude,
         pending: _sending.putIfAbsent('$m/$paneId', () => []),
+        saved: saved?.chat(m, paneId),
+        save: saved == null
+            ? null
+            // Not one whose terminal or machine went while it was open.
+            : (chat) => _conns[m]?.terminals.containsKey(paneId) == true ? saved!.saveChat(m, paneId, chat) : null,
       );
+
+  /// What's kept to read without a connection, if anywhere: set before [load].
+  SavedChats? saved;
+
+  /// Shows [m]'s agents as they were when last connected, until it is.
+  void _restore(String m) {
+    final kept = saved?.agents(m);
+    final terminals = kept?['terminals'];
+    if (terminals is! Map || _conns[m]?.connected == true) return;
+    final c = _conns.putIfAbsent(m, _Conn.new)..restored = true;
+    try {
+      c.terminals.addAll({for (final e in terminals.entries) '${e.key}': e.value as Map});
+      c.layout = kept!['layout'] as Map?;
+      _rebuild(m);
+    } catch (e) {
+      debugPrint('The kept agents of $m could not be read: $e');
+      _conns[m] = _Conn();
+    }
+  }
+
+  /// Keeps [m]'s agents, at most every 10 s unless [now].
+  void _keep(String m, {bool now = false}) {
+    final c = _conns[m];
+    if (saved == null || c == null || !c.connected || c.restored) return;
+    if (!now && c.keptAt != null && DateTime.now().difference(c.keptAt!) < const Duration(seconds: 10)) return;
+    c.keptAt = DateTime.now();
+    saved!.saveAgents(m, {'terminals': c.terminals, 'layout': c.layout});
+  }
+
+  /// Reads what [paneId] on [m] just said, out of sight, so it's there to read without a connection.
+  Future<void> _keepChat(String m, String paneId) async {
+    if (saved == null || !isChat(m, paneId) || (_watching(m) && paneId == selectedPaneId)) return;
+    // The turn can end a moment before its last lines are written.
+    await Future.delayed(const Duration(seconds: 2));
+    if (_disposed || !isConnected(m)) return;
+    final feed = chatFeed(m, paneId);
+    try {
+      // A read too large for one answer asks for less the next time.
+      for (var i = 0; i < 3; i++) {
+        await feed.poll();
+        if (feed.state != ChatState.loading || !isConnected(m)) break;
+      }
+    } finally {
+      feed.dispose();
+    }
+  }
+
+  /// Forgets every chat and agent kept on the phone.
+  Future<void> clearSaved() async => saved?.clear();
 
   /// Messages sent from each chat that aren't in its transcript yet, by `machine/pane_id`.
   final _sending = <String, List<PendingMessage>>{};
@@ -805,6 +868,7 @@ class HerdrClientService extends ChangeNotifier {
     _spaceColors = _pairs(p.getStringList('space_colors') ?? []);
     final active = p.getString('hc_active');
     _machine = active != null && _machines.contains(active) ? active : _machines.firstOrNull ?? '';
+    _machines.forEach(_restore);
   }
 
   /// Opens the connections, once the saved state is loaded.
@@ -1032,6 +1096,11 @@ class HerdrClientService extends ChangeNotifier {
       _conns.putIfAbsent(m, _Conn.new).terminals[local] = t;
     }
     for (final m in [root, ..._machines.where((x) => parentOf(x) == root)]) {
+      // One its core can't reach just now has none in the list, but isn't without any.
+      if (_conns[m]!.terminals.isEmpty && m != root) continue;
+      saved?.keepOnly(m, {for (final e in _conns[m]!.terminals.entries) if (e.value['state'] != 'finished') e.key});
+    }
+    for (final m in [root, ..._machines.where((x) => parentOf(x) == root)]) {
       _rebuild(m);
     }
   }
@@ -1057,6 +1126,7 @@ class HerdrClientService extends ChangeNotifier {
             c.terminals[local] = Map.of(data);
           case 'removed' || 'finished':
             c.terminals.remove(local);
+            saved?.deleteChat(m, local);
           case 'status' when t != null:
             // Updates that only change the title or records keep when the state last changed.
             if ((t['status'] as Map?)?['state'] != (data['status'] as Map?)?['state']) {
@@ -1098,6 +1168,7 @@ class HerdrClientService extends ChangeNotifier {
     } on HcError catch (e) {
       _conns[m]?.error = e.kind == 'unavailable' || e.kind == 'machine_unknown' ? e.message : null;
     }
+    _conns[m]?.restored = false;
     _rebuild(m);
   }
 
@@ -1245,7 +1316,7 @@ class HerdrClientService extends ChangeNotifier {
     // those), `~` none; a gone space's is dropped, once the app's layout says which are gone.
     final had = _spaceColors.length;
     final ids = {for (final w in workspaces) '$m#${w.id}'};
-    if (c.layout != null) _spaceColors.removeWhere((k, _) => k.startsWith('$m#') && !ids.contains(k));
+    if (c.layout != null && !c.restored) _spaceColors.removeWhere((k, _) => k.startsWith('$m#') && !ids.contains(k));
     final counts = {for (final color in spacePalette) color: 0};
     var changed = _spaceColors.length != had;
     for (final e in _spaceColors.entries) {
@@ -1263,6 +1334,7 @@ class HerdrClientService extends ChangeNotifier {
     // A space somewhere new: ask git there.
     final unknown = {for (final w in workspaces) if (!c.git.containsKey(w.folder)) w.folder};
     if (unknown.isNotEmpty && c.connected) _fetchGit(m, unknown);
+    _keep(m);
   }
 
   /// Git in each folder given as an argument (home for an empty one): a line each, empty outside git, else
@@ -1565,6 +1637,7 @@ done''';
     for (final m in gone) {
       _close(m);
       _conns.remove(m);
+      saved?.deleteMachine(m);
     }
     _machines = _machines.where((x) => !gone.contains(x)).toList();
     _names = {..._names}..removeWhere((k, _) => gone.contains(k));
@@ -1717,6 +1790,7 @@ done''';
         return;
       }
       discoverMachines();
+      _machines.forEach(_keep);
       // Usage moves slowly, and herdr-usage itself asks each provider every two to five minutes.
       if (++_ticks % 6 == 0) {
         for (final r in _machines.where((x) => parentOf(x) == null && isConnected(x))) {
@@ -1970,7 +2044,8 @@ done''';
     c.raw = snapshot;
     _show(m);
     // After a dropout [before] is the last snapshot seen, so what changed meanwhile still alerts.
-    if (before != null && _alerts) _alertChanges(m, before, snapshot);
+    // Since the agents were kept, too much may have: the list says it.
+    if (before != null && _alerts && !c.restored) _alertChanges(m, before, snapshot);
     // A turn that ends has likely changed its checkout: ask git now rather than with the next minute's.
     if (before != null) {
       final turns = {for (final a in before.agents) a.paneId: a.completionSeq};
@@ -1986,7 +2061,7 @@ done''';
     // A pane gone mustn't leave its completion count, nor its mute, to a later one.
     c.completions.removeWhere((id, _) => !snapshot.panes.any((p) => p.id == id));
     // Until the layout is in, tabbed panes without a running agent are missing, not gone.
-    if (c.layout == null) return notifyListeners();
+    if (c.layout == null || c.restored) return notifyListeners();
     // A pane id has no slash, so the key's machine is all before its last one.
     final gone =
         _muted.where((k) => k.substring(0, k.lastIndexOf('/')) == m && !snapshot.panes.any((p) => '$m/${p.id}' == k));
@@ -2108,13 +2183,15 @@ done''';
       final seen = completions[pane.id] ?? wasAgent?.completionSeq ?? 0;
       final seq = agent?.completionSeq ?? 0;
       if (seq > seen) completions[pane.id] = seq;
-      if (_muted.contains('$m/${pane.id}')) continue;
 
       final wasBlocked = wasAgent?.status == 'blocked' || was?.agentStatus == 'blocked';
       final blocked = !wasBlocked && (agent?.status == 'blocked' || pane.agentStatus == 'blocked');
       // A turn also ends when the agent stops to ask: that's the needs-you alert, not a second one.
       final finished = wasAgent != null && seq > seen && agent?.status != 'blocked' && pane.agentStatus != 'blocked';
       if (!blocked && !finished) continue;
+      _keepChat(m, pane.id).ignore();
+      _keep(m, now: true);
+      if (_muted.contains('$m/${pane.id}')) continue;
       if (blocked && !_alertBlocked) continue;
       if (finished && !_alertFinished) continue;
       final agentName = (agent?.name.isNotEmpty == true ? agent?.name : wasAgent?.name) ?? '';

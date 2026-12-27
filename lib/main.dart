@@ -3,12 +3,14 @@ import 'package:flutter/services.dart';
 import 'package:material_color_utilities/material_color_utilities.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'services/herdr_client.dart';
+import 'services/saved_chats.dart';
 import 'ui/screens/agents_home_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   final client = HerdrClientService()
+    ..saved = await SavedChats.open()
     ..load(await SharedPreferences.getInstance())
     ..start();
 

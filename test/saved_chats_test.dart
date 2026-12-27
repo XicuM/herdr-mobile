@@ -1,0 +1,236 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:herdr_mobile/changelog.dart';
+import 'package:herdr_mobile/models/transcript.dart';
+import 'package:herdr_mobile/services/chat_feed.dart';
+import 'package:herdr_mobile/services/herdr_client.dart';
+import 'package:herdr_mobile/services/saved_chats.dart';
+import 'package:herdr_mobile/ui/screens/agents_home_screen.dart';
+import 'package:herdr_mobile/ui/screens/settings_screen.dart';
+import 'package:herdr_mobile/ui/screens/terminal_screen.dart';
+import 'package:herdr_mobile/ui/widgets/chat_view.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+const m = 'me@host:22';
+String user(String id, String text) => jsonEncode({'type': 'user', 'uuid': id, 'message': {'content': text}});
+String said(String id, String text) => jsonEncode({
+      'type': 'assistant', 'uuid': id, 'message': {'id': id, 'content': [{'type': 'text', 'text': text}]}
+    });
+
+SavedChat chat(List<String> lines, {int first = 1, String session = 's1'}) =>
+    (format: TranscriptFormat.claude, session: session, first: first, last: first + lines.length - 1, sum: 'x', lines: lines);
+
+Map<String, dynamic> terminal(String address, {String state = 'idle', int turn = 1}) => {
+      'address': address, 'state': 'live', 'turn': turn, 'title': 'Fix the build', 'cwd': '/home/me/app',
+      'status': {'app': 'claude-code', 'state': state}, 'foreground': {'pid': 7, 'name': 'claude', 'cwd': '/home/me/app'},
+    };
+
+void main() {
+  late Directory dir;
+  late SavedChats saved;
+  setUp(() => saved = SavedChats(dir = Directory.systemTemp.createTempSync('saved_chats')));
+  // Each test waits for its own writes: a widget test's can't be waited for from here, off its fake clock.
+  tearDown(() => dir.deleteSync(recursive: true));
+
+  /// Lets the files a widget test's fake clock holds up be written.
+  Future<void> written(WidgetTester tester) async {
+    var done = false;
+    saved.done.then((_) => done = true);
+    for (var i = 0; i < 200 && !done; i++) {
+      await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 5)));
+      await tester.pump();
+    }
+    expect(done, isTrue);
+  }
+
+  /// As after the app was closed: only what's on disk.
+  SavedChats reopened() => SavedChats(dir);
+
+  test('A chat comes back as it was, before and after it is on disk', () async {
+    final c = chat([user('u1', 'Hé 👋'), said('a1', 'Hi')], first: 40);
+    saved.saveChat(m, 't1', c);
+    expect(saved.chat(m, 't1')!.lines, c.lines);
+    await saved.done;
+    final back = reopened().chat(m, 't1')!;
+    expect((back.session, back.first, back.last, back.sum), ('s1', 40, 41, 'x'));
+    expect(back.lines, c.lines);
+    expect(reopened().chat(m, 't2'), isNull);
+    expect(reopened().chat('$m/m/vps', 't1'), isNull);
+  });
+
+  test('A long chat keeps its end, and its line numbers', () async {
+    saved.saveChat(m, 't1', chat([for (var i = 0; i < 5; i++) '$i${'x' * 300000}']));
+    await saved.done;
+    final back = reopened().chat(m, 't1')!;
+    expect((back.first, back.last, back.lines.first[0]), (3, 5, '2'));
+  });
+
+  test('A damaged file is no chat', () async {
+    saved.saveChat(m, 't1', chat(['{}', '{}']));
+    await saved.done;
+    final f = dir.listSync(recursive: true).whereType<File>().single;
+    f.writeAsStringSync(f.readAsStringSync().split('\n').take(2).join('\n'));
+    expect(reopened().chat(m, 't1'), isNull);
+    f.writeAsStringSync('');
+    expect(reopened().chat(m, 't1'), isNull);
+  });
+
+  test('Closed terminals, removed machines and the oldest chats are let go of', () async {
+    for (final p in ['t1', 't2', 't3']) {
+      saved.saveChat(m, p, chat(['{}']));
+    }
+    saved.saveChat('other', 't1', chat(['{}']));
+    saved.saveAgents(m, {'terminals': {}});
+    saved.deleteChat(m, 't1');
+    saved.keepOnly(m, {'t1', 't2'});
+    await saved.done;
+    expect([for (final p in ['t1', 't2', 't3']) reopened().chat(m, p) != null], [false, true, false]);
+    expect(reopened().agents(m), isNotNull);
+    saved.deleteMachine(m);
+    await saved.done;
+    expect(reopened().chat(m, 't2') ?? reopened().agents(m), isNull);
+    expect(reopened().chat('other', 't1'), isNotNull);
+    for (var i = 0; i < SavedChats.maxChats + 3; i++) {
+      saved.saveChat(m, 'n$i', chat(['{}']));
+    }
+    await saved.done;
+    expect(dir.listSync(recursive: true).where((f) => f.path.endsWith('.chat')).length, SavedChats.maxChats);
+    await saved.clear();
+    expect(await saved.size(), 0);
+  });
+
+  test('A feed starts from the saved chat, asks only for what is new and saves it', () async {
+    final asked = <List<String>>[];
+    SavedChat? kept;
+    var pid = 0;
+    final feed = ChatFeed(
+      pid: () => pid == 0 ? null : pid,
+      saved: chat([user('u1', 'Hello')], first: 9),
+      save: (c) => kept = c,
+      exec: (argv) async {
+        asked.add(argv.sublist(4));
+        return (code: 0, out: 'chat s1 10 10 y more\n${said('a1', 'Hi')}\n', err: '', truncated: false);
+      },
+    );
+    expect((feed.state, feed.items.length), (ChatState.ready, 1));
+    await feed.poll(); // its process isn't known at first: what's here stays
+    expect((feed.state, feed.items.length), (ChatState.ready, 1));
+    pid = 7;
+    await feed.poll();
+    expect(asked.single.take(4), ['7', 's1', '9', 'x']);
+    expect(feed.items.length, 2);
+    feed.dispose();
+    expect((kept!.first, kept!.last, kept!.sum, kept!.lines.length), (9, 10, 'y', 2));
+  });
+
+  test("Another agent's saved chat isn't shown as this one's", () async {
+    saved.saveChat(m, 't1', chat([user('u1', 'Hello')]));
+    await saved.done;
+    final feed = ChatFeed(
+      pid: () => null,
+      format: TranscriptFormat.antigravity,
+      saved: reopened().chat(m, 't1'),
+      exec: (_) async => throw StateError('no process to read'),
+    );
+    expect((feed.state, feed.items.length), (ChatState.loading, 0));
+    feed.dispose();
+  });
+
+  test('A new session takes the place of the saved one', () async {
+    final feed = ChatFeed(
+      pid: () => 7,
+      saved: chat([user('u1', 'Old')]),
+      exec: (_) async => (code: 0, out: 'chat s2 1 1 z reset\n${user('u9', 'New')}\n', err: '', truncated: false),
+    );
+    await feed.poll();
+    expect(feed.items.single.id, contains('u9'));
+    feed.dispose();
+  });
+
+  Future<HerdrClientService> client([SavedChats? s]) async {
+    SharedPreferences.setMockInitialValues({
+      'last_seen_changelog': changelog.first.$1, 'hc_machines': [m], 'background_alerts': false,
+    });
+    return HerdrClientService()
+      ..saved = s ?? saved
+      ..load(await SharedPreferences.getInstance());
+  }
+
+  test('The agents are kept while connected and shown before connecting, without alerts for what they missed', () async {
+    final before = await client();
+    before.setConnectedForTesting(m, true);
+    before.resetForTesting(m, [terminal('t1')], {'spaces': []});
+    // Until the machine's own layout is in, nothing says it's all there, but a machine never kept has nothing older.
+    await saved.done;
+    expect(saved.agents(m)!['terminals'].keys, ['t1']);
+
+    final after = await client(reopened());
+    expect(after.isConnected(m), isFalse);
+    expect(after.agentRows().single.$3.name, 'claude');
+    // The machine's own take their place, and only its live terminals' chats stay.
+    after.saved!.saveChat(m, 't1', chat(['{}']));
+    after.setConnectedForTesting(m, true);
+    after.resetForTesting(m, [terminal('t2')], {'spaces': []});
+    await after.saved!.done;
+    expect(after.agentRows().single.$3.paneId, 't2');
+    expect(after.saved!.chat(m, 't1'), isNull);
+  });
+
+  testWidgets('Without a connection, the list and the chat are there to read', (tester) async {
+    saved.saveAgents(m, {'terminals': {'t1': terminal('t1', state: 'working'), 't2': terminal('t2')}, 'layout': null});
+    saved.saveChat(m, 't1', chat([user('u1', 'Fix it'), said('a1', 'It is **fixed**')], first: 30));
+    final c = await client();
+    await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: c)));
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsNWidgets(1)); // the working agent's mark
+    expect(find.text('Fix the build'), findsNWidgets(2));
+
+    c.selectPane('t1');
+    await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: c)));
+    await tester.pump();
+    expect(find.byType(ChatView), findsOneWidget);
+    expect(find.text('Fix it'), findsOneWidget);
+    expect(find.textContaining('fixed', findRichText: true), findsWidgets);
+    expect(find.text('Reconnecting…'), findsWidgets);
+    expect(find.text('Working…'), findsNothing);
+    expect(find.text('Connect to load earlier messages'), findsOneWidget);
+
+    c.selectPane('t2'); // never opened: says so, no wheel
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Not on this phone yet'), findsOneWidget);
+    expect(find.descendant(of: find.byType(ChatView), matching: find.byType(CircularProgressIndicator)), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 2));
+    await written(tester);
+  });
+
+  testWidgets('An agent that finishes out of sight has its chat kept', (tester) async {
+    final c = (await client())..setAlerts(true);
+    c.chatExec = (_) async => (code: 0, out: 'chat s1 1 1 x reset\n${said('a1', 'Done')}\n', err: '', truncated: false);
+    c.setConnectedForTesting(m, true);
+    c.resetForTesting(m, [terminal('t1', state: 'working')], {'spaces': []});
+    expect(saved.chat(m, 't1'), isNull);
+    c.handleNotificationForTesting(m, {'method': 'event', 'params': {'terminal': 't1', 'type': 'turn', 'data': {'turn': 2}}});
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    expect(saved.chat(m, 't1')!.lines.single, contains('Done'));
+    await written(tester);
+  });
+
+  testWidgets('Settings clears what is kept', (tester) async {
+    saved.saveChat(m, 't1', chat(['{}']));
+    final c = await client();
+    await tester.pumpWidget(MaterialApp(home: SettingsScreen(client: c)));
+    await tester.tap(find.text('Chat').first);
+    await tester.pump();
+    await tester.scrollUntilVisible(find.text('Clear saved chats'), 200, scrollable: find.byType(Scrollable).first);
+    await tester.tap(find.text('Clear saved chats'));
+    await written(tester);
+    await tester.pump();
+    expect(find.text('Saved chats cleared'), findsOneWidget);
+    expect(saved.chat(m, 't1'), isNull);
+  });
+}

@@ -81,7 +81,7 @@ class _ChatViewState extends State<ChatView> {
     final back = p.pixels - p.minScrollExtent > 80;
     if (back && _heldAt == null && _items.isNotEmpty) setState(() => _heldAt = _items.last.id);
     if (!back && _heldAt != null) setState(() => _heldAt = null);
-    if (_scroll.position.extentAfter < 400) widget.feed.loadEarlier();
+    if (_scroll.position.extentAfter < 400 && widget.offline == null) widget.feed.loadEarlier();
   }
 
   /// What the options leave of the conversation.
@@ -184,6 +184,9 @@ class _ChatViewState extends State<ChatView> {
     final feed = widget.feed;
     final sending = [for (final p in feed.pending) _pending(context, p)];
     switch (feed.state) {
+      case ChatState.loading when widget.offline != null:
+        return _notice(context, Icons.wifi_off, 'Not on this phone yet',
+            'This chat will show as soon as its computer answers, and is then kept here to read without a connection.');
       case ChatState.loading:
         return const Center(child: CircularProgressIndicator());
       case ChatState.unavailable:
@@ -207,8 +210,9 @@ class _ChatViewState extends State<ChatView> {
       ...sending,
       if (widget.status == 'blocked') _needsYou(context),
       if (widget.shells.isNotEmpty) _shells(context),
-      if (widget.status == 'working') _working(context, 'working', 'Working…'),
-      if (widget.status == 'monitoring' && widget.shells.isEmpty) _working(context, 'monitoring', 'Monitoring…'),
+      // Out of reach, whether it still runs isn't known.
+      if (widget.status == 'working' && widget.offline == null) _working(context, 'working', 'Working…'),
+      if (widget.status == 'monitoring' && widget.shells.isEmpty && widget.offline == null) _working(context, 'monitoring', 'Monitoring…'),
     ];
     // Whole conversation, what waits below included; one message is nowhere to jump.
     final mine = [
@@ -315,8 +319,12 @@ class _ChatViewState extends State<ChatView> {
                   if (!feed.hasEarlier) return const SizedBox.shrink();
                   return Center(
                     child: TextButton(
-                      onPressed: feed.loadingEarlier ? null : feed.loadEarlier,
-                      child: Text(feed.loadingEarlier ? 'Loading…' : 'Load earlier messages'),
+                      onPressed: feed.loadingEarlier || widget.offline != null ? null : feed.loadEarlier,
+                      child: Text(feed.loadingEarlier
+                          ? 'Loading…'
+                          : widget.offline != null
+                              ? 'Connect to load earlier messages'
+                              : 'Load earlier messages'),
                     ),
                   );
                 },

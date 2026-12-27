@@ -93,6 +93,8 @@ class HerdrApp : Application() {
                 )
                 "deliveriesDir" -> return@setMethodCallHandler result.success(
                     File(cacheDir, "deliveries").apply { mkdirs() }.path)
+                // Never in a backup, whatever the manifest says.
+                "privateDir" -> return@setMethodCallHandler result.success(noBackupFilesDir.path)
                 "openFile" -> return@setMethodCallHandler openFile(
                     call.argument<String>("path")!!, call.argument<String>("mime")!!, result)
                 "openUrl" -> return@setMethodCallHandler openUrl(

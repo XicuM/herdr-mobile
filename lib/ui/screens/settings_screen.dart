@@ -30,6 +30,7 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   bool? _batteryOptimized;
   _Page? _page; // null: the menu
+  Future<int>? _savedSize;
 
   @override
   void initState() {
@@ -300,6 +301,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
               value: client.chatTerminalButton,
               onChanged: client.setChatTerminalButton,
             ),
+            if (client.saved case final saved?) ...[
+              section('On this phone'),
+              FutureBuilder(
+                future: _savedSize ??= saved.size(),
+                builder: (context, size) => ListTile(
+                  leading: const Icon(Icons.delete_outline),
+                  title: const Text('Clear saved chats'),
+                  subtitle: Text('The latest part of each chat is kept here, to read without a connection. '
+                      '${size.hasData ? 'Now ${(size.data! / 1e6).toStringAsFixed(1)} MB.' : ''}'),
+                  onTap: () async {
+                    final messenger = ScaffoldMessenger.of(context);
+                    await client.clearSaved();
+                    if (!mounted) return;
+                    setState(() => _savedSize = null);
+                    messenger.showSnackBar(const SnackBar(content: Text('Saved chats cleared')));
+                  },
+                ),
+              ),
+            ],
           ],
       _Page.terminal => [
             ListTile(
