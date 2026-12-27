@@ -12,10 +12,12 @@ import 'package:xterm/xterm.dart';
 import 'package:xterm/src/ui/palette_builder.dart'; // the palette xterm paints with, to resolve a cell's colour
 import '../../models/agent_status.dart';
 import '../../models/session.dart';
+import '../../models/transcript.dart';
 import '../../services/attached_image.dart';
 import '../../services/chat_feed.dart';
 import '../../services/herdr_client.dart';
 import '../../services/pty_channel.dart';
+import '../../services/question_answer.dart';
 import 'agents_home_screen.dart';
 import '../widgets/agent_avatar.dart';
 import '../widgets/attachment_preview.dart';
@@ -2077,6 +2079,32 @@ class _TerminalScreenState extends State<TerminalScreen> {
     _messageFocus.dispose();
     _termFocus.dispose();
     _lifecycle.dispose();
+  Future<void> _answerQuestion(QuestionPrompt prompt, List<QuestionAnswer> answers) async {
+    final channel = _ptyChannel, feed = _feed;
+    if (channel == null || feed == null || !widget.client.connected) return;
+    final steps = buildQuestionKeystrokes(feed.format, prompt, answers);
+    for (final step in steps) {
+      if (!mounted || _ptyChannel != channel) return;
+      channel.sendInput(step.data);
+      await Future.delayed(step.delay);
+    }
+    if (mounted && _feed == feed) {
+      feed.poll();
+      Future.delayed(const Duration(seconds: 1), () {
+        if (mounted && _feed == feed) feed.poll();
+      });
+    }
+  }
+
+  bool _hasActiveQuestion() {
+    final feed = _feed;
+    if (feed == null) return false;
+    for (final item in feed.items.reversed) {
+      if (item is ChatCommand && !item.done && isQuestionCommand(item)) return true;
+    }
+    return false;
+  }
+
     widget.client.removeListener(_onClientUpdate);
     _controller.dispose();
     _message.dispose();
@@ -2779,6 +2807,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                                     secondaryBackground: Container(
                                                       color: scheme.errorContainer,
                                                       alignment: Alignment.centerRight,
+                          onAnswerQuestion: _answerQuestion,
                                                       padding: const EdgeInsets.symmetric(horizontal: 16),
                                                       child: Icon(Icons.delete_outline, color: scheme.onErrorContainer),
                                                     ),
@@ -2928,7 +2957,9 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                 hintText: _showingHistory
                                     ? 'Search recent messages…'
                                     : chat
-                                        ? (currentAgent?.status == 'blocked' ? 'Answer in the terminal first' : 'Message ${widget.client.chatAgentName(widget.client.machine, pane?.id ?? '')}…')
+                                        ? (currentAgent?.status == 'blocked'
+                                            ? (_hasActiveQuestion() ? 'Answer the question above' : 'Answer in the terminal first')
+                                            : 'Message ${widget.client.chatAgentName(widget.client.machine, pane?.id ?? '')}…')
                                         : 'Message terminal…',
                                 filled: true,
                                 fillColor: scheme.surfaceContainerHigh,

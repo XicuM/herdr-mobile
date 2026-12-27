@@ -4,6 +4,7 @@ import 'dart:convert';
 enum TranscriptFormat {
   claude('Claude', "Claude Code's"),
   antigravity('Antigravity', "Antigravity's"),
+  codex('Codex', "Codex's"),
   opencode('OpenCode', "OpenCode's");
 
   const TranscriptFormat(this.displayName, this.possessive);
@@ -54,6 +55,7 @@ class ChatCommand extends ChatItem {
   String get summary {
     for (final key in const [
       'command',
+      'cmd',
       'CommandLine',
       'file_path',
       'Path',
@@ -107,7 +109,10 @@ class ChatOptions {
 
     for (final i in items) {
       if (i is ChatNote && ((!thinking && i.kind == NoteKind.thinking) || (!events && i.kind == NoteKind.event))) continue;
-      if (groupCommands && i is ChatCommand) {
+      if (i is ChatCommand && isQuestionCommand(i)) {
+        flush();
+        out.add(i);
+      } else if (i is ChatCommand) {
         run.add(i);
       } else {
         flush();
@@ -1080,4 +1085,420 @@ List<ChatItem> parseOpenCodeTranscript(Iterable<String> lines) {
     }
   }
   return out;
+
+/// One selectable choice on an agent's question prompt.
+class QuestionOption {
+  const QuestionOption({required this.label, this.description = ''});
+  final String label;
+  final String description;
+}
+
+/// A single question inside a [QuestionPrompt].
+class AgentQuestion {
+  const AgentQuestion({
+    required this.question,
+    required this.options,
+    this.header = '',
+    this.id = '',
+    this.multiSelect = false,
+    this.allowOther = true,
+  });
+  final String question;
+  final List<QuestionOption> options;
+  final String header;
+  final String id;
+  final bool multiSelect;
+  final bool allowOther;
+}
+
+/// A structured question tool call from Claude Code (`AskUserQuestion`), Antigravity (`ask_question`),
+/// Codex (`request_user_input` / `request_user_input_async`), or OpenCode (`question`).
+class QuestionPrompt {
+  const QuestionPrompt({
+    required this.command,
+    required this.questions,
+    this.answers = const {},
+  });
+  final ChatCommand command;
+  final List<AgentQuestion> questions;
+
+  /// Parsed answers when [done], keyed by question `id` (if matched), question text, or `''` for raw output.
+  final Map<String, String> answers;
+
+  bool get done => command.done;
+}
+
+const _questionToolNames = {
+  'AskUserQuestion',
+  'ask_question',
+  'request_user_input',
+  'request_user_input_async',
+  'question',
+};
+
+/// Whether [c] is a structured question tool call with at least one parseable question.
+bool isQuestionCommand(ChatCommand c) => parseQuestionPrompt(c) != null;
+
+/// Parses a question tool call into a [QuestionPrompt], or returns null if [c] is not a supported question prompt.
+QuestionPrompt? parseQuestionPrompt(ChatCommand c) {
+  if (!_questionToolNames.contains(c.name)) return null;
+  final rawQuestions = c.input['questions'];
+  if (rawQuestions is! List || rawQuestions.isEmpty) return null;
+  final questions = <AgentQuestion>[];
+  for (final raw in rawQuestions) {
+    if (raw is! Map) continue;
+    final text = '${raw['question'] ?? raw['prompt'] ?? ''}'.trim();
+    if (text.isEmpty) continue;
+    final header = '${raw['header'] ?? ''}'.trim();
+    final id = '${raw['id'] ?? ''}'.trim();
+    final multiSelect = raw['multiSelect'] == true || raw['is_multi_select'] == true || raw['multiple'] == true;
+    final allowOther = raw['custom'] != false && raw['isOther'] != false;
+    final options = <QuestionOption>[];
+    if (raw['options'] case final List rawOpts) {
+      for (final opt in rawOpts) {
+        if (opt is String) {
+          final label = opt.trim();
+          if (label.isNotEmpty) options.add(QuestionOption(label: label));
+        } else if (opt is Map) {
+          final label = '${opt['label'] ?? opt['value'] ?? ''}'.trim();
+          if (label.isEmpty) continue;
+          final desc = '${opt['description'] ?? ''}'.trim();
+          options.add(QuestionOption(label: label, description: desc));
+        }
+      }
+    }
+    questions.add(AgentQuestion(
+      question: text,
+      options: options,
+      header: header,
+      id: id,
+      multiSelect: multiSelect,
+      allowOther: allowOther,
+    ));
+  }
+  if (questions.isEmpty) return null;
+  final answers = c.done && c.output != null ? _parseQuestionAnswers(c.output!, questions) : const <String, String>{};
+  return QuestionPrompt(command: c, questions: questions, answers: answers);
+}
+
+final _claudeAnswerPair = RegExp(r'"([^"]+)"="([^"]*)"');
+
+Map<String, String> _parseQuestionAnswers(String raw, List<AgentQuestion> questions) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return const {};
+  final out = <String, String>{};
+
+  // JSON format (e.g. Codex {"answers": {"id": {"answers": [...]}}} or {"answers": {"id": "..."}} or flat map).
+  if (trimmed.startsWith('{')) {
+    try {
+      final decoded = jsonDecode(trimmed);
+      if (decoded is Map) {
+        final inner = decoded['answers'];
+        final map = inner is Map ? inner : decoded;
+        for (final e in map.entries) {
+          final k = '${e.key}';
+          if (k == 'accepted') continue;
+          final v = e.value;
+          final formatted = _formatAnswerValue(v);
+          if (formatted.isNotEmpty) out[k] = formatted;
+        }
+        if (out.isNotEmpty) return out;
+      }
+    } on FormatException {
+      // Fall through to text patterns.
+    }
+  }
+
+  // Claude Code format: User has answered your questions: "Q1"="A1", "Q2"="A2".
+  final pairs = _claudeAnswerPair.allMatches(trimmed).toList();
+  if (pairs.isNotEmpty) {
+    for (final m in pairs) {
+      out[m.group(1)!] = m.group(2)!;
+    }
+    return out;
+  }
+
+  // Plain-text Question / Answer lines (e.g. Antigravity / OpenCode).
+  String? currentQ;
+  for (final line in trimmed.split('\n')) {
+    final l = line.trim();
+    if (l.startsWith('Question:')) {
+      currentQ = l.substring('Question:'.length).trim();
+    } else if (l.startsWith('Answer:') && currentQ != null && currentQ.isNotEmpty) {
+      out[currentQ] = l.substring('Answer:'.length).trim();
+      currentQ = null;
+    }
+  }
+  if (out.isNotEmpty) return out;
+
+  // Fallback: keep raw output under '' so the card can still display the user's answer.
+  return {'': trimmed};
+}
+
+String _formatAnswerValue(Object? v) {
+  if (v is String) return v.trim();
+  if (v is List) return v.map(_formatAnswerValue).where((s) => s.isNotEmpty).join(', ');
+  if (v is Map) {
+    if (v.containsKey('answers')) return _formatAnswerValue(v['answers']);
+    if (v.containsKey('answer')) return _formatAnswerValue(v['answer']);
+    return jsonEncode(v);
+  }
+  return v == null ? '' : '$v';
+}
+
+const _codexContextPrefixes = [
+  '<environment_context>',
+  '<user_instructions>',
+  '<permissions instructions>',
+  '<collaboration_mode>',
+  '<INSTRUCTIONS>',
+];
+
+const _codexSkippedEvents = {
+  'user_message',
+  'agent_message',
+  'agent_reasoning',
+  'agent_reasoning_raw_content',
+  'token_count',
+  'task_started',
+  'task_complete',
+  'item_completed',
+  'thread_settings_applied',
+  'exec_command_begin',
+  'exec_command_end',
+  'patch_apply_begin',
+  'patch_apply_end',
+  'mcp_tool_call_begin',
+  'mcp_tool_call_end',
+  'web_search_begin',
+  'web_search_end',
+  'session_configured',
+  'agent_reasoning_section_break',
+  'turn_started',
+  'turn_complete',
+};
+
+Map<String, Object?> _decodeCodexArgs(Object? raw) {
+  if (raw is Map) {
+    final map = {for (final e in raw.entries) '${e.key}': e.value};
+    if (map['command'] is List) {
+      map['command'] = (map['command'] as List).map((x) => '$x').join(' ');
+    }
+    return map;
+  }
+  if (raw is String && raw.trim().isNotEmpty) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        return {for (final e in decoded.entries) '${e.key}': e.value};
+      }
+    } on FormatException {
+      // Free-form text tool input (e.g. apply_patch).
+    }
+    return {'input': raw};
+  }
+  if (raw != null) return {'input': raw};
+  return const {};
+}
+
+(String, int) _codexContent(Object? content) {
+  if (content is String) return (content, 0);
+  if (content is! List) return ('', 0);
+  final texts = <String>[];
+  var images = 0;
+  for (final block in content) {
+    if (block is! Map) {
+      texts.add(block is String ? block : jsonEncode(block));
+      continue;
+    }
+    switch (block['type']) {
+      case 'input_text' || 'output_text' || 'text' || 'summary_text' || 'reasoning_text':
+        if (block['text'] is String) texts.add(block['text'] as String);
+      case 'input_image' || 'image':
+        images++;
+      default:
+        texts.add(jsonEncode(block));
+    }
+  }
+  return (texts.join('\n'), images);
+}
+
+bool _codexOutputFailed(Map payload, String outText) {
+  if (payload['is_error'] == true || payload['status'] == 'failed') return true;
+  final trimmed = outText.trim();
+  if (trimmed.startsWith('{')) {
+    try {
+      final decoded = jsonDecode(trimmed);
+      if (decoded is Map) {
+        final exit = decoded['exit_code'];
+        if (exit is num && exit != 0) return true;
+        final meta = decoded['metadata'];
+        if (meta is Map && meta['exit_code'] is num && meta['exit_code'] != 0) return true;
+      }
+    } on FormatException {
+      // Ignore non-JSON output.
+    }
+  }
+  return false;
+}
+
+/// Reads OpenAI Codex CLI's rollout transcript (`~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`) into [ChatItem]s.
+///
+/// As with [parseTranscript], nothing unknown is dropped silently: unknown entries or response items become
+/// [NoteKind.unsupported] notes.
+List<ChatItem> parseCodexTranscript(Iterable<String> lines) {
+  final out = <ChatItem>[];
+  final calls = <String, ChatCommand>{};
+  var n = 0;
+
+  void handleCall(Map payload, String id, DateTime? time, String fallbackName) {
+    final callId = '${payload['call_id'] ?? payload['id'] ?? id}';
+    final rawName = payload['name'];
+    final name = rawName is String && rawName.trim().isNotEmpty ? rawName.trim() : fallbackName;
+    final args = _decodeCodexArgs(payload['arguments'] ?? payload['input'] ?? payload['action']);
+    final call = ChatCommand(callId, time, name, args);
+    if (calls.containsKey(callId)) return;
+    calls[callId] = call;
+    out.add(call);
+  }
+
+  void handleCallOutput(Map payload, String id, DateTime? time) {
+    final callId = '${payload['call_id'] ?? payload['id'] ?? id}';
+    var call = calls[callId];
+    if (call == null) {
+      call = calls[callId] = ChatCommand(callId, time, 'Result of an earlier command', const {});
+      out.add(call);
+    }
+    final rawOut = payload['output'];
+    String text;
+    var images = 0;
+    if (rawOut is String) {
+      text = rawOut;
+    } else if (rawOut is List) {
+      (text, images) = _codexContent(rawOut);
+    } else if (rawOut != null) {
+      text = jsonEncode(rawOut);
+    } else {
+      text = '';
+    }
+    call.output = text.replaceAll(_ansi, '');
+    call.images += images;
+    call.failed = _codexOutputFailed(payload, call.output!);
+  }
+
+  for (final line in lines) {
+    n++;
+    if (line.trim().isEmpty) continue;
+    final id = 'line$n';
+    Object? raw;
+    try {
+      raw = jsonDecode(line);
+    } on FormatException {
+      out.add(_unsupported(id, null, 'a line that could not be read', line));
+      continue;
+    }
+    if (raw is! Map) {
+      out.add(_unsupported(id, null, 'a line that could not be read', line));
+      continue;
+    }
+    final time = _time(raw);
+    final type = raw['type'];
+    final payload = raw['payload'];
+    try {
+      switch (type) {
+        case 'session_meta' || 'turn_context' || 'token_count':
+          break;
+        case 'compacted':
+          final msg = payload is Map ? '${payload['message'] ?? ''}'.trim() : '';
+          out.add(ChatNote(id, time, NoteKind.compacted, 'Conversation compacted', msg));
+        case 'response_item':
+          if (payload is! Map) {
+            out.add(_unsupported(id, time, 'a "response_item" entry', payload ?? raw));
+            break;
+          }
+          final itemType = payload['type'];
+          switch (itemType) {
+            case 'message':
+              final role = payload['role'];
+              if (role == 'developer' || role == 'system') break;
+              final (text, images) = _codexContent(payload['content']);
+              if (text.trim().isEmpty && images == 0) break;
+              if (role == 'user') {
+                final trimmed = text.trim();
+                if (_codexContextPrefixes.any(trimmed.startsWith)) {
+                  out.add(ChatNote(id, time, NoteKind.event, 'Context', trimmed));
+                } else {
+                  out.add(ChatMessage(id, time, text, mine: true, images: images));
+                }
+              } else if (role == 'assistant') {
+                out.add(ChatMessage(id, time, text, mine: false));
+              } else {
+                out.add(_unsupported(id, time, 'a "$role" message', payload));
+              }
+            case 'reasoning':
+              final (summary, _) = _codexContent(payload['summary']);
+              final (content, _) = _codexContent(payload['content']);
+              final text = [summary, content].where((s) => s.trim().isNotEmpty).join('\n').trim();
+              if (text.isNotEmpty) {
+                out.add(ChatNote(id, time, NoteKind.thinking, 'Thought', text));
+              }
+            case 'function_call' || 'custom_tool_call':
+              handleCall(payload, id, time, 'tool');
+            case 'local_shell_call':
+              handleCall(payload, id, time, 'shell');
+            case 'function_call_output' || 'custom_tool_call_output':
+              handleCallOutput(payload, id, time);
+            case 'web_search_call':
+              final callId = '${payload['call_id'] ?? payload['id'] ?? id}';
+              final action = payload['action'];
+              final query = action is Map ? '${action['query'] ?? ''}' : '';
+              final call = ChatCommand(callId, time, 'web_search', {'query': query});
+              if (payload['status'] == 'completed') call.output = '';
+              calls[callId] = call;
+              out.add(call);
+            case 'compaction' || 'compaction_summary':
+              out.add(ChatNote(id, time, NoteKind.compacted, 'Conversation compacted', '${payload['summary'] ?? ''}'.trim()));
+            default:
+              out.add(_unsupported(id, time, 'a "$itemType" response item', payload));
+          }
+        case 'event_msg':
+          if (payload is! Map) {
+            out.add(_unsupported(id, time, 'an "event_msg" entry', payload ?? raw));
+            break;
+          }
+          final eventType = payload['type'];
+          if (_codexSkippedEvents.contains(eventType)) break;
+          switch (eventType) {
+            case 'turn_aborted':
+              out.add(ChatNote(id, time, NoteKind.info, 'Interrupted', '${payload['reason'] ?? ''}'.trim()));
+            case 'context_compacted':
+              out.add(ChatNote(id, time, NoteKind.compacted, 'Conversation compacted'));
+            case 'error' || 'stream_error':
+              final msg = '${payload['message'] ?? 'Error'}'.trim();
+              final first = msg.split('\n').first.trim();
+              out.add(ChatNote(id, time, NoteKind.error, first.isEmpty ? 'Error' : first, msg));
+            default:
+              out.add(_unsupported(id, time, 'a "$eventType" event', payload));
+          }
+        case 'function_call' || 'custom_tool_call':
+          if (payload is Map) {
+            handleCall(payload, id, time, 'tool');
+          } else {
+            out.add(_unsupported(id, time, 'a "$type" entry', raw));
+          }
+        case 'function_call_output' || 'custom_tool_call_output':
+          if (payload is Map) {
+            handleCallOutput(payload, id, time);
+          } else {
+            out.add(_unsupported(id, time, 'a "$type" entry', raw));
+          }
+        default:
+          out.add(_unsupported(id, time, 'a "$type" entry', raw));
+      }
+    } catch (_) {
+      out.add(_unsupported(id, time, 'a "$type" entry', raw));
+    }
+  }
+  return out;
+}
 }

@@ -8,6 +8,7 @@ import 'package:markdown/markdown.dart' as md;
 import '../../models/agent_status.dart';
 import '../../models/transcript.dart';
 import '../../services/chat_feed.dart';
+import '../../services/question_answer.dart';
 
 const _mono = 'MesloLGS Nerd Font Mono';
 
@@ -28,6 +29,7 @@ class ChatView extends StatefulWidget {
   final VoidCallback onTerminal;
   final void Function(String text) onRetry;
   final void Function(PendingMessage pending) onSendNow;
+  final Future<void> Function(QuestionPrompt prompt, List<QuestionAnswer> answers)? onAnswerQuestion;
 
   const ChatView({
     super.key,
@@ -41,6 +43,7 @@ class ChatView extends StatefulWidget {
     required this.onTerminal,
     required this.onRetry,
     required this.onSendNow,
+    this.onAnswerQuestion,
   });
 
   @override
@@ -79,6 +82,9 @@ class _ChatViewState extends State<ChatView> {
       _heldAt = null;
       _anchor = null;
       _current.value = null;
+    }
+    if (oldWidget.status != 'blocked' && widget.status == 'blocked' && widget.offline == null) {
+      widget.feed.poll();
     }
   }
 
@@ -218,7 +224,21 @@ class _ChatViewState extends State<ChatView> {
       case ChatState.empty || ChatState.ready:
         break;
     }
-    var items = _items;
+    QuestionPrompt? activeQuestion;
+    if (widget.status == 'blocked' && widget.offline == null) {
+      for (final item in feed.items.reversed) {
+        if (item is ChatCommand && !item.done) {
+          final parsed = parseQuestionPrompt(item);
+          if (parsed != null) {
+            activeQuestion = parsed;
+            break;
+          }
+        }
+      }
+    }
+    var items = activeQuestion == null
+        ? _items
+        : [for (final i in _items) if (i.id != activeQuestion.command.id) i];
     var waiting = 0;
     if (_heldAt case final id?) {
       final i = items.lastIndexWhere((x) => x.id == id);
@@ -230,7 +250,16 @@ class _ChatViewState extends State<ChatView> {
     final foot = <Widget>[
       ...sending,
       if (feed.resetting && widget.offline == null) _working(context, 'working', 'Starting new conversation…'),
-      if (widget.status == 'blocked') _needsYou(context),
+      if (activeQuestion != null)
+        _QuestionCard(
+          key: ValueKey('question:${activeQuestion.command.id}'),
+          prompt: activeQuestion,
+          agentName: feed.format.displayName,
+          onSubmit: widget.onAnswerQuestion,
+          onTerminal: widget.onTerminal,
+        )
+      else if (widget.status == 'blocked')
+        _needsYou(context),
       if (widget.shells.isNotEmpty) _shells(context),
       // Out of reach, whether it still runs isn't known.
       if (widget.status == 'working' && !feed.resetting && widget.offline == null) _working(context, 'working', 'Working…'),
@@ -779,6 +808,9 @@ class _Item extends StatelessWidget {
           ],
         );
       case ChatMessage(:final text):
+        if (parseQuestionPrompt(command) case final prompt?) {
+          return _AnsweredQuestionCard(prompt: prompt);
+        }
         return Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: ChatMarkdown(text, onOpenUrl: onOpenUrl));
       case final ChatCommand command:
         return _Command(command, follows: follows, followed: followed);
@@ -942,7 +974,11 @@ class _CommandState extends State<_Command> with AutomaticKeepAliveClientMixin {
     super.build(context);
     final c = widget.command;
     final scheme = Theme.of(context).colorScheme;
-    final shell = c.name == 'Bash' || c.name == 'run_command' || c.name == 'shell';
+    final shell = c.name == 'Bash' ||
+        c.name == 'run_command' ||
+        c.name == 'shell' ||
+        c.name == 'shell_command' ||
+        c.name == 'exec_command';
     const mono = TextStyle(fontFamily: _mono, fontSize: 13);
     final theme = Theme.of(context);
     // Commands in a row are one group: rounded outside, nearly square where they meet.
@@ -983,7 +1019,7 @@ class _CommandState extends State<_Command> with AutomaticKeepAliveClientMixin {
                 child: Row(children: [
                   Icon(
                     switch (c.name) {
-                      'Bash' || 'run_command' || 'shell' => Icons.terminal,
+                      'Bash' || 'run_command' || 'shell' || 'shell_command' || 'exec_command' => Icons.terminal,
                       'Edit' ||
                       'MultiEdit' ||
                       'Write' ||
@@ -994,7 +1030,8 @@ class _CommandState extends State<_Command> with AutomaticKeepAliveClientMixin {
                       'write_file' ||
                       'write_to_file' ||
                       'replace_file_content' ||
-                      'multi_replace_file_content' =>
+                      'multi_replace_file_content' ||
+                      'apply_patch' =>
                         Icons.edit_outlined,
                       'Read' || 'read' || 'read_file' || 'view_file' || 'list_dir' => Icons.description_outlined,
                       'Grep' ||
@@ -1005,7 +1042,8 @@ class _CommandState extends State<_Command> with AutomaticKeepAliveClientMixin {
                       'ToolSearch' ||
                       'grep_search' ||
                       'find_by_name' ||
-                      'search_web' =>
+                      'search_web' ||
+                      'web_search' =>
                         Icons.search,
                       'WebFetch' || 'webfetch' || 'read_url_content' => Icons.public,
                       'Agent' || 'Task' || 'invoke_subagent' => Icons.smart_toy_outlined,
@@ -1092,7 +1130,7 @@ class _CommandState extends State<_Command> with AutomaticKeepAliveClientMixin {
       _ => ('', null),
     };
     return [
-      if (key != 'command' && key != 'CommandLine' && mark.isEmpty)
+      if (key != 'command' && key != 'cmd' && key != 'CommandLine' && mark.isEmpty)
         Text(key, style: Theme.of(context).textTheme.labelSmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant)),
       Padding(
         padding: const EdgeInsets.only(bottom: 6),
@@ -1257,5 +1295,369 @@ class _NoteState extends State<_Note> with AutomaticKeepAliveClientMixin {
           ),
       ],
     );
+  }
+}
+
+/// Interactive Material 3 card for an unanswered question prompt while the agent is blocked.
+class _QuestionCard extends StatefulWidget {
+  const _QuestionCard({
+    super.key,
+    required this.prompt,
+    required this.agentName,
+    required this.onSubmit,
+    required this.onTerminal,
+  });
+
+  final QuestionPrompt prompt;
+  final String agentName;
+  final Future<void> Function(QuestionPrompt prompt, List<QuestionAnswer> answers)? onSubmit;
+  final VoidCallback onTerminal;
+
+  @override
+  State<_QuestionCard> createState() => _QuestionCardState();
+}
+
+class _QuestionCardState extends State<_QuestionCard> with AutomaticKeepAliveClientMixin {
+  late final List<Set<int>> _selected;
+  late final List<bool> _otherSelected;
+  late final List<TextEditingController> _otherControllers;
+  bool _submitting = false;
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    final n = widget.prompt.questions.length;
+    _selected = List.generate(n, (_) => <int>{});
+    _otherSelected = List.filled(n, false);
+    _otherControllers = List.generate(n, (_) => TextEditingController());
+  }
+
+  @override
+  void dispose() {
+    for (final c in _otherControllers) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  bool get _canSubmit {
+    if (_submitting || widget.onSubmit == null) return false;
+    for (var i = 0; i < widget.prompt.questions.length; i++) {
+      final hasOption = _selected[i].isNotEmpty;
+      final hasOther = _otherSelected[i] && _otherControllers[i].text.trim().isNotEmpty;
+      if (!hasOption && !hasOther) return false;
+    }
+    return true;
+  }
+
+  Future<void> _submit() async {
+    if (!_canSubmit) return;
+    setState(() => _submitting = true);
+    final answers = [
+      for (var i = 0; i < widget.prompt.questions.length; i++)
+        QuestionAnswer(
+          selected: Set<int>.from(_selected[i]),
+          other: _otherSelected[i] ? _otherControllers[i].text.trim() : '',
+        ),
+    ];
+    try {
+      await widget.onSubmit!(widget.prompt, answers);
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final questions = widget.prompt.questions;
+
+    return Card.filled(
+      color: scheme.surfaceContainerHigh,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      margin: const EdgeInsets.symmetric(vertical: 8),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(children: [
+              Icon(Icons.help_outline, color: scheme.primary),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  '${widget.agentName} is asking',
+                  style: theme.textTheme.titleMedium,
+                ),
+              ),
+            ]),
+            for (final (qi, q) in questions.indexed) ...[
+              if (qi > 0) const Divider(height: 24) else const SizedBox(height: 12),
+              if (q.header.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: scheme.primaryContainer,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        q.header,
+                        style: theme.textTheme.labelSmall?.copyWith(color: scheme.onPrimaryContainer),
+                      ),
+                    ),
+                  ),
+                ),
+              Text(q.question, style: theme.textTheme.titleSmall),
+              const SizedBox(height: 8),
+              for (final (oi, opt) in q.options.indexed)
+                _OptionRow(
+                  selected: _selected[qi].contains(oi),
+                  multiSelect: q.multiSelect,
+                  label: opt.label,
+                  description: opt.description,
+                  onTap: _submitting
+                      ? null
+                      : () => setState(() {
+                            if (q.multiSelect) {
+                              if (!_selected[qi].remove(oi)) _selected[qi].add(oi);
+                            } else {
+                              _selected[qi]
+                                ..clear()
+                                ..add(oi);
+                              _otherSelected[qi] = false;
+                            }
+                          }),
+                ),
+              if (q.allowOther) ...[
+                _OptionRow(
+                  selected: _otherSelected[qi],
+                  multiSelect: q.multiSelect,
+                  label: 'Other',
+                  description: '',
+                  onTap: _submitting
+                      ? null
+                      : () => setState(() {
+                            if (q.multiSelect) {
+                              _otherSelected[qi] = !_otherSelected[qi];
+                            } else {
+                              _selected[qi].clear();
+                              _otherSelected[qi] = true;
+                            }
+                          }),
+                ),
+                if (_otherSelected[qi])
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(36, 4, 0, 8),
+                    child: TextField(
+                      controller: _otherControllers[qi],
+                      enabled: !_submitting,
+                      onChanged: (_) => setState(() {}),
+                      minLines: 1,
+                      maxLines: 3,
+                      decoration: InputDecoration(
+                        hintText: 'Type your answer…',
+                        isDense: true,
+                        filled: true,
+                        fillColor: scheme.surfaceContainerLowest,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide(color: scheme.outlineVariant),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ],
+            const SizedBox(height: 12),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: widget.onTerminal,
+                  child: const Text('Terminal'),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: _canSubmit ? _submit : null,
+                  child: Text(_submitting ? 'Sending…' : 'Submit'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _OptionRow extends StatelessWidget {
+  const _OptionRow({
+    required this.selected,
+    required this.multiSelect,
+    required this.label,
+    required this.description,
+    required this.onTap,
+  });
+
+  final bool selected;
+  final bool multiSelect;
+  final String label;
+  final String description;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final icon = multiSelect
+        ? (selected ? Icons.check_box : Icons.check_box_outline_blank)
+        : (selected ? Icons.radio_button_checked : Icons.radio_button_unchecked);
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, size: 22, color: selected ? scheme.primary : scheme.onSurfaceVariant),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(label, style: theme.textTheme.bodyLarge),
+                  if (description.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                        description,
+                        style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact card for an already-answered (or historical) question prompt in chat history.
+class _AnsweredQuestionCard extends StatefulWidget {
+  const _AnsweredQuestionCard({required this.prompt});
+  final QuestionPrompt prompt;
+
+  @override
+  State<_AnsweredQuestionCard> createState() => _AnsweredQuestionCardState();
+}
+
+class _AnsweredQuestionCardState extends State<_AnsweredQuestionCard> with AutomaticKeepAliveClientMixin {
+  bool _open = false;
+
+  @override
+  bool get wantKeepAlive => _open;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final prompt = widget.prompt;
+    final answers = prompt.answers;
+    final fallbackAnswer = answers[''];
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Material(
+        color: scheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(16),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => setState(() {
+            _open = !_open;
+            updateKeepAlive();
+          }),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(Icons.quiz_outlined, size: 20, color: scheme.onSurfaceVariant),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          for (final (i, q) in prompt.questions.indexed) ...[
+                            if (i > 0) const SizedBox(height: 8),
+                            Text(q.question, style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant)),
+                            if (_answerFor(q, answers) case final ans?)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 2),
+                                child: Text(ans, style: theme.textTheme.bodyLarge),
+                              ),
+                          ],
+                          if (prompt.questions.every((q) => _answerFor(q, answers) == null) &&
+                              fallbackAnswer != null &&
+                              fallbackAnswer.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Text(fallbackAnswer, style: theme.textTheme.bodyLarge),
+                            ),
+                        ],
+                      ),
+                    ),
+                    Icon(_open ? Icons.expand_less : Icons.expand_more, color: scheme.onSurfaceVariant),
+                  ],
+                ),
+                if (_open) ...[
+                  const Divider(height: 16),
+                  for (final q in prompt.questions)
+                    if (q.options.isNotEmpty) ...[
+                      Text(q.header.isNotEmpty ? q.header : q.question, style: theme.textTheme.labelSmall),
+                      const SizedBox(height: 4),
+                      for (final opt in q.options)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 2),
+                          child: Text(
+                            '• ${opt.label}${opt.description.isNotEmpty ? ' — ${opt.description}' : ''}',
+                            style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                          ),
+                        ),
+                      const SizedBox(height: 6),
+                    ],
+                  if (prompt.done && (prompt.command.output?.trim().isNotEmpty ?? false))
+                    _Long(
+                      prompt.command.output!.trim(),
+                      style: const TextStyle(fontFamily: _mono, fontSize: 12),
+                    ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  String? _answerFor(AgentQuestion q, Map<String, String> answers) {
+    if (q.id.isNotEmpty && answers.containsKey(q.id)) return answers[q.id];
+    if (answers.containsKey(q.question)) return answers[q.question];
+    return null;
   }
 }

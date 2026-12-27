@@ -5,9 +5,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:herdr_mobile/changelog.dart';
 import 'package:herdr_mobile/models/session.dart';
+import 'package:herdr_mobile/models/transcript.dart';
 import 'package:herdr_mobile/services/attached_image.dart';
+import 'package:herdr_mobile/services/chat_feed.dart';
 import 'package:herdr_mobile/services/hc.dart';
 import 'package:herdr_mobile/services/herdr_client.dart';
+import 'package:herdr_mobile/services/question_answer.dart';
 import 'package:herdr_mobile/ui/screens/settings_screen.dart';
 import 'package:herdr_mobile/ui/screens/terminal_screen.dart';
 import 'package:herdr_mobile/ui/widgets/attachment_preview.dart';
@@ -132,7 +135,7 @@ void main() {
   });
 
   testWidgets('Unsupported agents have no chat', (tester) async {
-    await open(tester, agent: 'codex');
+    await open(tester, agent: 'aider');
     expect(find.byType(ChatView), findsNothing);
     expect(find.byTooltip('Show as chat'), findsNothing);
     await close(tester);
@@ -909,3 +912,267 @@ void main() {
     await close(tester);
   });
 }
+
+  testWidgets('Codex agent opens in ChatView and renders its transcript', (tester) async {
+    await open(tester, agent: 'codex');
+    final codexLog = [
+      jsonEncode({
+        'type': 'response_item',
+        'payload': {
+          'type': 'message',
+          'role': 'user',
+          'content': [{'type': 'input_text', 'text': 'Hello Codex'}]
+        }
+      }),
+      jsonEncode({
+        'type': 'response_item',
+        'payload': {
+          'type': 'message',
+          'role': 'assistant',
+          'content': [{'type': 'output_text', 'text': 'Hi from Codex!'}]
+        }
+      }),
+    ];
+    client.chatExec = (argv) async {
+      final more = argv[5] == 'codex1' ? <String>[] : codexLog;
+      final first = argv[5] == 'codex1' ? codexLog.length + 1 : 1;
+      return (
+        code: 0,
+        out: 'chat codex1 $first ${codexLog.length} x ${argv[5] == 'codex1' ? 'more' : 'reset'}\n${more.map((l) => '$l\n').join()}',
+        err: '',
+        truncated: false,
+      );
+    };
+    expect(client.canChat(m, 'p1'), isTrue);
+    await tester.tap(find.byTooltip('Show terminal'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Show as chat'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(ChatView), findsOneWidget);
+    expect(shown(tester), contains('Hello Codex'));
+    expect(shown(tester), contains('Hi from Codex!'));
+    await close(tester);
+  });
+
+  group('Question cards in ChatView', () {
+    Future<ChatFeed> pumpQuestionChat(
+      WidgetTester tester, {
+      required TranscriptFormat format,
+      required List<String> lines,
+      String status = 'blocked',
+      Future<void> Function(QuestionPrompt, List<QuestionAnswer>)? onAnswer,
+      Future<ExecResult> Function(List<String>)? exec,
+    }) async {
+      final feed = ChatFeed(
+        pid: () => 1,
+        format: format,
+        exec: exec ??
+            (_) async => (
+                  code: 0,
+                  out: 'chat s1 1 ${lines.length} sum reset\n${lines.map((l) => '$l\n').join()}',
+                  err: '',
+                  truncated: false,
+                ),
+      );
+      await feed.poll();
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: ChatView(
+            feed: feed,
+            status: status,
+            background: const Color(0xFF1E1E2E),
+            onOpenUrl: (_) {},
+            onTerminal: () {},
+            onRetry: (_) {},
+            onSendNow: (_) {},
+            onAnswerQuestion: onAnswer,
+          ),
+        ),
+      ));
+      await tester.pump();
+      return feed;
+    }
+
+    testWidgets('shows interactive card for blocked ask_question and submits selected option', (tester) async {
+      List<QuestionAnswer>? submitted;
+      final feed = await pumpQuestionChat(
+        tester,
+        format: TranscriptFormat.antigravity,
+        lines: [
+          jsonEncode({
+            'step_index': 1,
+            'type': 'PLANNER_RESPONSE',
+            'tool_calls': [
+              {
+                'name': 'ask_question',
+                'args': {
+                  'questions': jsonEncode([
+                    {
+                      'question': 'Which target?',
+                      'is_multi_select': false,
+                      'options': ['Android', 'Linux'],
+                    }
+                  ])
+                }
+              }
+            ]
+          })
+        ],
+        onAnswer: (_, answers) async {
+          submitted = answers;
+        },
+      );
+
+      expect(find.text('Antigravity is asking'), findsOneWidget);
+      expect(find.text('It is asking something in its terminal.'), findsNothing);
+      expect(find.text('Which target?'), findsOneWidget);
+      expect(find.text('Android'), findsOneWidget);
+      expect(find.text('Linux'), findsOneWidget);
+
+      await tester.tap(find.text('Linux'));
+      await tester.pump();
+      await tester.tap(find.text('Submit'));
+      await tester.pump();
+
+      expect(submitted, isNotNull);
+      expect(submitted!.single.selected, {1});
+      expect(submitted!.single.other, '');
+      feed.dispose();
+    });
+
+    testWidgets('supports Other text input and multi-select questions', (tester) async {
+      List<QuestionAnswer>? submitted;
+      final feed = await pumpQuestionChat(
+        tester,
+        format: TranscriptFormat.claude,
+        lines: [
+          jsonEncode({
+            'type': 'assistant',
+            'uuid': 'a1',
+            'message': {
+              'id': 'a1',
+              'content': [
+                {
+                  'type': 'tool_use',
+                  'id': 'q1',
+                  'name': 'AskUserQuestion',
+                  'input': {
+                    'questions': [
+                      {
+                        'header': 'Checks',
+                        'question': 'Which checks?',
+                        'multiSelect': true,
+                        'options': [
+                          {'label': 'Analyze', 'description': 'Run linter'},
+                          {'label': 'Test', 'description': 'Run tests'},
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          })
+        ],
+        onAnswer: (_, answers) async {
+          submitted = answers;
+        },
+      );
+
+      await tester.tap(find.text('Analyze'));
+      await tester.pump();
+      await tester.tap(find.text('Other'));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'Build APK');
+      await tester.pump();
+      await tester.tap(find.text('Submit'));
+      await tester.pump();
+
+      expect(submitted!.single.selected, {0});
+      expect(submitted!.single.other, 'Build APK');
+      feed.dispose();
+    });
+
+    testWidgets('falls back to generic blocked card when there is no unanswered question', (tester) async {
+      final feed = await pumpQuestionChat(
+        tester,
+        format: TranscriptFormat.claude,
+        lines: [user('u1', 'Run rm')],
+      );
+      expect(find.text('Claude needs you'), findsOneWidget);
+      expect(find.text('It is asking something in its terminal.'), findsOneWidget);
+      feed.dispose();
+    });
+
+    testWidgets('renders answered question cleanly without raw JSON', (tester) async {
+      final feed = await pumpQuestionChat(
+        tester,
+        format: TranscriptFormat.codex,
+        status: 'idle',
+        lines: [
+          jsonEncode({
+            'type': 'response_item',
+            'payload': {
+              'type': 'function_call',
+              'call_id': 'q1',
+              'name': 'request_user_input',
+              'arguments': jsonEncode({
+                'questions': [
+                  {
+                    'id': 'fw',
+                    'question': 'Which framework?',
+                    'options': [{'label': 'Flutter'}, {'label': 'React'}],
+                  }
+                ]
+              })
+            }
+          }),
+          jsonEncode({
+            'type': 'response_item',
+            'payload': {
+              'type': 'function_call_output',
+              'call_id': 'q1',
+              'output': jsonEncode({'answers': {'fw': {'answers': ['Flutter']}}}),
+            }
+          }),
+        ],
+      );
+      expect(find.text('Which framework?'), findsOneWidget);
+      expect(find.text('Flutter'), findsOneWidget);
+      expect(shown(tester), isNot(contains('"questions":')));
+      feed.dispose();
+    });
+
+    testWidgets('polls immediately when status transitions to blocked', (tester) async {
+      var polls = 0;
+      final feed = ChatFeed(
+        pid: () => 1,
+        format: TranscriptFormat.claude,
+        exec: (_) async {
+          polls++;
+          return (code: 0, out: 'chat s1 1 0 sum reset\n', err: '', truncated: false);
+        },
+      );
+      Widget build(String status) => MaterialApp(
+            home: Scaffold(
+              body: ChatView(
+                feed: feed,
+                status: status,
+                background: const Color(0xFF1E1E2E),
+                onOpenUrl: (_) {},
+                onTerminal: () {},
+                onRetry: (_) {},
+                onSendNow: (_) {},
+              ),
+            ),
+          );
+      await tester.pumpWidget(build('working'));
+      await tester.pump();
+      final before = polls;
+      await tester.pumpWidget(build('blocked'));
+      await tester.pump();
+      expect(polls, greaterThan(before));
+      feed.dispose();
+    });
+  });

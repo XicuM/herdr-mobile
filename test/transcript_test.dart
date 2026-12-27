@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:herdr_mobile/models/transcript.dart';
 import 'package:herdr_mobile/services/chat_feed.dart';
+import 'package:herdr_mobile/services/question_answer.dart';
 
 String entry(String type, String id, String? parent, Object? content, [Map extra = const {}]) => jsonEncode({
       'parentUuid': parent,
@@ -871,4 +872,282 @@ void main() {
       feed.dispose();
     });
   }, skip: Platform.isWindows);
+
+  group('Codex transcript parser', () {
+    test('reads messages, reasoning, tool calls, outputs, compaction, and skips mirrored events', () {
+      final items = parseCodexTranscript([
+        jsonEncode({'type': 'session_meta', 'payload': {'id': 's1', 'cwd': '/repo'}}),
+        jsonEncode({'type': 'turn_context', 'payload': {'model': 'gpt-5'}}),
+        jsonEncode({
+          'type': 'response_item',
+          'payload': {
+            'type': 'message',
+            'role': 'developer',
+            'content': [{'type': 'input_text', 'text': 'system prompt'}]
+          }
+        }),
+        jsonEncode({
+          'type': 'response_item',
+          'payload': {
+            'type': 'message',
+            'role': 'user',
+            'content': [{'type': 'input_text', 'text': '<environment_context>cwd=/repo</environment_context>'}]
+          }
+        }),
+        jsonEncode({
+          'type': 'response_item',
+          'payload': {
+            'type': 'message',
+            'role': 'user',
+            'content': [{'type': 'input_text', 'text': 'Fix tests'}]
+          }
+        }),
+        jsonEncode({'type': 'event_msg', 'payload': {'type': 'user_message', 'message': 'Fix tests'}}),
+        jsonEncode({
+          'type': 'response_item',
+          'payload': {
+            'type': 'reasoning',
+            'summary': [{'type': 'summary_text', 'text': 'Checking test failure'}],
+            'encrypted_content': 'secret'
+          }
+        }),
+        jsonEncode({
+          'type': 'response_item',
+          'payload': {
+            'type': 'function_call',
+            'call_id': 'c1',
+            'name': 'exec_command',
+            'arguments': jsonEncode({'cmd': 'flutter test'})
+          }
+        }),
+        jsonEncode({
+          'type': 'response_item',
+          'payload': {
+            'type': 'function_call_output',
+            'call_id': 'c1',
+            'output': jsonEncode({'output': '1 failed', 'metadata': {'exit_code': 1}})
+          }
+        }),
+        jsonEncode({
+          'type': 'response_item',
+          'payload': {
+            'type': 'custom_tool_call',
+            'call_id': 'c2',
+            'name': 'apply_patch',
+            'input': '*** Begin Patch\n*** End Patch'
+          }
+        }),
+        jsonEncode({
+          'type': 'response_item',
+          'payload': {'type': 'custom_tool_call_output', 'call_id': 'c2', 'output': 'Patched'}
+        }),
+        jsonEncode({
+          'type': 'response_item',
+          'payload': {
+            'type': 'local_shell_call',
+            'call_id': 'c3',
+            'action': {'command': ['git', 'status']}
+          }
+        }),
+        jsonEncode({
+          'type': 'response_item',
+          'payload': {
+            'type': 'web_search_call',
+            'call_id': 'c4',
+            'status': 'completed',
+            'action': {'query': 'codex rollout'}
+          }
+        }),
+        jsonEncode({
+          'type': 'response_item',
+          'payload': {
+            'type': 'message',
+            'role': 'assistant',
+            'content': [{'type': 'output_text', 'text': 'All fixed.'}]
+          }
+        }),
+        jsonEncode({'type': 'event_msg', 'payload': {'type': 'agent_message', 'message': 'All fixed.'}}),
+        jsonEncode({'type': 'compacted', 'payload': {'message': 'summary'}}),
+        jsonEncode({'type': 'event_msg', 'payload': {'type': 'turn_aborted', 'reason': 'user'}}),
+        jsonEncode({'type': 'event_msg', 'payload': {'type': 'error', 'message': 'Rate limit\ndetails'}}),
+        jsonEncode({'type': 'response_item', 'payload': {'type': 'mystery_item', 'foo': 'bar'}}),
+      ]);
+
+      expect(say(items), [
+        'event: Context',
+        'me: Fix tests',
+        'thinking: Thought',
+        r'$ flutter test -> {"output":"1 failed","metadata":{"exit_code":1}} (failed)',
+        r'$ {"input":"*** Begin Patch\n*** End Patch"} -> Patched',
+        r'$ git status -> null',
+        r'$ codex rollout -> ',
+        'it: All fixed.',
+        'compacted: Conversation compacted',
+        'info: Interrupted',
+        'error: Rate limit',
+        'unsupported: Can\'t show this here: a "mystery_item" response item',
+      ]);
+    });
+
+    test('parses Codex request_user_input call and answered output', () {
+      final items = parseCodexTranscript([
+        jsonEncode({
+          'type': 'response_item',
+          'payload': {
+            'type': 'function_call',
+            'call_id': 'q1',
+            'name': 'request_user_input',
+            'arguments': jsonEncode({
+              'questions': [
+                {
+                  'id': 'fw',
+                  'header': 'Framework',
+                  'question': 'Which framework?',
+                  'options': [
+                    {'label': 'FastAPI', 'description': 'Python async'},
+                    {'label': 'Express', 'description': 'Node.js'},
+                  ]
+                }
+              ]
+            })
+          }
+        }),
+        jsonEncode({
+          'type': 'response_item',
+          'payload': {
+            'type': 'function_call_output',
+            'call_id': 'q1',
+            'output': jsonEncode({
+              'answers': {'fw': {'answers': ['FastAPI']}}
+            })
+          }
+        }),
+      ]);
+
+      expect(items, hasLength(1));
+      final prompt = parseQuestionPrompt(items.single as ChatCommand)!;
+      expect(prompt.done, isTrue);
+      expect(prompt.questions.single.id, 'fw');
+      expect(prompt.questions.single.header, 'Framework');
+      expect(prompt.questions.single.options.map((o) => o.label), ['FastAPI', 'Express']);
+      expect(prompt.answers['fw'], 'FastAPI');
+    });
+  });
+
+  group('Question prompts and keystrokes', () {
+    test('parses all four agent question tool formats', () {
+      final claude = ChatCommand('c1', null, 'AskUserQuestion', {
+        'questions': [
+          {
+            'header': 'Mode',
+            'question': 'Which mode?',
+            'multiSelect': true,
+            'options': [
+              {'label': 'Fast', 'description': 'Quick'},
+              {'label': 'Safe', 'description': 'Careful'},
+            ],
+          }
+        ]
+      })..output = 'User has answered your questions: "Which mode?"="Fast, Safe"';
+      final claudeP = parseQuestionPrompt(claude)!;
+      expect(claudeP.questions.single.multiSelect, isTrue);
+      expect(claudeP.answers['Which mode?'], 'Fast, Safe');
+
+      final agy = ChatCommand('a1', null, 'ask_question', {
+        'questions': [
+          {
+            'question': 'Pick one',
+            'is_multi_select': false,
+            'options': ['(Recommended) Alpha', 'Beta'],
+          }
+        ]
+      })..output = 'Question: Pick one\nAnswer: Beta';
+      final agyP = parseQuestionPrompt(agy)!;
+      expect(agyP.questions.single.multiSelect, isFalse);
+      expect(agyP.questions.single.options.map((o) => o.label), ['(Recommended) Alpha', 'Beta']);
+      expect(agyP.answers['Pick one'], 'Beta');
+
+      final oc = ChatCommand('o1', null, 'question', {
+        'questions': [
+          {
+            'header': 'Targets',
+            'question': 'Deploy where?',
+            'multiple': true,
+            'custom': false,
+            'options': [
+              {'label': 'Prod', 'description': 'Production'},
+            ],
+          }
+        ]
+      });
+      final ocP = parseQuestionPrompt(oc)!;
+      expect(ocP.questions.single.multiSelect, isTrue);
+      expect(ocP.questions.single.allowOther, isFalse);
+    });
+
+    test('ChatOptions.apply never folds question commands into ChatCommands', () {
+      final q = ChatCommand('q1', null, 'ask_question', {
+        'questions': [
+          {'question': 'Continue?', 'options': ['Yes', 'No']}
+        ]
+      });
+      final b1 = ChatCommand('b1', null, 'Bash', {'command': 'ls'});
+      final b2 = ChatCommand('b2', null, 'Bash', {'command': 'pwd'});
+      final b3 = ChatCommand('b3', null, 'Bash', {'command': 'date'});
+      final applied = const ChatOptions().apply([b1, b2, q, b3]);
+      expect(applied, hasLength(3));
+      expect(applied[0], isA<ChatCommands>());
+      expect(applied[1], same(q));
+      expect(applied[2], same(b3));
+    });
+
+    test('buildQuestionKeystrokes encodes single, multi, other, and multi-question flows', () {
+      final single = parseQuestionPrompt(ChatCommand('q1', null, 'ask_question', {
+        'questions': [
+          {'question': 'Pick', 'options': ['A', 'B', 'C']}
+        ]
+      }))!;
+      expect(
+        buildQuestionKeystrokes(TranscriptFormat.claude, single, [const QuestionAnswer(selected: {2})]).map((s) => s.data),
+        ['\x1b[B', '\x1b[B', '\r'],
+      );
+      expect(
+        buildQuestionKeystrokes(TranscriptFormat.claude, single, [const QuestionAnswer(other: 'Custom')]).map((s) => s.data),
+        ['\x1b[B', '\x1b[B', '\x1b[B', 'Custom', '\r'],
+      );
+      expect(
+        buildQuestionKeystrokes(TranscriptFormat.antigravity, single, [const QuestionAnswer(other: 'Custom')]).map((s) => s.data),
+        ['\x1b[B', '\x1b[B', '\x1b[B', '\r', 'Custom', '\r'],
+      );
+
+      final multi = parseQuestionPrompt(ChatCommand('q2', null, 'AskUserQuestion', {
+        'questions': [
+          {'question': 'Pick many', 'multiSelect': true, 'options': ['A', 'B', 'C']}
+        ]
+      }))!;
+      expect(
+        buildQuestionKeystrokes(TranscriptFormat.claude, multi, [const QuestionAnswer(selected: {0, 2})]).map((s) => s.data),
+        [' ', '\x1b[B', '\x1b[B', ' ', '\x1b[B', '\x1b[B', '\r'],
+      );
+      expect(
+        buildQuestionKeystrokes(TranscriptFormat.opencode, multi, [const QuestionAnswer(selected: {1})]).map((s) => s.data),
+        ['\x1b[B', ' ', '\x1b[B', '\r'],
+      );
+
+      final two = parseQuestionPrompt(ChatCommand('q3', null, 'request_user_input', {
+        'questions': [
+          {'question': 'Q1', 'options': ['A', 'B']},
+          {'question': 'Q2', 'options': ['X', 'Y']},
+        ]
+      }))!;
+      expect(
+        buildQuestionKeystrokes(TranscriptFormat.codex, two, [const QuestionAnswer(selected: {0}), const QuestionAnswer(selected: {1})]).map((s) => s.data),
+        ['\r', '\x1b[B', '\r'],
+      );
+      expect(
+        buildQuestionKeystrokes(TranscriptFormat.claude, two, [const QuestionAnswer(selected: {0}), const QuestionAnswer(selected: {1})]).map((s) => s.data),
+        ['\r', '\x1b[B', '\r', '\r'],
+      );
+    });
+  });
 }

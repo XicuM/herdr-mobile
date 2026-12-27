@@ -564,7 +564,7 @@ class HerdrClientService extends ChangeNotifier {
   /// What the chat calls [paneId]'s agent.
   String chatAgentName(String m, String paneId) => (_chatFormat(m, paneId) ?? TranscriptFormat.claude).displayName;
 
-  /// Whether [paneId] on [m] can be shown as a chat: Claude Code, Antigravity and OpenCode transcripts are understood.
+  /// Whether [paneId] on [m] can be shown as a chat: Claude Code, Antigravity, Codex and OpenCode transcripts are understood.
   bool canChat(String m, String paneId) => _chatFormat(m, paneId) != null;
 
   /// Whether [paneId] on [m] is shown as a chat rather than its terminal.
@@ -723,6 +723,7 @@ class HerdrClientService extends ChangeNotifier {
     await Future.delayed(const Duration(seconds: 2));
     if (_disposed || !isConnected(m)) return;
     final feed = chatFeed(m, paneId);
+        'codex' => TranscriptFormat.codex,
     try {
       // A read too large for one answer asks for less the next time.
       for (var i = 0; i < 3; i++) {

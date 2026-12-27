@@ -253,6 +253,7 @@ class ChatFeed extends ChangeNotifier {
     items = switch (format) {
       TranscriptFormat.claude => parseTranscript(_lines),
       TranscriptFormat.antigravity => parseAgyTranscript(_lines),
+      TranscriptFormat.codex => parseCodexTranscript(_lines),
       TranscriptFormat.opencode => parseOpenCodeTranscript(_lines),
     };
     state = items.isEmpty && !hasEarlier ? ChatState.empty : ChatState.ready;
@@ -350,15 +351,18 @@ class ChatFeed extends ChangeNotifier {
     if (pending.length != before) onPending?.call();
   }
 
-  List<String> _args(List<String> base) => format == TranscriptFormat.opencode
-      ? [...base, sessionHint?.call() ?? '', cwd?.call() ?? '']
-      : base;
+  List<String> _args(List<String> base) => switch (format) {
+        TranscriptFormat.opencode => [...base, sessionHint?.call() ?? '', cwd?.call() ?? ''],
+        TranscriptFormat.codex => [...base, cwd?.call() ?? ''],
+        _ => base,
+      };
 
   /// Runs the transcript script and checks what came; null when there's no transcript, having set [state].
   Future<({String session, int first, int last, String sum, bool reset, List<String> lines})?> _fetch(List<String> args) async {
     final src = switch (format) {
       TranscriptFormat.claude => script,
       TranscriptFormat.antigravity => agyScript,
+      TranscriptFormat.codex => codexScript,
       TranscriptFormat.opencode => openCodeScript,
     };
     final r = await exec(['sh', '-c', src, 'sh', ...args]);
@@ -525,6 +529,83 @@ if [ "$how" = more ] && [ "$last" -eq "$at" ]; then check=$sum; else check=$(sum
 echo "chat $id $first $last $check $how"
 [ "$first" -le "$last" ] || exit 0
 sed -n "$first,${last}p;${last}q" "$f"
+''';
+
+  /// Same protocol as [script], for OpenAI Codex CLI.
+  ///
+  /// Finds the rollout JSONL file from an open fd on `*/sessions/*.jsonl`, else the newest rollout in
+  /// `$CODEX_HOME/sessions` (matching `cwd` when given).
+  static const codexScript = r'''
+export LC_ALL=C
+pid=$1 have=$2 at=$3 sum=$4 page=$5 before=$6 dir=${7:-}
+d=
+[ -r "/proc/$pid/environ" ] && d=$(tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null | sed -n 's/^CODEX_HOME=//p' | head -n 1)
+[ -n "$d" ] || d=$HOME/.codex
+f=
+inspected=
+scan_proc() {
+  for fd in "/proc/$1"/fd/*; do
+    t=$(readlink "$fd" 2>/dev/null) || continue
+    case "$t" in
+      */sessions/*.jsonl) f=$t; return 0 ;;
+    esac
+  done
+  return 1
+}
+if [ -d "/proc/$pid/fd" ] && [ -r "/proc/$pid/fd" ]; then
+  inspected=1
+  scan_proc "$pid" || {
+    for p in $(ps -eo pid=,pgid= 2>/dev/null | awk -v g="$pid" '$2==g{print $1}'); do
+      [ "$p" = "$pid" ] && continue
+      scan_proc "$p" && break
+    done
+  }
+elif [ ! -d /proc ] && command -v lsof >/dev/null 2>&1 && kill -0 "$pid" 2>/dev/null; then
+  inspected=1
+  for t in $(lsof -Fn -p "$pid" 2>/dev/null | sed -n 's/^n//p'); do
+    case "$t" in
+      */sessions/*.jsonl) f=$t; break ;;
+    esac
+  done
+fi
+if [ -z "$f" ] && [ -d "$d/sessions" ]; then
+  candidates=$(ls -1t "$d"/sessions/*/*/*/rollout-*.jsonl "$d"/sessions/*.jsonl 2>/dev/null)
+  if [ -n "$dir" ] && [ -n "$candidates" ]; then
+    for x in $candidates; do
+      [ -f "$x" ] || continue
+      if head -n 1 "$x" 2>/dev/null | grep -Fq "\"cwd\":\"$dir\""; then
+        f=$x; break
+      fi
+    done
+  fi
+  if [ -z "$f" ] && [ -n "$candidates" ]; then
+    for x in $candidates; do
+      [ -f "$x" ] && { f=$x; break; }
+    done
+  fi
+fi
+if [ -z "$f" ] || [ ! -f "$f" ]; then
+  if [ -n "$inspected" ]; then echo "none transcript"; else echo "none session"; fi
+  exit 0
+fi
+id=${f##*/}; id=${id%.jsonl}
+sumof() { sed -n "$1{p;q;}" "$f" | cksum | tr ' ' '-'; }
+total=$(wc -l <"$f" | tr -d ' ')
+[ "$total" -gt 0 ] || { echo "none transcript"; exit 0; }
+how=reset
+if [ "$id" = "$have" ] && [ "$at" -gt 0 ] && [ "$at" -le "$total" ] && [ "$(sumof "$at")" = "$sum" ]; then how=more; fi
+if [ "$how" = more ] && [ "$before" -gt 0 ]; then
+  last=$((before - 1)) first=$((before - page))
+elif [ "$how" = more ]; then
+  last=$total first=$((at + 1))
+else
+  last=$total first=$((total - page + 1))
+fi
+[ "$first" -ge 1 ] || first=1
+if [ "$how" = more ] && [ "$last" -eq "$at" ]; then check=$sum; else check=$(sumof "$last"); fi
+echo "chat $id $first $last $check $how"
+[ "$first" -le "$last" ] || exit 0
+sed -n "$first,${last}p;${last}q" "$f" | sed -E 's/"(data|base64|signature|encrypted_content)":"[A-Za-z0-9+\/=_:-]{200,}"/"\1":""/g'
 ''';
 
   /// Same protocol as [script], for OpenCode.
