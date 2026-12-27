@@ -905,7 +905,7 @@ class _CommandState extends State<_Command> with AutomaticKeepAliveClientMixin {
     super.build(context);
     final c = widget.command;
     final scheme = Theme.of(context).colorScheme;
-    final shell = c.name == 'Bash' || c.name == 'run_command';
+    final shell = c.name == 'Bash' || c.name == 'run_command' || c.name == 'shell';
     const mono = TextStyle(fontFamily: _mono, fontSize: 13);
     final theme = Theme.of(context);
     // Commands in a row are one group: rounded outside, nearly square where they meet.
@@ -946,27 +946,31 @@ class _CommandState extends State<_Command> with AutomaticKeepAliveClientMixin {
                 child: Row(children: [
                   Icon(
                     switch (c.name) {
-                      'Bash' || 'run_command' => Icons.terminal,
+                      'Bash' || 'run_command' || 'shell' => Icons.terminal,
                       'Edit' ||
                       'MultiEdit' ||
                       'Write' ||
                       'NotebookEdit' ||
+                      'edit' ||
+                      'write' ||
                       'edit_file' ||
                       'write_file' ||
                       'write_to_file' ||
                       'replace_file_content' ||
                       'multi_replace_file_content' =>
                         Icons.edit_outlined,
-                      'Read' || 'read_file' || 'view_file' || 'list_dir' => Icons.description_outlined,
+                      'Read' || 'read' || 'read_file' || 'view_file' || 'list_dir' => Icons.description_outlined,
                       'Grep' ||
                       'Glob' ||
+                      'grep' ||
+                      'glob' ||
                       'WebSearch' ||
                       'ToolSearch' ||
                       'grep_search' ||
                       'find_by_name' ||
                       'search_web' =>
                         Icons.search,
-                      'WebFetch' || 'read_url_content' => Icons.public,
+                      'WebFetch' || 'webfetch' || 'read_url_content' => Icons.public,
                       'Agent' || 'Task' || 'invoke_subagent' => Icons.smart_toy_outlined,
                       _ => Icons.build_outlined,
                     },

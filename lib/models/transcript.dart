@@ -3,7 +3,8 @@ import 'dart:convert';
 /// The transcript format an agent writes on its computer.
 enum TranscriptFormat {
   claude('Claude', "Claude Code's"),
-  antigravity('Antigravity', "Antigravity's");
+  antigravity('Antigravity', "Antigravity's"),
+  opencode('OpenCode', "OpenCode's");
 
   const TranscriptFormat(this.displayName, this.possessive);
   final String displayName;
@@ -638,6 +639,444 @@ List<ChatItem> parseAgyTranscript(Iterable<String> lines) {
       }
     } catch (_) {
       out.add(_unsupported(id, time, 'a "${e['type']}" entry', {...e}..remove('#')..remove('_order')));
+    }
+  }
+  return out;
+}
+
+DateTime? _ocTime(Object? ms) => ms is num ? DateTime.fromMillisecondsSinceEpoch(ms.toInt()) : null;
+
+DateTime? _ocDataTime(Map data, DateTime? fallback) {
+  final time = data['time'];
+  return time is Map ? (_ocTime(time['created']) ?? fallback) : fallback;
+}
+
+String _ocError(Object? error) {
+  if (error is Map) {
+    final message = error['message'];
+    if (message is String && message.trim().isNotEmpty) {
+      final response = error['response'];
+      final body = response is Map ? response['body'] : null;
+      if (body is String && body.trim().isNotEmpty && !message.contains(body.trim())) {
+        return '${message.trim()}\n${body.trim()}';
+      }
+      return message.trim();
+    }
+    return const JsonEncoder.withIndent('  ').convert(error);
+  }
+  return '${error ?? ''}'.trim();
+}
+
+Map _ocBody(Object? data, List<Map> parts) {
+  final body = <String, Object?>{};
+  if (data is Map) {
+    for (final e in data.entries) {
+      body['${e.key}'] = e.value;
+    }
+  } else {
+    body['data'] = data;
+  }
+  if (parts.isNotEmpty) body['parts'] = [for (final p in parts) p['data']];
+  return body;
+}
+
+String? _ocText(Object? value) => value is String && value.trim().isNotEmpty ? value.trim() : null;
+
+String _ocFileLine(Map part) {
+  final label = _ocText(part['name']) ?? _ocText(part['filename']) ?? _ocText(part['path']) ?? _ocText(part['filePath']);
+  final rawUri = _ocText(part['uri']) ?? _ocText(part['url']);
+  final uri = rawUri != null && rawUri.startsWith('data:') ? '[inline]' : rawUri;
+  final mime = _ocText(part['mime']);
+  if (label == null && uri == null && mime == null) {
+    final safe = {...part};
+    for (final key in const ['data', 'base64', 'signature']) {
+      if (safe[key] is String && '${safe[key]}'.length > 200) safe[key] = '';
+    }
+    return '[file ${jsonEncode(safe)}]';
+  }
+  return '[file ${[
+    if (label != null) label,
+    if (mime != null) '($mime)',
+    if (uri != null) uri,
+  ].join(' ')}]';
+}
+
+(String, int) _ocToolContent(Object? content) {
+  if (content is! List) {
+    if (content == null) return ('', 0);
+    return (content is String ? content : jsonEncode(content), 0);
+  }
+  final lines = <String>[];
+  var images = 0;
+  for (final part in content) {
+    if (part is Map && part['type'] == 'text' && part['text'] is String) {
+      lines.add('${part['text']}');
+    } else if (part is Map && part['type'] == 'file') {
+      if ('${part['mime'] ?? ''}'.startsWith('image/')) images++;
+      lines.add(_ocFileLine(part));
+    } else {
+      lines.add(part is String ? part : jsonEncode(part));
+    }
+  }
+  return (lines.join('\n'), images);
+}
+
+ChatCommand _ocTool(
+  Map data,
+  Map? row,
+  String msgId,
+  int index,
+  DateTime? time,
+  String Function(String) uid,
+  List<ChatItem> extra,
+) {
+  final rawName = data['name'];
+  final name = rawName is String && rawName.trim().isNotEmpty ? rawName.trim() : 'tool';
+  final rawId = data['id'] ?? row?['call_id'];
+  final id = uid(rawId is String && rawId.isNotEmpty ? rawId : '$msgId:tool:$index');
+  final state = data['state'];
+  final rawInput = state is Map ? state['input'] : null;
+  var input = const <String, Object?>{};
+  if (rawInput is Map) {
+    input = {for (final e in rawInput.entries) '${e.key}': e.value};
+  } else if (rawInput is String) {
+    if (rawInput.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawInput);
+        input = decoded is Map ? {for (final e in decoded.entries) '${e.key}': e.value} : {'input': rawInput};
+      } on FormatException {
+        input = {'input': rawInput};
+      }
+    }
+  } else if (rawInput != null) {
+    input = {'input': rawInput};
+  }
+  final call = ChatCommand(id, time, name, input);
+  if (state is! Map) {
+    extra.add(_unsupported(uid('$msgId:toolstate:$index'), time, 'the state of tool "$name"', state ?? data));
+    return call;
+  }
+  final content = state['content'];
+  switch (state['status']) {
+    case 'streaming' || 'running':
+      break;
+    case 'completed':
+      final (out, images) = _ocToolContent(content);
+      call.output = out.replaceAll(_ansi, '');
+      call.images = images;
+    case 'error':
+      call.failed = true;
+      final (out, images) = _ocToolContent(content);
+      final error = _ocError(state['error']);
+      call.output = [
+        if (out.trim().isNotEmpty) out,
+        if (error.isNotEmpty) error,
+      ].join('\n').replaceAll(_ansi, '');
+      call.images = images;
+    default:
+      extra.add(_unsupported(uid('$msgId:toolstate:$index'), time, 'a "${state['status']}" tool state', state));
+  }
+  return call;
+}
+
+List<ChatItem> _ocUser(Map data, String id, DateTime? time, String Function(String) uid) {
+  final out = <ChatItem>[];
+  final notes = <ChatItem>[];
+  final files = data['files'];
+  var images = 0;
+  if (files is List) {
+    for (final (i, raw) in files.indexed) {
+      if (raw is! Map) {
+        notes.add(_unsupported(uid('$id:file:$i'), time, 'an attached file', raw));
+        continue;
+      }
+      final mime = '${raw['mime'] ?? ''}';
+      if (mime.startsWith('image/')) {
+        images++;
+        continue;
+      }
+      final name = _ocText(raw['name']) ?? _ocText(raw['filename']) ?? _ocText(raw['path']);
+      final source = raw['source'];
+      final rawUri = raw['uri'] ?? raw['url'] ?? (source is Map ? source['uri'] ?? source['url'] : null);
+      final uri = rawUri is String && rawUri.trim().isNotEmpty
+          ? (rawUri.trim().startsWith('data:') ? '[inline]' : rawUri.trim())
+          : null;
+      final description = _ocText(raw['description']);
+      final title = [
+        name ?? 'Attached file',
+        if (mime.isNotEmpty) mime,
+      ].join(' · ');
+      final body = [
+        if (uri != null) uri,
+        if (description != null) description,
+      ].join('\n');
+      notes.add(ChatNote(uid('$id:file:$i'), time, NoteKind.event, title, body));
+    }
+  } else if (files != null) {
+    notes.add(_unsupported(uid('$id:files'), time, 'the attached files', files));
+  }
+  final text = data['text'];
+  if (text != null && text is! String) {
+    notes.add(_unsupported(uid('$id:text'), time, 'the message text', text));
+  }
+  final said = text is String ? text : '';
+  if (said.isNotEmpty || images > 0) {
+    out.add(ChatMessage(uid(id), time, said, mine: true, images: images));
+  }
+  out.addAll(notes);
+  return out;
+}
+
+List<ChatItem> _ocAssistant(Map data, List<Map> parts, String id, DateTime? time, String Function(String) uid) {
+  final out = <ChatItem>[];
+  final blocks = <(Object?, Map?)>[
+    for (final p in parts) (p['data'], p),
+  ];
+  final inline = data['content'];
+  if (inline is List) {
+    for (final b in inline) {
+      blocks.add((b, null));
+    }
+  } else if (inline != null) {
+    out.add(_unsupported(uid('$id:content'), time, 'assistant content', inline));
+  }
+  for (final (i, (raw, row)) in blocks.indexed) {
+    if (raw is! Map) {
+      out.add(_unsupported(uid('$id:block:$i'), time, 'an assistant block', raw));
+      continue;
+    }
+    final type = raw['type'] ?? row?['type'];
+    final blockTime = _ocTime(row?['time_created']) ?? time;
+    switch (type) {
+      case 'text':
+        final text = raw['text'];
+        if (text is! String) {
+          out.add(_unsupported(uid('$id:text:$i'), time, 'an assistant text block', raw));
+        } else if (text.trim().isNotEmpty) {
+          out.add(ChatMessage(uid('$id:text:$i'), time, text, mine: false));
+        }
+      case 'reasoning':
+        final text = raw['text'];
+        if (text is! String) {
+          out.add(_unsupported(uid('$id:thought:$i'), time, 'an assistant reasoning block', raw));
+        } else if (text.trim().isNotEmpty) {
+          out.add(ChatNote(uid('$id:thought:$i'), time, NoteKind.thinking, 'Thought', text));
+        }
+      case 'tool':
+        final extra = <ChatItem>[];
+        final command = _ocTool(raw, row, id, i, blockTime, uid, extra);
+        out.add(command);
+        out.addAll(extra);
+      default:
+        out.add(_unsupported(uid('$id:block:$i'), time, 'a "$type" block', raw));
+    }
+  }
+  if (data['error'] != null) {
+    final message = _ocError(data['error']);
+    final first = message.isEmpty ? 'Error' : message.split('\n').first.trim();
+    out.add(ChatNote(uid('$id:error'), time, NoteKind.error, first.isEmpty ? 'Error' : first, message));
+  }
+  if (data['retry'] case final Map retry) {
+    final message = _ocError(retry['error']);
+    final first = message.isEmpty ? 'Error' : message.split('\n').first.trim();
+    final body = [
+      if (retry['attempt'] != null) 'Attempt ${retry['attempt']}',
+      if (message.isNotEmpty) message,
+    ].join('\n');
+    out.add(ChatNote(uid('$id:retry'), time, NoteKind.error, first.isEmpty ? 'Retrying' : 'Retrying: $first', body));
+  }
+  return out;
+}
+
+List<ChatItem> _ocCompaction(Map data, String id, DateTime? time, String Function(String) uid) {
+  final summary = data['summary'];
+  final body = summary is String ? summary : (summary == null ? '' : jsonEncode(summary));
+  switch (data['status']) {
+    case 'completed':
+      return [ChatNote(uid(id), time, NoteKind.compacted, 'Conversation compacted', body)];
+    case 'running':
+      return [ChatNote(uid(id), time, NoteKind.info, 'Compacting conversation', body)];
+    case 'failed':
+      final error = _ocError(data['error']);
+      return [
+        ChatNote(uid(id), time, NoteKind.error, 'Compaction failed',
+            [if (error.isNotEmpty) error, if (body.isNotEmpty) body].join('\n'))
+      ];
+    default:
+      return [_unsupported(uid(id), time, 'a "${data['status']}" compaction', data)];
+  }
+}
+
+List<ChatItem> _ocSynthetic(Map data, String id, DateTime? time, String Function(String) uid) {
+  final text = data['text'];
+  final body = text is String ? text : (text == null ? '' : jsonEncode(text));
+  final description = data['description'];
+  final metadata = data['metadata'];
+  final source = metadata is Map ? metadata['source'] : null;
+  final title = description is String && description.trim().isNotEmpty
+      ? description.trim()
+      : source == 'shell'
+          ? 'Background shell'
+          : 'Background result';
+  return [ChatNote(uid(id), time, NoteKind.event, title, body)];
+}
+
+List<ChatItem> _ocSystem(Map data, String id, DateTime? time, String Function(String) uid) {
+  final text = data['text'];
+  final body = text is String ? text : (text == null ? '' : jsonEncode(text));
+  final description = data['description'];
+  final title = description is String && description.trim().isNotEmpty ? description.trim() : 'System message';
+  return [ChatNote(uid(id), time, NoteKind.event, title, body)];
+}
+
+List<ChatItem> _ocSkill(Map data, String id, DateTime? time, String Function(String) uid) {
+  final text = data['text'];
+  final body = text is String ? text : (text == null ? '' : jsonEncode(text));
+  final name = data['name'] ?? data['skill'];
+  return [ChatNote(uid(id), time, NoteKind.event, 'Skill${name == null ? '' : ': $name'}', body)];
+}
+
+List<ChatItem> _ocShell(Map data, String id, DateTime? time, String Function(String) uid) {
+  final rawCommand = data['command'];
+  final command = rawCommand is String ? rawCommand : '${rawCommand ?? ''}';
+  final call = ChatCommand(uid(id), time, 'shell', {'command': command}, byUser: true);
+  final rawOutput = data['output'];
+  String? output;
+  if (rawOutput is Map) {
+    output = rawOutput['output'] is String ? rawOutput['output'] as String : jsonEncode(rawOutput);
+  } else if (rawOutput is String) {
+    output = rawOutput;
+  } else if (rawOutput != null) {
+    output = jsonEncode(rawOutput);
+  }
+  final status = data['status'];
+  final exit = data['exit'];
+  switch (status) {
+    case 'running':
+      break;
+    case 'exited' || 'timeout' || 'killed':
+      call.output = (output ?? '').replaceAll(_ansi, '');
+      call.failed = status == 'timeout' || status == 'killed' || (exit is num && exit != 0);
+    default:
+      if (output != null) {
+        call.output = output.replaceAll(_ansi, '');
+        call.failed = exit is num && exit != 0;
+      }
+      return [
+        call,
+        _unsupported(uid('$id:status'), time, 'a "$status" shell message', data),
+      ];
+  }
+  return [call];
+}
+
+List<ChatItem> _ocIdle(Map data, String id, DateTime? time, String Function(String) uid) {
+  switch (data['outcome']) {
+    case 'succeeded':
+      return const [];
+    case 'interrupted':
+      return [ChatNote(uid(id), time, NoteKind.info, 'Interrupted')];
+    case 'failed':
+      final error = _ocError(data['error']);
+      return [ChatNote(uid(id), time, NoteKind.error, 'Error', error.isEmpty ? jsonEncode(data) : error)];
+    default:
+      return [_unsupported(uid(id), time, 'an idle message', data)];
+  }
+}
+
+List<ChatItem> _ocSwitch(Map data, String id, DateTime? time, String Function(String) uid, String label, String key) {
+  final value = data[key];
+  final previous = data['previous'];
+  String line;
+  if (key == 'model' && value is Map) {
+    final provider = value['providerID'] ?? value['provider'];
+    final model = value['id'] ?? value['model'];
+    line = provider != null && model != null ? '$provider/$model' : jsonEncode(value);
+  } else if (key == 'location' && value is Map) {
+    line = jsonEncode(value);
+  } else {
+    line = '${value ?? ''}';
+  }
+  final title = key == 'location' ? 'Location changed' : '$label: ${line.isEmpty ? 'changed' : line}';
+  final body = [
+    if (line.isNotEmpty) line,
+    if (previous != null) 'Previously: ${previous is Map ? jsonEncode(previous) : previous}',
+  ].join('\n');
+  return [ChatNote(uid(id), time, NoteKind.event, title, body)];
+}
+
+/// Reads OpenCode's transcript: one JSON object per `session_message` row, with its `session_part` rows in
+/// `parts`, as the chat script normalizes its SQLite database.
+///
+/// As with [parseTranscript], anything with content this doesn't know becomes a [NoteKind.unsupported] note.
+List<ChatItem> parseOpenCodeTranscript(Iterable<String> lines) {
+  final out = <ChatItem>[];
+  final used = <String>{};
+  String uid(String id) {
+    if (used.add(id)) return id;
+    var n = 2;
+    while (!used.add('$id#$n')) {
+      n++;
+    }
+    return '$id#$n';
+  }
+
+  var n = 0;
+  for (final line in lines) {
+    n++;
+    if (line.trim().isEmpty) continue;
+    Object? raw;
+    try {
+      raw = jsonDecode(line);
+    } on FormatException {
+      raw = null;
+    }
+    if (raw is! Map) {
+      out.add(_unsupported(uid('line$n'), null, 'a line that could not be read', line));
+      continue;
+    }
+    final mid = switch (raw['id']) {
+      final String s when s.isNotEmpty => s,
+      _ => 'line$n',
+    };
+    final type = raw['type'];
+    final data = raw['data'];
+    final time = _ocTime(raw['time_created']) ?? (data is Map ? _ocDataTime(data, null) : null);
+    final parts = <Map>[];
+    try {
+      if (data is! Map) {
+        out.add(_unsupported(uid(mid), time, 'a "$type" message', data ?? raw));
+        continue;
+      }
+      final rawParts = raw['parts'];
+      if (rawParts is List) {
+        for (final (i, p) in rawParts.indexed) {
+          if (p is Map && p['data'] is Map) {
+            parts.add(p);
+          } else {
+            out.add(_unsupported(uid('$mid:part:$i'), time, 'a part that could not be read', p));
+          }
+        }
+      } else if (rawParts != null) {
+        out.add(_unsupported(uid('$mid:parts'), time, 'the parts of a message', rawParts));
+      }
+      final items = switch (type) {
+        'user' => _ocUser(data, mid, time, uid),
+        'assistant' => _ocAssistant(data, parts, mid, time, uid),
+        'compaction' => _ocCompaction(data, mid, time, uid),
+        'synthetic' => _ocSynthetic(data, mid, time, uid),
+        'system' => _ocSystem(data, mid, time, uid),
+        'skill' => _ocSkill(data, mid, time, uid),
+        'shell' => _ocShell(data, mid, time, uid),
+        'idle' => _ocIdle(data, mid, time, uid),
+        'agent-switched' => _ocSwitch(data, mid, time, uid, 'Agent', 'agent'),
+        'model-switched' => _ocSwitch(data, mid, time, uid, 'Model', 'model'),
+        'location-switched' => _ocSwitch(data, mid, time, uid, 'Location', 'location'),
+        _ => [_unsupported(uid(mid), time, 'a "$type" message', _ocBody(data, parts))],
+      };
+      out.addAll(items);
+    } catch (_) {
+      out.add(_unsupported(uid(mid), time, 'a "$type" message', _ocBody(data, parts)));
     }
   }
   return out;

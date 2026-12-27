@@ -35,6 +35,8 @@ class ChatFeed extends ChangeNotifier {
     required this.pid,
     required this.exec,
     this.format = TranscriptFormat.claude,
+    this.sessionHint,
+    this.cwd,
     List<PendingMessage>? pending,
     SavedChat? saved,
     this.save,
@@ -52,6 +54,11 @@ class ChatFeed extends ChangeNotifier {
   final int? Function() pid;
   final Future<ExecResult> Function(List<String> argv) exec;
   final TranscriptFormat format;
+
+  /// OpenCode's session ID and folder, when the terminal knows them; otherwise its script reads the newest
+  /// session for the wanted folder from the database.
+  final String? Function()? sessionHint;
+  final String? Function()? cwd;
   final void Function(SavedChat chat)? save;
 
   /// While it changes, it's kept this often, and once more when it's left.
@@ -141,7 +148,7 @@ class ChatFeed extends ChangeNotifier {
       return _lines.isEmpty ? _unavailable(why) : _failed(why); // what's here can be read meanwhile
     }
     try {
-      final r = await _fetch(['$p', _session, '$_last', _sum.isEmpty ? '-' : _sum, '$_page', '0']);
+      final r = await _fetch(_args(['$p', _session, '$_last', _sum.isEmpty ? '-' : _sum, '$_page', '0']));
       if (_disposed) return;
       if (r == null) return; // said why
       final wasStale = stale;
@@ -177,7 +184,7 @@ class ChatFeed extends ChangeNotifier {
     notifyListeners();
     try {
       final before = _first;
-      final r = await _fetch(['$p', _session, '$_last', _sum, '$_page', '$before']);
+      final r = await _fetch(_args(['$p', _session, '$_last', _sum, '$_page', '$before']));
       if (_disposed) return;
       // The session changed meanwhile: the next poll starts it over.
       if (r != null && r.session == _session && !r.reset && r.last == before - 1) {
@@ -201,6 +208,7 @@ class ChatFeed extends ChangeNotifier {
     items = switch (format) {
       TranscriptFormat.claude => parseTranscript(_lines),
       TranscriptFormat.antigravity => parseAgyTranscript(_lines),
+      TranscriptFormat.opencode => parseOpenCodeTranscript(_lines),
     };
     state = items.isEmpty && !hasEarlier ? ChatState.empty : ChatState.ready;
     _settle();
@@ -274,9 +282,17 @@ class ChatFeed extends ChangeNotifier {
     });
   }
 
+  List<String> _args(List<String> base) => format == TranscriptFormat.opencode
+      ? [...base, sessionHint?.call() ?? '', cwd?.call() ?? '']
+      : base;
+
   /// Runs the transcript script and checks what came; null when there's no transcript, having set [state].
   Future<({String session, int first, int last, String sum, bool reset, List<String> lines})?> _fetch(List<String> args) async {
-    final src = format == TranscriptFormat.antigravity ? agyScript : script;
+    final src = switch (format) {
+      TranscriptFormat.claude => script,
+      TranscriptFormat.antigravity => agyScript,
+      TranscriptFormat.opencode => openCodeScript,
+    };
     final r = await exec(['sh', '-c', src, 'sh', ...args]);
     if (_disposed) return null;
     if (r.truncated) {
@@ -428,5 +444,109 @@ if [ "$how" = more ] && [ "$last" -eq "$at" ]; then check=$sum; else check=$(sum
 echo "chat $id $first $last $check $how"
 [ "$first" -le "$last" ] || exit 0
 sed -n "$first,${last}p;${last}q" "$f"
+''';
+
+  /// Same protocol as [script], for OpenCode.
+  ///
+  /// OpenCode keeps its sessions in a SQLite database (`<data>/opencode.db`, in `$XDG_DATA_HOME` or
+  /// `$HOME/.local/share`). Each message row and its parts become one JSON line, in `seq` order, with the parts
+  /// ordered by `ordinal`. Parts change in place while a turn runs, so the checksum covers the whole loaded
+  /// prefix up to the line already here, not only that line.
+  static const openCodeScript = r'''
+export LC_ALL=C
+pid=$1 have=$2 at=$3 sum=$4 page=$5 before=$6 hint=${7:-} dir=${8:-}
+if ! command -v sqlite3 >/dev/null 2>&1; then
+  echo "sqlite3 is needed to read OpenCode's transcript" >&2
+  exit 1
+fi
+xdg=${XDG_DATA_HOME:-}
+ph=
+if [ -r "/proc/$pid/environ" ]; then
+  ph=$(tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null | sed -n 's/^HOME=//p' | head -n 1)
+  if [ -n "$ph" ] && [ "$ph" = "$HOME" ]; then
+    px=$(tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null | sed -n 's/^XDG_DATA_HOME=//p' | head -n 1)
+    [ -n "$px" ] && xdg=$px
+  fi
+fi
+if [ -n "$xdg" ]; then
+  db="$xdg/opencode/opencode.db"
+else
+  db="$HOME/.local/share/opencode/opencode.db"
+  if [ ! -f "$db" ] && [ -n "$ph" ] && [ "$ph" != "$HOME" ]; then
+    db="$ph/.local/share/opencode/opencode.db"
+  fi
+fi
+[ -f "$db" ] || { echo "none session"; exit 0; }
+sq() { printf '%s' "$1" | sed "s/'/''/g"; }
+dbq() { sqlite3 -readonly -batch -noheader "$db" "$1"; }
+if ! r=$(dbq "SELECT name FROM sqlite_master WHERE type='table' AND name='session_v2' LIMIT 1;" 2>/dev/null); then
+  echo "OpenCode's database could not be read" >&2
+  exit 1
+fi
+[ -n "$r" ] || { echo "none session"; exit 0; }
+id=
+if [ -n "$hint" ]; then
+  id=$(dbq "SELECT id FROM session_v2 WHERE id='$(sq "$hint")' LIMIT 1;" 2>/dev/null) || {
+    echo "OpenCode's database could not be read" >&2
+    exit 1
+  }
+fi
+if [ -z "$id" ] && [ -n "$dir" ]; then
+  id=$(dbq "SELECT id FROM session_v2 WHERE parent_id IS NULL AND directory='$(sq "$dir")' ORDER BY time_updated DESC, id DESC LIMIT 1;" 2>/dev/null) || {
+    echo "OpenCode's database could not be read" >&2
+    exit 1
+  }
+fi
+if [ -z "$id" ]; then
+  id=$(dbq "SELECT id FROM session_v2 WHERE parent_id IS NULL ORDER BY time_updated DESC, id DESC LIMIT 1;" 2>/dev/null) || {
+    echo "OpenCode's database could not be read" >&2
+    exit 1
+  }
+fi
+[ -n "$id" ] || { echo "none session"; exit 0; }
+idq=$(sq "$id")
+total=$(dbq "SELECT count(*) FROM session_message WHERE session_id='$idq';" 2>/dev/null) || {
+  echo "OpenCode's database could not be read" >&2
+  exit 1
+}
+case "$total" in ''|*[!0-9]*) echo "OpenCode's database could not be read" >&2; exit 1 ;; esac
+[ "$total" -gt 0 ] || { echo "none transcript"; exit 0; }
+emit() {
+  dbq "SELECT json_object(
+    'id', m.id,
+    'seq', m.seq,
+    'type', m.type,
+    'time_created', m.time_created,
+    'time_updated', m.time_updated,
+    'data', CASE WHEN json_valid(m.data) THEN json(m.data) ELSE m.data END,
+    'parts', json(COALESCE((
+      SELECT json_group_array(json_object(
+        'ordinal', p.ordinal,
+        'type', p.type,
+        'call_id', p.call_id,
+        'time_created', p.time_created,
+        'time_updated', p.time_updated,
+        'data', CASE WHEN json_valid(p.data) THEN json(p.data) ELSE p.data END
+      ))
+      FROM (SELECT * FROM session_part WHERE message_id = m.id ORDER BY ordinal) p
+    ), '[]'))
+  ) FROM session_message m WHERE m.session_id = '$idq' ORDER BY m.seq LIMIT $1 OFFSET $2;" |
+    sed -E 's/"(data|base64|signature)":"(data:[^;"]*;base64,)?[A-Za-z0-9+\/_-]{200,}"/"\1":""/g; s/"(url|uri)":"(data:[^;"]*;base64,)[^"]*"/"\1":"\2"/g'
+}
+sumof() { emit "$1" 0 | cksum | tr ' ' '-'; }
+how=reset
+if [ "$id" = "$have" ] && [ "$at" -gt 0 ] && [ "$at" -le "$total" ] && [ "$(sumof "$at")" = "$sum" ]; then how=more; fi
+if [ "$how" = more ] && [ "$before" -gt 0 ]; then
+  last=$((before - 1)) first=$((before - page))
+elif [ "$how" = more ]; then
+  last=$total first=$((at + 1))
+else
+  last=$total first=$((total - page + 1))
+fi
+[ "$first" -ge 1 ] || first=1
+if [ "$how" = more ] && [ "$last" -eq "$at" ]; then check=$sum; else check=$(sumof "$last"); fi
+echo "chat $id $first $last $check $how"
+[ "$first" -le "$last" ] || exit 0
+emit "$((last - first + 1))" "$((first - 1))"
 ''';
 }

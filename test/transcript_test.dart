@@ -565,4 +565,289 @@ void main() {
       }
     }, skip: agyFiles.isEmpty);
   });
+
+  group('parseOpenCodeTranscript', () {
+    String ocMessage(String id, String type, Map data, {List<Map> parts = const [], int ms = 1}) => jsonEncode({
+          'id': id,
+          'seq': 1,
+          'type': type,
+          'time_created': ms,
+          'time_updated': ms,
+          'data': data,
+          'parts': [
+            for (final (i, p) in parts.indexed)
+              {
+                'ordinal': i,
+                'type': p['type'],
+                'call_id': p['id'],
+                'time_created': ms,
+                'time_updated': ms,
+                'data': p,
+              }
+          ],
+        });
+
+    test('reads user files, replies, thoughts, tools, compactions and events', () {
+      final items = parseOpenCodeTranscript([
+        ocMessage('m1', 'user', {
+          'text': 'Please fix',
+          'files': [
+            {'mime': 'image/png', 'data': 'AAAA', 'source': {'type': 'inline'}},
+            {
+              'mime': 'application/pdf',
+              'name': 'spec.pdf',
+              'source': {'type': 'uri', 'uri': 'file:///x/spec.pdf'},
+              'description': 'Spec',
+            },
+          ],
+          'agents': [
+            {'name': 'build'}
+          ],
+          'skills': [
+            {'id': 's1', 'name': 'grep'}
+          ],
+        }),
+        ocMessage('m2', 'assistant', {'content': []}, parts: [
+          {'type': 'reasoning', 'text': 'Think'},
+          {'type': 'text', 'text': 'Done.'},
+          {
+            'type': 'tool',
+            'id': 'call_1',
+            'name': 'shell',
+            'state': {
+              'status': 'completed',
+              'input': {'command': 'ls'},
+              'content': [
+                {'type': 'text', 'text': 'a\nb'},
+                {'type': 'file', 'uri': 'file:///tmp/x.png', 'mime': 'image/png', 'name': 'x.png'},
+              ],
+            },
+          },
+          {
+            'type': 'tool',
+            'id': 'call_2',
+            'name': 'read',
+            'state': {
+              'status': 'running',
+              'input': {'path': 'lib/main.dart'},
+            },
+          },
+          {
+            'type': 'tool',
+            'id': 'call_3',
+            'name': 'webfetch',
+            'state': {
+              'status': 'error',
+              'input': {'url': 'https://example.com'},
+              'error': {'type': 'unknown', 'message': 'Not found'},
+            },
+          },
+        ]),
+        ocMessage('m3', 'compaction', {'status': 'completed', 'summary': 'Summary text'}),
+        ocMessage('m4', 'synthetic', {
+          'metadata': {'source': 'shell'},
+          'text': '<background-result>done</background-result>',
+        }),
+        ocMessage('m5', 'assistant', {'content': []}, parts: [
+          {'type': 'text', 'text': 'More.'},
+        ]),
+      ]);
+      expect(say(items), [
+        'me: Please fix',
+        'event: spec.pdf · application/pdf',
+        'thinking: Thought',
+        'it: Done.',
+        '\$ ls -> a\nb\n[file x.png (image/png) file:///tmp/x.png]',
+        '\$ lib/main.dart -> null',
+        '\$ https://example.com -> Not found (failed)',
+        'compacted: Conversation compacted',
+        'event: Background shell',
+        'it: More.',
+      ]);
+      expect((items[0] as ChatMessage).images, 1);
+      expect((items[1] as ChatNote).body, 'file:///x/spec.pdf\nSpec');
+      expect(((items[2] as ChatNote).body), 'Think');
+      expect((items[4] as ChatCommand).images, 1);
+      expect((items[5] as ChatCommand).done, isFalse);
+      expect((items[8] as ChatNote).body, '<background-result>done</background-result>');
+    });
+
+    test('handles shell messages, idle outcomes, switches, and shows unknowns', () {
+      final items = parseOpenCodeTranscript([
+        ocMessage('m1', 'shell', {'command': 'echo hi', 'status': 'exited', 'exit': 0, 'output': {'output': 'hi\n'}}),
+        ocMessage('m2', 'shell', {'command': 'false', 'status': 'exited', 'exit': 1, 'output': {'output': 'bad'}}),
+        ocMessage('m3', 'shell', {'command': 'sleep', 'status': 'running'}),
+        ocMessage('m4', 'idle', {'outcome': 'succeeded'}),
+        ocMessage('m5', 'idle', {'outcome': 'interrupted'}),
+        ocMessage('m6', 'idle', {'outcome': 'failed', 'error': {'message': 'boom'}}),
+        ocMessage('m7', 'agent-switched', {'agent': 'build', 'previous': 'plan'}),
+        ocMessage('m8', 'model-switched', {'model': {'providerID': 'opencode', 'id': 'm'}}),
+        ocMessage('m9', 'system', {'description': 'Note', 'text': 'System body'}),
+        ocMessage('m10', 'skill', {'name': 'grep', 'text': 'Use grep'}),
+        ocMessage('m11', 'mystery', {'secret': 'value'}),
+        ocMessage('m12', 'assistant', {'content': []}, parts: [
+          {'type': 'hologram', 'x': 1},
+        ]),
+        '{"broken":',
+      ]);
+      expect(say(items), [
+        '\$ echo hi -> hi\n',
+        '\$ false -> bad (failed)',
+        r'$ sleep -> null',
+        'info: Interrupted',
+        'error: Error',
+        'event: Agent: build',
+        'event: Model: opencode/m',
+        'event: Note',
+        'event: Skill: grep',
+        'unsupported: Can\'t show this here: a "mystery" message',
+        'unsupported: Can\'t show this here: a "hologram" block',
+        'unsupported: Can\'t show this here: a line that could not be read',
+      ]);
+      expect((items[4] as ChatNote).body, 'boom');
+      expect((items[9] as ChatNote).body, contains('value'));
+      expect((items[10] as ChatNote).body, contains('hologram'));
+    });
+  });
+
+  group('OpenCode ChatFeed', () {
+    late Directory dir;
+    late String db;
+    final p = pid;
+
+    void sql(String statement) {
+      final r = Process.runSync('sqlite3', [db, statement]);
+      if (r.exitCode != 0) throw StateError('sqlite3 failed: ${r.stderr}');
+    }
+
+    Future<ExecResult> run(List<String> argv) async {
+      final r = await Process.run(argv.first, argv.sublist(1),
+          environment: {'HOME': dir.path, 'XDG_DATA_HOME': ''});
+      return (code: r.exitCode, out: r.stdout as String, err: r.stderr as String, truncated: false);
+    }
+
+    String q(String s) => "'${s.replaceAll("'", "''")}'";
+
+    void addSession(String id, String directory, int updated) {
+      sql('INSERT INTO session_v2 VALUES(${q(id)}, NULL, ${q(directory)}, $updated);');
+    }
+
+    void addMessage(String session, String id, int seq, String type, Map data, {List<Map> parts = const []}) {
+      final text = jsonEncode(data);
+      sql('INSERT INTO session_message VALUES(${q(id)}, ${q(session)}, ${q(type)}, $seq, 1, 1, ${q(text)});');
+      for (final (i, part) in parts.indexed) {
+        final ptext = jsonEncode(part);
+        final call = part['id'];
+        sql('INSERT INTO session_part VALUES(${q(id)}, ${q(session)}, $i, ${q('${part['type']}')}, '
+            '${call is String ? q(call) : 'NULL'}, 1, 1, ${q(ptext)});');
+      }
+    }
+
+    setUp(() {
+      dir = Directory.systemTemp.createTempSync('oc_chat_feed');
+      final data = Directory('${dir.path}/.local/share/opencode')..createSync(recursive: true);
+      db = '${data.path}/opencode.db';
+      sql('''
+        CREATE TABLE session_v2 (
+          id text PRIMARY KEY, parent_id text, directory text NOT NULL, time_updated integer NOT NULL
+        );
+        CREATE TABLE session_message (
+          id text PRIMARY KEY, session_id text NOT NULL, type text NOT NULL, seq integer NOT NULL,
+          time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL
+        );
+        CREATE TABLE session_part (
+          message_id text NOT NULL, session_id text NOT NULL, ordinal integer NOT NULL, type text NOT NULL,
+          call_id text, time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL,
+          PRIMARY KEY(message_id, ordinal)
+        );
+      ''');
+    });
+
+    tearDown(() => dir.deleteSync(recursive: true));
+
+    test('follows a session, sees parts change in place, and falls back to its folder', () async {
+      addSession('ses_test', '/x', 100);
+      addSession('ses_newer_elsewhere', '/y', 200);
+      addMessage('ses_test', 'msg_u', 1, 'user', {'text': 'hi', 'files': [], 'agents': []});
+      addMessage('ses_test', 'msg_a', 2, 'assistant', {'content': []}, parts: [
+        {
+          'type': 'tool',
+          'id': 'call_1',
+          'name': 'shell',
+          'state': {'status': 'running', 'input': {'command': 'ls'}},
+        }
+      ]);
+      final feed = ChatFeed(
+        pid: () => p,
+        exec: run,
+        format: TranscriptFormat.opencode,
+        sessionHint: () => 'ses_test',
+        cwd: () => '/x',
+      );
+      await feed.poll();
+      expect(feed.state, ChatState.ready);
+      expect(say(feed.items), ['me: hi', r'$ ls -> null']);
+      expect((feed.items[1] as ChatCommand).done, isFalse);
+
+      // A part rewritten in place changes the prefix checksum, so the feed reads it again.
+      final done = jsonEncode({
+        'type': 'tool',
+        'id': 'call_1',
+        'name': 'shell',
+        'state': {
+          'status': 'completed',
+          'input': {'command': 'ls'},
+          'content': [
+            {'type': 'text', 'text': 'ok'}
+          ],
+        },
+      });
+      sql("UPDATE session_part SET data=${q(done)} WHERE message_id='msg_a' AND ordinal=0;");
+      await feed.poll();
+      expect(say(feed.items), ['me: hi', r'$ ls -> ok']);
+
+      addMessage('ses_test', 'msg_u2', 3, 'user', {'text': 'more', 'files': [], 'agents': []});
+      await feed.poll();
+      expect(say(feed.items), ['me: hi', r'$ ls -> ok', 'me: more']);
+      feed.dispose();
+
+      // No hint: the newest session in the pane's folder; without a folder, the newest session anywhere.
+      final byDir = ChatFeed(pid: () => p, exec: run, format: TranscriptFormat.opencode, cwd: () => '/y');
+      addMessage('ses_newer_elsewhere', 'msg_y', 1, 'user', {'text': 'other', 'files': [], 'agents': []});
+      await byDir.poll();
+      expect(say(byDir.items), ['me: other']);
+      byDir.dispose();
+      final byHint = ChatFeed(
+        pid: () => p,
+        exec: run,
+        format: TranscriptFormat.opencode,
+        sessionHint: () => 'ses_test',
+        cwd: () => '/y',
+      );
+      await byHint.poll();
+      expect(say(byHint.items), ['me: hi', r'$ ls -> ok', 'me: more']);
+      byHint.dispose();
+    });
+
+    test('pages earlier messages through the normalized transcript', () async {
+      addSession('ses_page', '/x', 100);
+      final values = <String>[];
+      for (var i = 0; i < 260; i++) {
+        values.add('(${q('msg_$i')}, ${q('ses_page')}, \'user\', ${i + 1}, 1, 1, '
+            '${q(jsonEncode({'text': '$i', 'files': [], 'agents': []}))})');
+      }
+      sql('BEGIN; INSERT INTO session_message VALUES ${values.join(', ')}; COMMIT;');
+      final feed = ChatFeed(pid: () => p, exec: run, format: TranscriptFormat.opencode, cwd: () => '/x');
+      await feed.poll();
+      expect(feed.items.length, ChatFeed.pageLines);
+      expect((feed.items.first as ChatMessage).text, '10');
+      expect((feed.items.last as ChatMessage).text, '259');
+      expect(feed.hasEarlier, isTrue);
+      await feed.loadEarlier();
+      expect(feed.items.length, 260);
+      expect((feed.items.first as ChatMessage).text, '0');
+      expect(feed.hasEarlier, isFalse);
+      feed.dispose();
+    });
+  }, skip: Platform.isWindows);
 }
