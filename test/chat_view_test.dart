@@ -217,7 +217,7 @@ void main() {
     log.addAll([for (var i = 0; i < 40; i++) said('b$i', 'Line $i')]);
     await tester.pump(const Duration(seconds: 3));
     await tester.pump();
-    await tester.drag(find.byType(ListView).last, const Offset(0, 500));
+    await tester.drag(find.descendant(of: find.byType(ChatView), matching: find.byType(CustomScrollView)), const Offset(0, 500));
     await tester.pump();
     final line = find.textContaining('Line 2', findRichText: true).first;
     final at = tester.getTopLeft(line);
@@ -370,6 +370,88 @@ void main() {
     expect(find.text('2 shells still running'), findsOneWidget);
     await become({'state': 'idle'}, {'b1': {'state': 'done', 'title': 'Wait for the build'}});
     expect(find.text('Running in the background'), findsNothing);
+    await close(tester);
+  });
+
+  /// Twelve questions, each with an answer of its own length and a command.
+  Future<void> talk(WidgetTester tester) async {
+    await open(tester);
+    for (var i = 0; i < 12; i++) {
+      log.addAll([user('q$i', 'Question $i.'), said('s$i', List.filled(3 + i * 7 % 40, 'Answer to $i').join('\n\n'))]);
+    }
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    await tester.pump();
+  }
+
+  final rail = find.byKey(const ValueKey('message marks'));
+  double top(WidgetTester tester) => tester.getTopLeft(find.byType(ChatView)).dy;
+
+  testWidgets('A mark jumps exactly to my message, far or near, and back', (tester) async {
+    await talk(tester);
+    final area = tester.getRect(rail);
+    Offset mark(int i) => Offset(area.center.dx, area.top + 16 + (area.height - 32) * (i + 0.5) / 13);
+    // The first conversation read has one more message of mine.
+    for (final i in [0, 7, 2, 9, 1]) {
+      await tester.tapAt(mark(i));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      final text = i == 0 ? find.text('Run the tests') : find.text('Question ${i - 1}.');
+      expect(text, findsOneWidget, reason: '$i');
+      expect(tester.getTopLeft(text).dy - top(tester), inInclusiveRange(0, 80), reason: '$i');
+    }
+    // On to the end by hand, where it's the latest again.
+    for (var i = 0; i < 60 && find.byTooltip('To the latest').evaluate().isNotEmpty; i++) {
+      await tester.drag(find.descendant(of: find.byType(ChatView), matching: find.byType(CustomScrollView)), const Offset(0, -500));
+      await tester.pump();
+      await tester.pump();
+    }
+    expect(find.byTooltip('To the latest'), findsNothing);
+    expect(find.textContaining('Answer to 11', findRichText: true), findsWidgets);
+    await close(tester);
+  });
+
+  testWidgets('Sliding along the marks shows each message, and lets go on one', (tester) async {
+    await talk(tester);
+    final area = tester.getRect(rail);
+    Offset mark(int i) => Offset(area.center.dx, area.top + 16 + (area.height - 32) * (i + 0.5) / 13);
+    final finger = await tester.startGesture(mark(10));
+    await finger.moveTo(mark(7));
+    await tester.pump();
+    await finger.moveTo(mark(4));
+    await tester.pump();
+    expect(find.text('Question 3.'), findsOneWidget); // its preview
+    await finger.up();
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Question 3.'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('Question 3.')).dy - top(tester), inInclusiveRange(0, 80));
+    // What arrives meanwhile doesn't move it.
+    final at = tester.getTopLeft(find.text('Question 3.'));
+    log.add(said('late', 'More'));
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    expect(tester.getTopLeft(find.text('Question 3.')), at);
+    expect(find.text('1 new'), findsOneWidget);
+    await tester.tap(find.text('1 new'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.textContaining('More', findRichText: true), findsWidgets);
+    await close(tester);
+  });
+
+  testWidgets('No marks for one message, nor when switched off', (tester) async {
+    await open(tester);
+    expect(rail, findsNothing);
+    log.add(user('u2', 'Again'));
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    expect(rail, findsOneWidget);
+    client.setChatOptions(rail: false);
+    await tester.pump();
+    expect(rail, findsNothing);
     await close(tester);
   });
 }

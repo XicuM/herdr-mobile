@@ -51,6 +51,16 @@ class _ChatViewState extends State<ChatView> {
   /// While scrolled back, the last item that was there: later ones wait, so what's being read stays put.
   String? _heldAt;
 
+  /// The message jumped to, which the list is laid out from, at its top: heights further off aren't known, so
+  /// scrolling to one would be a guess. Null at the latest, laid out from its foot.
+  String? _anchor;
+  final _older = GlobalKey();
+
+  /// The items built now, to tell which of the person's messages is on screen.
+  final _built = <String, BuildContext>{};
+  final _area = GlobalKey();
+  final _current = ValueNotifier<String?>(null);
+
   @override
   void initState() {
     super.initState();
@@ -60,11 +70,15 @@ class _ChatViewState extends State<ChatView> {
   @override
   void dispose() {
     _scroll.dispose();
+    _current.dispose();
     super.dispose();
   }
 
   void _onScroll() {
-    final back = _scroll.position.pixels > 80;
+    final p = _scroll.position;
+    if (_moving || !p.hasContentDimensions) return;
+    _findCurrent();
+    final back = p.pixels - p.minScrollExtent > 80;
     if (back && _heldAt == null && _items.isNotEmpty) setState(() => _heldAt = _items.last.id);
     if (!back && _heldAt != null) setState(() => _heldAt = null);
     if (_scroll.position.extentAfter < 400) widget.feed.loadEarlier();
@@ -73,9 +87,67 @@ class _ChatViewState extends State<ChatView> {
   /// What the options leave of the conversation.
   List<ChatItem> get _items => widget.options.apply(widget.feed.items);
 
-  void _toLatest() {
-    setState(() => _heldAt = null);
+  /// Laid out from elsewhere in this frame: until it's done, the position is measured by the old layout.
+  bool _moving = false;
+
+  void _toLatest() => _layOutFrom(null);
+
+  void _layOutFrom(String? id) {
+    setState(() {
+      _anchor = id;
+      if (id == null) _heldAt = null;
+      _moving = true;
+    });
     if (_scroll.hasClients) _scroll.jumpTo(0);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _moving = false;
+      if (!mounted || !_scroll.hasClients) return;
+      // Too near the end to reach the top: the latest is where it shows.
+      if (_anchor != null && _scroll.position.minScrollExtent >= 0) return _toLatest();
+      _onScroll();
+    });
+  }
+
+  /// Puts the message [id] at the top.
+  void _jumpTo(String id) => _layOutFrom(id);
+
+  /// Back at the foot of a list laid out from a message: from the foot again, which looks the same. Once the
+  /// scroll is over, since it can't be moved under a finger.
+  bool _onScrollEnd(ScrollEndNotification n) {
+    if (n.depth == 0 && _anchor != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _anchor == null || !_scroll.hasClients) return;
+        final p = _scroll.position;
+        if (!p.isScrollingNotifier.value && p.pixels - p.minScrollExtent < 1) _toLatest();
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+    }
+    return false;
+  }
+
+  bool _finding = false;
+
+  /// Works out, once laid out, whose message the top of the screen belongs to.
+  void _findCurrent() {
+    if (_finding || !widget.options.rail) return;
+    _finding = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _finding = false;
+      final area = mounted ? _area.currentContext?.findRenderObject() : null;
+      if (area is! RenderBox || !area.hasSize) return;
+      final top = area.localToGlobal(Offset.zero).dy;
+      final showing = <String>{
+        for (final e in _built.entries)
+          if (e.value.findRenderObject() case final RenderBox b when b.attached && b.hasSize)
+            if (b.localToGlobal(Offset.zero).dy < top + area.size.height && b.localToGlobal(Offset(0, b.size.height)).dy > top + 24) e.key,
+      };
+      String? mine;
+      for (final i in _items) {
+        if (i is ChatMessage && i.mine) mine = i.id;
+        if (showing.contains(i.id)) break;
+      }
+      _current.value = mine;
+    });
   }
 
   @override
@@ -137,6 +209,14 @@ class _ChatViewState extends State<ChatView> {
       if (widget.status == 'working') _working(context, 'working', 'Working…'),
       if (widget.status == 'monitoring' && widget.shells.isEmpty) _working(context, 'monitoring', 'Monitoring…'),
     ];
+    // Whole conversation, what waits below included; one message is nowhere to jump.
+    final mine = [
+      if (widget.options.rail)
+        for (final i in _items)
+          if (i is ChatMessage && i.mine && !i.queued) i
+    ];
+    final marks = mine.length > 1 ? mine : const <ChatMessage>[];
+    _findCurrent();
     return Column(
       children: [
         if (widget.offline case final why?)
@@ -146,7 +226,9 @@ class _ChatViewState extends State<ChatView> {
         Expanded(
           child: Stack(
             children: [
-              LayoutBuilder(builder: (context, box) => _list(context, box.maxWidth, items, foot)),
+              LayoutBuilder(key: _area, builder: (context, box) => _list(context, box.maxWidth, items, foot, marks.isNotEmpty)),
+              if (marks.isNotEmpty)
+                Positioned.fill(child: _Rail(marks: marks, current: _current, onJump: _jumpTo)),
               if (_heldAt != null)
                 Positioned(
                   bottom: 12,
@@ -167,46 +249,84 @@ class _ChatViewState extends State<ChatView> {
     );
   }
 
-  Widget _list(BuildContext context, double width, List<ChatItem> items, List<Widget> foot) {
+  Widget _list(BuildContext context, double width, List<ChatItem> items, List<Widget> foot, bool rail) {
     final feed = widget.feed;
-    final count = foot.length + items.length + 1;
+    final found = _anchor == null ? -1 : items.indexWhere((i) => i.id == _anchor);
+    // Items from [split] on are below the point the list is laid out from.
+    final split = found < 0 ? items.length : found;
+    // No wider than reads well, on a tablet.
+    final side = math.max(16.0, (width - 760) / 2);
+    final padding = EdgeInsets.only(left: rail ? math.max(side, _Rail.width + 4) : side, right: side);
+
+    Widget itemAt(int at) {
+      final item = items[at];
+      return _Built(
+        key: ValueKey(item.id),
+        id: item.id,
+        built: _built,
+        child: _Item(
+          item,
+          onOpenUrl: widget.onOpenUrl,
+          follows: at > 0 && items[at - 1] is ChatCommand,
+          followed: at < items.length - 1 && items[at + 1] is ChatCommand,
+        ),
+      );
+    }
+
+    int? indexOf(Key key) {
+      if (key is! ValueKey<String>) return null;
+      final i = items.lastIndexWhere((x) => x.id == key.value);
+      return i < 0 ? null : i;
+    }
+
+    final anchored = found >= 0;
+    final above = anchored ? 0 : foot.length; // at the latest, the foot is part of what's laid out upwards
     return SelectionArea(
-                // From the bottom up, so it opens on the latest and earlier pages don't move it.
-                child: ListView.builder(
-                  controller: _scroll,
-                  reverse: true,
-                  // No wider than reads well, on a tablet.
-                  padding: EdgeInsets.symmetric(horizontal: math.max(16, (width - 760) / 2), vertical: 12),
-                  itemCount: count,
-                  findChildIndexCallback: (key) {
-                    if (key is! ValueKey<String>) return null;
-                    final i = items.lastIndexWhere((x) => x.id == key.value);
-                    return i < 0 ? null : foot.length + items.length - 1 - i;
-                  },
-                  itemBuilder: (context, i) {
-                    if (i < foot.length) return foot[foot.length - 1 - i];
-                    i -= foot.length;
-                    if (i < items.length) {
-                      final item = items[items.length - 1 - i];
-                      final at = items.length - 1 - i;
-                      return _Item(
-                        item,
-                        key: ValueKey(item.id),
-                        onOpenUrl: widget.onOpenUrl,
-                        follows: at > 0 && items[at - 1] is ChatCommand,
-                        followed: at < items.length - 1 && items[at + 1] is ChatCommand,
-                      );
-                    }
-                    if (!feed.hasEarlier) return const SizedBox.shrink();
-                    return Center(
-                      child: TextButton(
-                        onPressed: feed.loadingEarlier ? null : feed.loadEarlier,
-                        child: Text(feed.loadingEarlier ? 'Loading…' : 'Load earlier messages'),
-                      ),
-                    );
-                  },
-                ),
-              );
+      // From the bottom up, so it opens on the latest and earlier pages don't move it.
+      child: NotificationListener<ScrollEndNotification>(
+        onNotification: _onScrollEnd,
+        child: CustomScrollView(
+        controller: _scroll,
+        reverse: true,
+        center: _older,
+        anchor: anchored ? 1 : 0,
+        slivers: [
+          SliverPadding(
+            padding: padding.copyWith(bottom: anchored ? 12 : 0),
+            sliver: SliverList(
+              delegate: SliverChildBuilderDelegate(
+                (context, i) => split + i < items.length ? itemAt(split + i) : foot[split + i - items.length],
+                childCount: anchored ? items.length - split + foot.length : 0,
+                findChildIndexCallback: (key) => switch (indexOf(key)) { final i? when i >= split => i - split, _ => null },
+              ),
+            ),
+          ),
+          SliverPadding(
+            key: _older,
+            padding: padding.copyWith(top: 12, bottom: anchored ? 0 : 12),
+            sliver: SliverList(
+              delegate: SliverChildBuilderDelegate(
+                (context, i) {
+                  if (i < above) return foot[above - 1 - i];
+                  final at = split - 1 - (i - above);
+                  if (at >= 0) return itemAt(at);
+                  if (!feed.hasEarlier) return const SizedBox.shrink();
+                  return Center(
+                    child: TextButton(
+                      onPressed: feed.loadingEarlier ? null : feed.loadEarlier,
+                      child: Text(feed.loadingEarlier ? 'Loading…' : 'Load earlier messages'),
+                    ),
+                  );
+                },
+                childCount: above + split + 1,
+                findChildIndexCallback: (key) => switch (indexOf(key)) { final i? when i < split => above + split - 1 - i, _ => null },
+              ),
+            ),
+          ),
+        ],
+      ),
+      ),
+    );
   }
 
   Widget _notice(BuildContext context, IconData icon, String title, String text) => Center(
@@ -335,6 +455,173 @@ class _ChatViewState extends State<ChatView> {
   }
 }
 
+/// Notes in [built] that [id] is laid out, while it is.
+class _Built extends StatefulWidget {
+  const _Built({super.key, required this.id, required this.built, required this.child});
+  final String id;
+  final Map<String, BuildContext> built;
+  final Widget child;
+
+  @override
+  State<_Built> createState() => _BuiltState();
+}
+
+class _BuiltState extends State<_Built> {
+  @override
+  void initState() {
+    super.initState();
+    widget.built[widget.id] = context;
+  }
+
+  @override
+  void dispose() {
+    if (widget.built[widget.id] == context) widget.built.remove(widget.id);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+/// A mark on the left for each of the person's messages, the one being read longer: a tap jumps to the
+/// nearest, and sliding along them shows each until it's let go.
+class _Rail extends StatefulWidget {
+  const _Rail({required this.marks, required this.current, required this.onJump});
+  final List<ChatMessage> marks;
+  final ValueNotifier<String?> current;
+  final void Function(String id) onJump;
+
+  static const width = 28.0;
+
+  @override
+  State<_Rail> createState() => _RailState();
+}
+
+class _RailState extends State<_Rail> {
+  static const _pad = 16.0; // around the marks, for a finger
+  int? _at; // the mark under the finger
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+        final marks = widget.marks;
+        final n = marks.length;
+        final theme = Theme.of(context);
+        final scheme = theme.colorScheme;
+        final room = math.max(0.0, box.maxHeight - 2 * _pad - 32);
+        final gap = math.min(16.0, room / n);
+        if (gap <= 0) return const SizedBox.shrink();
+        final height = gap * n + 2 * _pad;
+        final top = (box.maxHeight - height) / 2;
+        final left = math.max(0.0, (box.maxWidth - 760) / 2 - _Rail.width);
+        int nearest(double y) => ((y - _pad) / gap).floor().clamp(0, n - 1);
+        void slide(double y) {
+          final at = nearest(y);
+          if (at == _at) return;
+          HapticFeedback.selectionClick();
+          setState(() => _at = at);
+        }
+
+        void jump(int at) {
+          setState(() => _at = null);
+          widget.onJump(marks[at].id);
+        }
+
+        return Stack(
+          children: [
+            Positioned(
+              left: left,
+              top: top,
+              width: _Rail.width,
+              height: height,
+              child: ValueListenableBuilder(
+                valueListenable: widget.current,
+                builder: (context, id, _) {
+                  final now = marks.indexWhere((m) => m.id == id);
+                  return Semantics(
+                    label: 'Your messages',
+                    value: now < 0 ? null : '${now + 1} of $n',
+                    increasedValue: '${math.min(now + 2, n)} of $n',
+                    decreasedValue: '${math.max(now, 1)} of $n',
+                    onIncrease: now < n - 1 ? () => jump(now + 1) : null,
+                    onDecrease: now > 0 ? () => jump(now - 1) : null,
+                    child: GestureDetector(
+                      key: const ValueKey('message marks'),
+                      behavior: HitTestBehavior.opaque,
+                      onTapUp: (d) => jump(nearest(d.localPosition.dy)),
+                      onVerticalDragStart: (d) => slide(d.localPosition.dy),
+                      onVerticalDragUpdate: (d) => slide(d.localPosition.dy),
+                      onVerticalDragEnd: (_) => _at == null ? null : jump(_at!),
+                      onVerticalDragCancel: () => setState(() => _at = null),
+                      child: CustomPaint(
+                        painter: _Marks(n, gap, _pad, now, _at, scheme.outline, scheme.primary),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            if (_at case final at? when at < n)
+              Positioned(
+                left: left + _Rail.width + 8,
+                right: 48,
+                top: (top + _pad + gap * (at + 0.5) - 36).clamp(8.0, math.max(8.0, box.maxHeight - 80)),
+                child: IgnorePointer(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Material(
+                      color: scheme.inverseSurface,
+                      elevation: 3,
+                      borderRadius: BorderRadius.circular(12),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                        child: Text(
+                          marks[at].text.trim().isEmpty ? 'Image' : marks[at].text.trim(),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onInverseSurface),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      });
+}
+
+class _Marks extends CustomPainter {
+  _Marks(this.n, this.gap, this.pad, this.now, this.at, this.color, this.active);
+  final int n;
+  final double gap, pad;
+  final int now;
+  final int? at;
+  final Color color, active;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = 2;
+    // So many that they'd touch: only some are drawn, though each can still be reached.
+    final step = math.max(1, (5 / gap).ceil());
+    void mark(int i, double length, Color c) {
+      final y = pad + gap * (i + 0.5);
+      canvas.drawLine(Offset(8, y), Offset(8 + length, y), paint..color = c);
+    }
+
+    for (var i = 0; i < n; i += step) {
+      if (i != now && i != at) mark(i, 8, color);
+    }
+    if (now >= 0) mark(now, 14, active);
+    if (at case final i? when i != now) mark(i, 14, active);
+  }
+
+  @override
+  bool shouldRepaint(_Marks o) =>
+      o.n != n || o.gap != gap || o.now != now || o.at != at || o.color != color || o.active != active;
+}
+
 class _Banner extends StatelessWidget {
   const _Banner({required this.icon, required this.text, required this.onTerminal});
   final IconData icon;
@@ -425,7 +712,7 @@ class _LongState extends State<_Long> {
 }
 
 class _Item extends StatelessWidget {
-  const _Item(this.item, {super.key, required this.onOpenUrl, this.follows = false, this.followed = false});
+  const _Item(this.item, {required this.onOpenUrl, this.follows = false, this.followed = false});
   final ChatItem item;
 
   /// Whether a command is right before it, and right after.

@@ -287,6 +287,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onChanged: (v) => client.setChatOptions(events: v),
             ),
             SwitchListTile(
+              secondary: const Icon(Icons.linear_scale),
+              title: const Text('Message marks'),
+              subtitle: const Text('One on the left for each message of yours: tap to jump to it, or slide to find one'),
+              value: client.chatOptions.rail,
+              onChanged: (v) => client.setChatOptions(rail: v),
+            ),
+            SwitchListTile(
               secondary: const Icon(Icons.terminal),
               title: const Text('Terminal button'),
               subtitle: const Text('Show it in the top bar. When Claude needs you, Answer still opens the terminal.'),

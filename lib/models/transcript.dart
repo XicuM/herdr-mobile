@@ -56,8 +56,11 @@ class ChatCommands extends ChatItem {
 
 /// What of the agent's work its chat shows. Commands are never left out, only folded.
 class ChatOptions {
-  const ChatOptions({this.groupCommands = false, this.thinking = true, this.events = true, this.textScale = 1});
+  const ChatOptions({this.groupCommands = false, this.thinking = true, this.events = true, this.rail = true, this.textScale = 1});
   final bool groupCommands, thinking, events;
+
+  /// Marks on the left to jump between the person's messages.
+  final bool rail;
   final double textScale;
 
   List<ChatItem> apply(List<ChatItem> items) {

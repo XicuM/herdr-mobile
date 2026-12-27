@@ -556,17 +556,19 @@ class HerdrClientService extends ChangeNotifier {
 
   ChatOptions get chatOptions => _chatOptions;
 
-  void setChatOptions({bool? groupCommands, bool? thinking, bool? events, double? textScale}) {
+  void setChatOptions({bool? groupCommands, bool? thinking, bool? events, bool? rail, double? textScale}) {
     final o = _chatOptions = ChatOptions(
       groupCommands: groupCommands ?? _chatOptions.groupCommands,
       thinking: thinking ?? _chatOptions.thinking,
       events: events ?? _chatOptions.events,
+      rail: rail ?? _chatOptions.rail,
       textScale: textScale ?? _chatOptions.textScale,
     );
     SharedPreferences.getInstance().then((p) => p
       ..setBool('chat_group_commands', o.groupCommands)
       ..setBool('chat_thinking', o.thinking)
       ..setBool('chat_events', o.events)
+      ..setBool('chat_rail', o.rail)
       ..setDouble('chat_text_scale', o.textScale));
     notifyListeners();
   }
@@ -775,6 +777,7 @@ class HerdrClientService extends ChangeNotifier {
       groupCommands: p.getBool('chat_group_commands') ?? false,
       thinking: p.getBool('chat_thinking') ?? true,
       events: p.getBool('chat_events') ?? true,
+      rail: p.getBool('chat_rail') ?? true,
       textScale: p.getDouble('chat_text_scale') ?? 1,
     );
     _chatTerminalButton = p.getBool('chat_terminal_button') ?? true;
