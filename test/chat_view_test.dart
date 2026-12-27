@@ -1,12 +1,16 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:herdr_mobile/changelog.dart';
 import 'package:herdr_mobile/models/session.dart';
+import 'package:herdr_mobile/services/attached_image.dart';
 import 'package:herdr_mobile/services/hc.dart';
 import 'package:herdr_mobile/services/herdr_client.dart';
 import 'package:herdr_mobile/ui/screens/settings_screen.dart';
 import 'package:herdr_mobile/ui/screens/terminal_screen.dart';
+import 'package:herdr_mobile/ui/widgets/attachment_preview.dart';
 import 'package:herdr_mobile/ui/widgets/chat_view.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xterm/xterm.dart';
@@ -33,12 +37,30 @@ String said(String id, String text) => jsonEncode({
       'type': 'assistant', 'uuid': id, 'message': {'id': id, 'content': [{'type': 'text', 'text': text}]}
     });
 
+/// Uploads end when the test says so.
+class UploadClient extends HerdrClientService {
+  Completer<String?> upload = Completer();
+
+  @override
+  Future<String?> uploadFile(AttachedFile file) => upload.future;
+
+  void share(String name, List<int> bytes) {
+    upload = Completer();
+    sharedFile = (name: name, bytes: Uint8List.fromList(bytes));
+    notifyListeners();
+  }
+}
+
+final png = base64Decode(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
+
 void main() {
   late List<String> log;
   late List<String> sent;
   late HerdrClientService client;
 
-  Future<void> open(WidgetTester tester, {String agent = 'claude', String status = 'idle', bool chat = true}) async {
+  Future<void> open(WidgetTester tester, {String agent = 'claude', String status = 'idle', bool chat = true, HerdrClientService? on}) async {
+    TerminalScreen.clearDraftsForTesting();
     SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
     log = [
       user('u1', 'Run the tests'),
@@ -54,7 +76,7 @@ void main() {
       said('a2', 'They **pass**. See [docs](https://herdr.dev) and <Widget>.\n\n<div>\nraw\n</div>'),
     ];
     sent = [];
-    client = HerdrClientService()
+    client = (on ?? HerdrClientService())
       ..setMachines([m], [])
       ..setSnapshotForTesting(snap(agent: agent, status: status))
       ..selectPane('p1')
@@ -210,6 +232,79 @@ void main() {
     await tester.pump();
     expect(find.text('Sending…'), findsNothing);
     expect(find.text('Now lint'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('Attached files show above the box, and go after its text', (tester) async {
+    final c = UploadClient();
+    await open(tester, on: c);
+    c.share('shot.png', png);
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(AttachmentPreviews), findsOneWidget);
+    expect(find.byTooltip('Remove shot.png'), findsOneWidget);
+    // Not sent without it while it uploads.
+    await tester.enterText(find.byType(TextField), 'Look');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'), warnIfMissed: false);
+    await tester.pump();
+    expect(sent, isEmpty);
+    c.upload.complete('/f/shot.png');
+    await tester.pump();
+    await tester.pump();
+    c.share('notes.txt', utf8.encode('first\nsecond'));
+    c.upload.complete('/f/notes.txt');
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('notes.txt'), findsOneWidget);
+    expect(find.text('12 B'), findsOneWidget);
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'Look'); // no paths in the box
+    expect(TerminalScreen.hasDraft('p1', m), isTrue);
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump();
+    expect(sent, ['Look @/f/shot.png @/f/notes.txt']);
+    expect(find.byType(AttachmentPreviews), findsNothing);
+    expect(TerminalScreen.hasDraft('p1', m), isFalse);
+    await close(tester);
+  });
+
+  testWidgets('An attached file opens, goes alone, and can be taken out', (tester) async {
+    final c = UploadClient();
+    await open(tester, on: c);
+    c.share('notes.txt', utf8.encode('first\nsecond'));
+    c.upload.complete('/f/notes.txt');
+    await tester.pump();
+    await tester.pump();
+    await tester.tap(find.text('notes.txt'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('second'), findsOneWidget);
+    Navigator.of(tester.element(find.text('second'))).pop();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(find.byTooltip('Remove notes.txt'));
+    await tester.pump();
+    expect(find.byType(AttachmentPreviews), findsNothing);
+    c.share('shot.png', png);
+    c.upload.complete('/f/shot.png');
+    await tester.pump();
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump();
+    expect(sent, ['@/f/shot.png']);
+    await close(tester);
+  });
+
+  testWidgets('A file that fails to upload leaves the box', (tester) async {
+    final c = UploadClient();
+    await open(tester, on: c);
+    c.share('shot.png', png);
+    await tester.pump();
+    c.upload.complete(null);
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(AttachmentPreviews), findsNothing);
+    expect(TerminalScreen.hasDraft('p1', m), isFalse);
     await close(tester);
   });
 

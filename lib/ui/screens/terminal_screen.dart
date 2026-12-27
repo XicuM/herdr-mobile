@@ -18,6 +18,7 @@ import '../../services/herdr_client.dart';
 import '../../services/pty_channel.dart';
 import 'agents_home_screen.dart';
 import '../widgets/agent_avatar.dart';
+import '../widgets/attachment_preview.dart';
 import '../widgets/chat_view.dart';
 import '../widgets/keyboard_accessory_bar.dart';
 import '../widgets/workspaces.dart';
@@ -45,10 +46,16 @@ class TerminalScreen extends StatefulWidget {
   // Unsent message box text per pane, by `machine/pane`; static, so it outlives the screen, which goes back
   // to the agent list.
   static final _drafts = <String, String>{};
-  static bool hasDraft(String paneId, String machine) => _drafts['$machine/$paneId']?.isNotEmpty ?? false;
+  // The files to go with it, likewise.
+  static final _attachments = <String, List<Attachment>>{};
+  static bool hasDraft(String paneId, String machine) =>
+      (_drafts['$machine/$paneId']?.isNotEmpty ?? false) || _attachments.containsKey('$machine/$paneId');
   static String? draftOf(String paneId, String machine) => _drafts['$machine/$paneId'];
   static void setDraftForTesting(String paneId, String machine, String text) => _drafts['$machine/$paneId'] = text;
-  static void clearDraftsForTesting() => _drafts.clear();
+  static void clearDraftsForTesting() {
+    _drafts.clear();
+    _attachments.clear();
+  }
 
   @override
   State<TerminalScreen> createState() => _TerminalScreenState();
@@ -72,7 +79,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
   final _view = GlobalKey<TerminalViewState>();
   final _message = TextEditingController();
   final _messageFocus = FocusNode();
-  // An image the keyboard inserts (Gboard's copied-image chip, a sticker) attaches as an `@`-reference,
+  // An image the keyboard inserts (Gboard's copied-image chip, a sticker) attaches to the message,
   // as a desktop Ctrl+V does. Kept on state so it isn't recreated on every rebuild.
   late final _contentInsertion = ContentInsertionConfiguration(
     onContentInserted: (content) {
@@ -605,15 +612,19 @@ class _TerminalScreenState extends State<TerminalScreen> {
   }
 
   /// Sends the message box as one paste (so multi-line text doesn't submit line by line), then Enter.
-  /// An empty box just sends Enter. A [command] is sent in its place, leaving the box and history be.
+  /// Its files' `@`-references follow the text. An empty box just sends Enter. A [command] is sent in its
+  /// place, leaving the box, its files and history be.
   void _sendMessage([String? command]) {
-    final text = command ?? _message.text;
+    final typed = command ?? _message.text;
+    final files = command == null ? _attached : const <Attachment>[];
+    if (files.any((a) => a.path == null)) return; // still uploading: it would go without it
+    final text = _withReferences(typed, files);
     if (_ptyChannel == null || !widget.client.connected) return;
     // The pill is a search query while the history panel is open: only one-tap resends go out.
     if (_showingHistory && command == null) return;
     if (_showingHistory) _closeHistory();
     // Slash commands often open a menu, which only the terminal shows.
-    if (_chat && text.trim().startsWith('/')) _setChat(false, visit: true);
+    if (_chat && typed.trim().startsWith('/')) _setChat(false, visit: true);
     final chat = _chat;
     if (chat && (text.trim().isEmpty || _currentAgent()?.status == 'blocked')) return;
     if (!chat) _toLive();
@@ -633,12 +644,13 @@ class _TerminalScreenState extends State<TerminalScreen> {
     }
     _historyIndex = -1;
     _savedDraft = '';
-    final trimmed = text.trim();
+    final trimmed = typed.trim();
     final wsId = widget.client.selectedPane?.workspaceId;
     if (trimmed.startsWith('/')) _rememberCommand(trimmed, wsId);
     if (command != null) return;
     _message.clear();
-    if (trimmed.isEmpty) return;
+    if (files.isNotEmpty) setState(() => TerminalScreen._attachments.remove(_draftKey));
+    if (text.trim().isEmpty) return;
     _rememberHistory(text, wsId);
   }
 
@@ -670,7 +682,40 @@ class _TerminalScreenState extends State<TerminalScreen> {
     });
   }
 
-  /// Picks a file of any kind and uploads it as an `@`-reference for the box ([_upload]).
+  /// The files to go with the shown pane's message.
+  List<Attachment> get _attached => TerminalScreen._attachments[_draftKey] ?? const [];
+
+  /// [text] with the `@`-references of [files] after it, as the pane's agent writes them.
+  String _withReferences(String text, List<Attachment> files) {
+    if (files.isEmpty) return text;
+    final agent = _currentAgent()?.name;
+    final refs = files.map((a) => AttachedImage.formatReference(agent, a.path!)).join().trimRight();
+    return text.trim().isEmpty ? refs : '${text.trimRight()} $refs';
+  }
+
+  /// Takes [a] out of [key]'s message.
+  void _detach(String? key, Attachment a) {
+    final files = TerminalScreen._attachments[key];
+    files?.remove(a);
+    if (files?.isEmpty ?? false) TerminalScreen._attachments.remove(key);
+    if (mounted) setState(() {});
+  }
+
+  /// Opens an attached image or text file full screen, from the phone's own copy.
+  void _openAttachment(Attachment a) {
+    final text = a.text;
+    if (!a.isImage && text == null) return;
+    Navigator.of(context).push(MaterialPageRoute(
+      fullscreenDialog: true,
+      builder: (_) {
+        if (a.isImage) return AttachedImageView(file: a.file);
+        final rows = const LineSplitter().convert(text!);
+        return _FileView(path: a.file.name, text: rows.take(5000).join('\n'), lines: rows.length);
+      },
+    ));
+  }
+
+  /// Picks a file of any kind and uploads it to go with the message ([_upload]).
   Future<void> _attachFile() async {
     if (_uploading) return;
     late final AttachedFile? file;
@@ -707,27 +752,27 @@ class _TerminalScreenState extends State<TerminalScreen> {
 
   bool _uploading = false; // an upload in flight: the attach button shows it, another waits
 
-  /// Puts [file] beside the pane's terminal ([HerdrClientService.uploadFile]) and puts the
-  /// reference it answers in the box, or types it into the pane's own prompt when [intoTerminal]:
-  /// nothing binary ever reaches a pane, the agent opens the file. [failure] starts the error shown.
+  /// Puts [file] beside the pane's terminal ([HerdrClientService.uploadFile]), shown above the box
+  /// meanwhile and until it's sent, or types its reference into the pane's own prompt when
+  /// [intoTerminal]: nothing binary ever reaches a pane, the agent opens the file. [failure] starts the
+  /// error shown.
   Future<void> _upload(AttachedFile file, {required String failure, bool intoTerminal = false}) async {
-    if (_uploading) return;
+    final client = widget.client, pane = client.selectedPaneId;
+    if (_uploading || pane == null) return;
+    // The pane's, which may not be the one on screen by the time it's uploaded.
+    final key = '${client.machine}/$pane';
+    final attachment = Attachment(file);
     setState(() => _uploading = true);
     try {
       AttachedImage.checkSize(file.bytes.length);
-      final path = await widget.client.uploadFile(file);
-      if (path == null || !mounted) return; // reported through onError
-      final ref = AttachedImage.formatReference(_currentAgent()?.name, path);
-      if (intoTerminal) {
-        _pasteFromClipboard(ref);
-        return;
-      }
-      final cur = _message.text;
-      final next = cur.isEmpty ? ref : '${cur.endsWith(' ') ? cur : '$cur '}$ref';
-      _message.value = TextEditingValue(text: next, selection: TextSelection.collapsed(offset: next.length));
+      if (!intoTerminal) setState(() => (TerminalScreen._attachments[key] ??= []).add(attachment));
+      final path = attachment.path = await client.uploadFile(file);
+      if (path == null) return; // reported through onError
+      if (intoTerminal && mounted) _pasteFromClipboard(AttachedImage.formatReference(_currentAgent()?.name, path));
     } catch (e) {
       _attachError('$failure ($e).');
     } finally {
+      if (attachment.path == null) _detach(key, attachment);
       if (mounted) setState(() => _uploading = false);
     }
   }
@@ -744,7 +789,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     await _upload(file, failure: failure, intoTerminal: intoTerminal);
   }
 
-  /// Pastes an image from the clipboard into the box as an `@`-reference ([_uploadImage]); text is
+  /// Attaches an image from the clipboard to the message ([_uploadImage]); text is
   /// left to the field's own paste, so the two never double-insert. The clipboard tools' types are
   /// read first, and [Clipboard.getData] is not asked at all: an image has no text to find, and that
   /// ask is a round trip through the desktop's clipboard to whoever owns it.
@@ -2707,7 +2752,14 @@ class _TerminalScreenState extends State<TerminalScreen> {
                 padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    if (!keyBar && !_showingHistory && _attached.isNotEmpty)
+                      AttachmentPreviews(
+                        attachments: _attached,
+                        onOpen: _openAttachment,
+                        onRemove: (a) => _detach(_draftKey, a),
+                      ),
                     Row(
                       children: [
                     if (chat)
@@ -2826,16 +2878,22 @@ class _TerminalScreenState extends State<TerminalScreen> {
                       const SizedBox(width: 6),
                       ValueListenableBuilder<TextEditingValue>(
                         valueListenable: _message,
-                        builder: (context, val, _) => IconButton.filled(
-                          style: IconButton.styleFrom(
-                            fixedSize: Platform.isAndroid ? const Size(48, 48) : null,
-                            backgroundColor: scheme.primary,
-                            foregroundColor: scheme.onPrimary,
-                          ),
-                          tooltip: val.text.isEmpty && !chat ? 'Enter' : 'Send',
-                          icon: Icon(val.text.isEmpty && !chat ? Icons.keyboard_return : Icons.send_rounded),
-                          onPressed: chat && (val.text.trim().isEmpty || currentAgent?.status == 'blocked') ? null : _sendMessage,
-                        ),
+                        builder: (context, val, _) {
+                          final files = _attached;
+                          final empty = val.text.isEmpty && files.isEmpty;
+                          final blocked = chat &&
+                              ((val.text.trim().isEmpty && files.isEmpty) || currentAgent?.status == 'blocked');
+                          return IconButton.filled(
+                            style: IconButton.styleFrom(
+                              fixedSize: Platform.isAndroid ? const Size(48, 48) : null,
+                              backgroundColor: scheme.primary,
+                              foregroundColor: scheme.onPrimary,
+                            ),
+                            tooltip: empty && !chat ? 'Enter' : 'Send',
+                            icon: Icon(empty && !chat ? Icons.keyboard_return : Icons.send_rounded),
+                            onPressed: blocked || files.any((a) => a.path == null) ? null : _sendMessage,
+                          );
+                        },
                       ),
                       const SizedBox(width: 4),
                     ],
