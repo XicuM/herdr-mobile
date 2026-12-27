@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:herdr_mobile/changelog.dart';
 import 'package:herdr_mobile/models/session.dart';
@@ -12,6 +12,7 @@ import 'package:herdr_mobile/ui/screens/settings_screen.dart';
 import 'package:herdr_mobile/ui/screens/terminal_screen.dart';
 import 'package:herdr_mobile/ui/widgets/attachment_preview.dart';
 import 'package:herdr_mobile/ui/widgets/chat_view.dart';
+import 'package:herdr_mobile/ui/widgets/keyboard_accessory_bar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xterm/xterm.dart';
 
@@ -209,13 +210,29 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('A command opens to all of it and its output', (tester) async {
+  testWidgets('A command opens to all of it and its output, copies either, and collapses below', (tester) async {
     await open(tester);
     expect(find.text(r'$ flutter test'), findsOneWidget);
     expect(find.text('All 127 passed'), findsNothing);
     await tester.tap(find.text(r'$ flutter test'));
     await tester.pump();
     expect(find.text('All 127 passed'), findsOneWidget);
+    var copied = '';
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String;
+      return null;
+    });
+    await tester.tap(find.byTooltip('Copy command'));
+    await tester.pump();
+    expect(copied, 'flutter test');
+    await tester.tap(find.byTooltip('Copy output'));
+    await tester.pump();
+    expect(copied, 'All 127 passed');
+    await tester.tap(find.text('Collapse'));
+    await tester.pump();
+    expect(find.text('All 127 passed'), findsNothing);
+    expect(find.text(r'$ flutter test'), findsOneWidget);
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null);
     await close(tester);
   });
 
@@ -357,6 +374,16 @@ void main() {
     await tester.tap(find.text('Open terminal'));
     await tester.pump();
     expect(find.byType(ChatView), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('An empty transcript shows New conversation', (tester) async {
+    await open(tester, chat: false);
+    client.chatExec = (_) async => (code: 0, out: 'none transcript\n', err: '', truncated: false);
+    await tester.tap(find.byTooltip('Show as chat'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('New conversation'), findsOneWidget);
     await close(tester);
   });
 
@@ -600,6 +627,40 @@ void main() {
     client.setChatOptions(rail: false);
     await tester.pump();
     expect(rail, findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('With chat as the default, the bottom bar toggles chat and control keys', (tester) async {
+    await open(tester);
+    expect(find.byType(ChatView), findsOneWidget);
+    expect(find.descendant(of: find.byType(AppBar), matching: find.byTooltip('Show terminal')), findsNothing);
+    expect(find.byTooltip('Show terminal'), findsOneWidget);
+    expect(find.byTooltip('Control keys'), findsNothing);
+    await tester.tap(find.byTooltip('Show terminal'));
+    await tester.pump();
+    expect(find.byType(ChatView), findsNothing);
+    expect(find.byType(KeyboardAccessoryBar), findsOneWidget);
+    expect(find.descendant(of: find.byType(AppBar), matching: find.byTooltip('Show as chat')), findsNothing);
+    expect(find.byTooltip('Show as chat'), findsOneWidget);
+    expect(find.byTooltip('Message box'), findsNothing);
+    await tester.tap(find.byTooltip('Show as chat'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(ChatView), findsOneWidget);
+    expect(find.byType(KeyboardAccessoryBar), findsNothing);
+    expect(find.byTooltip('Show terminal'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('With the message bar hidden, the chat/terminal switch stays in the AppBar', (tester) async {
+    await open(tester);
+    client.setHideMessageTerminal(true);
+    await tester.pump();
+    expect(find.descendant(of: find.byType(AppBar), matching: find.byTooltip('Show terminal')), findsOneWidget);
+    await tester.tap(find.byTooltip('Show terminal'));
+    await tester.pump();
+    expect(find.byType(ChatView), findsNothing);
+    expect(find.descendant(of: find.byType(AppBar), matching: find.byTooltip('Show as chat')), findsOneWidget);
     await close(tester);
   });
 }

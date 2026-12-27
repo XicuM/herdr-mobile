@@ -741,7 +741,11 @@ class _TerminalScreenState extends State<TerminalScreen> {
     final file = client.sharedFile;
     if (file == null || client.selectedPaneId == null || !client.connected) return;
     client.sharedFile = null;
-    if (client.keyBar) WidgetsBinding.instance.addPostFrameCallback((_) => client.setKeyBar(false));
+    if (!_chat && client.canChat(client.machine, client.selectedPaneId!) && client.chatByDefault && !client.hideMessageTerminal) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _setChat(true));
+    } else if (client.keyBar) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => client.setKeyBar(false));
+    }
     _upload(file, failure: 'Could not attach that file');
   }
 
@@ -1427,8 +1431,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
     await client.createTab(workspaceId, picked.isEmpty ? null : picked);
   }
 
-  /// A chip's menu, from a hold or a right-click ([HoldMenu]): open its pane, rename its tab (and, in a split,
-  /// its pane), move its tab, or close it as its × does.
+  /// A chip's menu, from a hold or a right-click ([HoldMenu]): open its pane, rename its tab (and, in an
+  /// app tab's split, its pane), move its tab, or close it as its × does.
   Future<void> _showTabMenu(Offset at, TabModel tab, PaneModel? pane, bool split, List<TabModel> tabs, int index) async {
     final client = widget.client;
     final scheme = Theme.of(context).colorScheme;
@@ -1439,13 +1443,11 @@ class _TerminalScreenState extends State<TerminalScreen> {
         if (pane == null ? tab.id != client.selectedPane?.tabId : pane.id != client.selectedPaneId)
           PopupMenuItem(
               value: 'open', child: ListTile(leading: const Icon(Icons.tab), title: Text(split ? 'Open pane' : 'Open tab'))),
-        if (HerdrClientService.canRenameTab(tab.id)) ...[
-          if (split && pane != null)
-            const PopupMenuItem(
-                value: 'pane', child: ListTile(leading: Icon(Icons.edit_outlined), title: Text('Rename pane'))),
+        if (split && pane != null && HerdrClientService.isAppTab(tab.id))
           const PopupMenuItem(
-              value: 'tab', child: ListTile(leading: Icon(Icons.edit_outlined), title: Text('Rename tab'))),
-        ],
+              value: 'pane', child: ListTile(leading: Icon(Icons.edit_outlined), title: Text('Rename pane'))),
+        const PopupMenuItem(
+            value: 'tab', child: ListTile(leading: Icon(Icons.edit_outlined), title: Text('Rename tab'))),
         if (index > 0)
           const PopupMenuItem(
               value: 'left', child: ListTile(leading: Icon(Icons.arrow_back), title: Text('Move left'))),
@@ -1906,16 +1908,28 @@ class _TerminalScreenState extends State<TerminalScreen> {
   }
 
   /// Switches the pane on screen between its chat and its terminal; to [visit] the terminal, only until the
-  /// pane is left or switched back.
-  void _setChat(bool on, {bool visit = false}) {
+  /// pane is left or switched back. With [keepKeyboard], a keyboard that is up stays up across the swap.
+  void _setChat(bool on, {bool visit = false, bool keepKeyboard = false}) {
     final pane = widget.client.selectedPaneId;
     if (pane == null) return;
     if (_showingHistory) _closeHistory();
     if (_controller.selection != null) _controller.clearSelection();
+    final keyboardUp = keepKeyboard && MediaQuery.viewInsetsOf(context).bottom > 0;
     if (on) {
-      _termFocus.unfocus();
+      // Move focus before the swap, in one frame, so a keyboard that is up stays up.
+      if (keyboardUp) {
+        _messageFocus.requestFocus();
+      } else {
+        _termFocus.unfocus();
+      }
       // A CTRL armed for the terminal's next key isn't for later.
       _ctrl = false;
+    } else if (keyboardUp) {
+      // The gate relocks in the same block (see [_gateKeyboard]): split these apart and a stray focus
+      // could summon the keyboard uninvited.
+      _termFocus.canRequestFocus = true;
+      _view.currentState?.requestKeyboard();
+      _termFocus.canRequestFocus = false;
     }
     _visiting = visit ? '${widget.client.machine}/$pane' : null;
     if (visit) {
@@ -2083,8 +2097,13 @@ class _TerminalScreenState extends State<TerminalScreen> {
     }
 
     final chat = _chat && unavailable == null;
-    // The keys type into the terminal, which a chat covers.
-    final keyBar = client.keyBar && !chat;
+    final chatSwitchInBar = pane != null &&
+        client.canChat(client.machine, pane.id) &&
+        client.chatByDefault &&
+        !client.hideMessageTerminal;
+    // The keys type into the terminal, which a chat covers. When the bottom bar switches
+    // between chat and terminal, terminal view opens straight onto the control keys.
+    final keyBar = chatSwitchInBar ? !chat : (client.keyBar && !chat);
 
     final title = workspace == null ? 'workspace' : snapshot?.titleOf(workspace) ?? workspace.displayName;
 
@@ -2140,7 +2159,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
           ),
         ),
         actions: [
-          if (pane != null && client.canChat(client.machine, pane.id) && (!chat || client.chatTerminalButton))
+          if (!chatSwitchInBar && pane != null && client.canChat(client.machine, pane.id) && (!chat || client.chatTerminalButton))
             IconButton(
               icon: Icon(chat ? Icons.terminal : Icons.forum_outlined),
               tooltip: chat ? 'Show terminal' : 'Show as chat',
@@ -2741,9 +2760,10 @@ class _TerminalScreenState extends State<TerminalScreen> {
               ),
             ),
             // Two places to type: the message box, or the terminal itself with the control keys in the
-            // box's place. The box leads with the control keys' button, which brings the keys without
-            // the keyboard; the keys lead with the box's button back, and end with the keyboard's,
-            // which shows or hides it. A keyboard that is up stays up across the swap.
+            // box's place. On a chat-capable pane with chat as the default, the left button switches
+            // between chat and the terminal's control keys. Otherwise it swaps between the message box
+            // and the control keys. The keys end with the keyboard's button, which shows or hides it.
+            // A keyboard that is up stays up across the swap.
             if (!client.hideMessageTerminal)
               Container(
                 // The undo snackbar sits above the message bar, as Gmail's sits above its composer.
@@ -2762,7 +2782,28 @@ class _TerminalScreenState extends State<TerminalScreen> {
                       ),
                     Row(
                       children: [
-                    if (chat)
+                    if (chatSwitchInBar)
+                      if (chat)
+                        client.chatTerminalButton
+                            ? Theme(
+                                data: onBackground,
+                                child: IconButton(
+                                  tooltip: 'Show terminal',
+                                  icon: const Icon(Icons.terminal),
+                                  onPressed: () => _setChat(false, keepKeyboard: true),
+                                ),
+                              )
+                            : const SizedBox(width: 4)
+                      else
+                        Theme(
+                          data: onBackground,
+                          child: IconButton(
+                            tooltip: 'Show as chat',
+                            icon: const Icon(Icons.forum_outlined),
+                            onPressed: () => _setChat(true, keepKeyboard: true),
+                          ),
+                        )
+                    else if (chat)
                       const SizedBox(width: 4)
                     else
                       Theme(

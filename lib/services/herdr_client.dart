@@ -553,13 +553,14 @@ class HerdrClientService extends ChangeNotifier {
   TranscriptFormat? _chatFormat(String m, String paneId) => switch (snapshotOf(m)?.agentOf(paneId)?.name) {
         'claude' => TranscriptFormat.claude,
         'antigravity' || 'agy' => TranscriptFormat.antigravity,
+        'opencode' => TranscriptFormat.opencode,
         _ => null,
       };
 
   /// What the chat calls [paneId]'s agent.
   String chatAgentName(String m, String paneId) => (_chatFormat(m, paneId) ?? TranscriptFormat.claude).displayName;
 
-  /// Whether [paneId] on [m] can be shown as a chat: Claude Code and Antigravity transcripts are understood.
+  /// Whether [paneId] on [m] can be shown as a chat: Claude Code, Antigravity and OpenCode transcripts are understood.
   bool canChat(String m, String paneId) => _chatFormat(m, paneId) != null;
 
   /// Whether [paneId] on [m] is shown as a chat rather than its terminal.
@@ -591,7 +592,8 @@ class HerdrClientService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Whether a chat's top bar has the button to its terminal; a terminal's always has the one back.
+  /// Whether a chat has the button to its terminal (beside the message box, or in the top bar when the
+  /// message bar is hidden); a terminal's always has the one back.
   bool get chatTerminalButton => _chatTerminalButton;
 
   void setChatTerminalButton(bool on) {
@@ -626,11 +628,28 @@ class HerdrClientService extends ChangeNotifier {
     return shells.isEmpty && msg.toLowerCase().contains('still running') ? {'': msg} : shells;
   }
 
+  /// OpenCode's root session for [paneId] on [m], from the herdr agent records its plugin reported.
+  String? _openCodeSession(String m, String paneId) {
+    final records = _conns[m]?.terminals[paneId]?['records'];
+    if (records is! Map) return null;
+    for (final e in records.entries) {
+      final id = '${e.key}';
+      final value = e.value;
+      if (id.startsWith('ses_') && (value is! Map || value['app'] == 'opencode')) return id;
+    }
+    for (final e in records.entries) {
+      if (e.value is Map && (e.value as Map)['app'] == 'opencode' && '${e.key}'.isNotEmpty) return '${e.key}';
+    }
+    return null;
+  }
+
   /// Follows the transcript of the agent in [paneId] on [m].
   ChatFeed chatFeed(String m, String paneId) => ChatFeed(
         pid: () => (_conns[m]?.terminals[paneId]?['foreground'] as Map?)?['pid'] as int?,
         exec: chatExec ?? (argv) => _exec(m, argv, timeout: 20),
         format: _chatFormat(m, paneId) ?? TranscriptFormat.claude,
+        sessionHint: () => _openCodeSession(m, paneId),
+        cwd: () => cwdOf(m, paneId),
         pending: _sending.putIfAbsent('$m/$paneId', () => []),
         saved: saved?.chat(m, paneId),
         save: saved == null
@@ -1173,8 +1192,11 @@ class HerdrClientService extends ChangeNotifier {
   }
 
   /// The labels of a terminal the phone made without the Herdr app: its space ([createTab],
-  /// [createWorkspace]) and, for a phone-made space ([phoneSpace]), the name given it by [renameWorkspace].
-  static const spaceLabel = 'herdr-mobile.space', spaceNameLabel = 'herdr-mobile.space_name';
+  /// [createWorkspace]), for a phone-made space ([phoneSpace]) the name given it by [renameWorkspace],
+  /// and the name given its own tab ([termTab]) by [renameTab].
+  static const spaceLabel = 'herdr-mobile.space',
+      spaceNameLabel = 'herdr-mobile.space_name',
+      tabNameLabel = 'herdr-mobile.tab_name';
 
   /// The prefixes of the id of a space of terminals in no tab nor space (`loose:` and the folder they started
   /// in), of a space the phone made without the Herdr app, and of a tab that is one terminal outside the app's
@@ -1275,7 +1297,8 @@ class HerdrClientService extends ChangeNotifier {
       final mine = loose[space['id']] ?? unplaced.where((a) => spaceOf(a) == space['id']);
       for (final (j, Map tab) in [
         ...((space['tabs'] as List?) ?? const []),
-        for (final a in mine) {'id': '$termTab$a', 'root': {'content': {'terminal': a}}},
+        for (final a in mine)
+          {'id': '$termTab$a', 'name': labelOf(a, tabNameLabel) ?? '', 'root': {'content': {'terminal': a}}},
       ].indexed) {
         final start = panes.length;
         for (final (address, name) in _terminalsIn(tab['root'])) {
@@ -1540,10 +1563,9 @@ done''';
   /// Sets [paneId]'s label [key] on [m], here at once and in herdr-core, whose `labels` event follows.
   void _label(String m, String paneId, String key, String value) {
     final t = _conns[m]?.terminals[paneId];
-    final link = linkOf(m);
-    if (t == null || link == null) return;
+    if (t == null) return;
     t['labels'] = {...?(t['labels'] as Map?), key: value};
-    link.call('terminal.label', {'terminal': addressOf(m, paneId), 'labels': {key: value}}).catchError((_) {});
+    linkOf(m)?.call('terminal.label', {'terminal': addressOf(m, paneId), 'labels': {key: value}}).catchError((_) {});
   }
 
   /// The terminals of a layout node's blocks, in order, each with its block's name (its `title`).
@@ -2687,12 +2709,21 @@ tr '\0' '\n' | head -n 50 | tr '\n' '\0' | xargs -0 -r -n1 sh -c 'git diff --no-
     await _app('rename workspace', 'space.rename', {'id': workspaceId, 'name': label}, on: on);
   }
 
-  /// Whether [tabId] is one of the Herdr app's tabs, which it can rename; the phone's own ([termTab]) aren't.
-  static bool canRenameTab(String tabId) => !tabId.startsWith(termTab);
+  /// Whether [tabId] is one of the Herdr app's tabs, whose pane names only it can change; the phone's own
+  /// ([termTab]) are single terminals, named by their own [tabNameLabel].
+  static bool isAppTab(String tabId) => !tabId.startsWith(termTab);
 
-  /// Renames a tab in the Herdr app; an empty name goes back to its number.
+  /// Renames a tab: the Herdr app's through it ([tab.rename]), or the phone's own by a label on its terminal;
+  /// an empty name goes back to its number, or its terminal's title.
   Future<void> renameTab(String tabId, String name, {String? on}) async {
-    if (canRenameTab(tabId)) await _app('rename tab', 'tab.rename', {'id': tabId, 'name': name}, on: on);
+    final m = on ?? machine;
+    if (isAppTab(tabId)) {
+      await _app('rename tab', 'tab.rename', {'id': tabId, 'name': name}, on: m);
+      return;
+    }
+    _label(m, tabId.substring(termTab.length), tabNameLabel, name);
+    _rebuild(m);
+    notifyListeners();
   }
 
   /// Names the pane showing [paneId] in the Herdr app; an empty name unnames it.
