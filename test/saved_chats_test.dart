@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:herdr_mobile/changelog.dart';
@@ -287,5 +288,36 @@ void main() {
     await tester.pump();
     expect(find.text('Saved chats cleared'), findsOneWidget);
     expect(saved.chat(m, 't1'), isNull);
+  });
+
+  test('Cached attachments round-trip before and after flush and are removed on delete/clear', () async {
+    final a = Uint8List.fromList([1, 2, 3, 4]);
+    saved.saveAttachment(m, '/f/a.png', a);
+    expect(saved.attachment(m, '/f/a.png'), a);
+    await saved.done;
+    expect(reopened().attachment(m, '/f/a.png'), a);
+    expect(reopened().attachment('other', '/f/a.png'), isNull);
+    saved.deleteMachine(m);
+    await saved.done;
+    expect(reopened().attachment(m, '/f/a.png'), isNull);
+    saved.saveAttachment(m, '/f/b.png', a);
+    await saved.done;
+    await saved.clear();
+    expect(reopened().attachment(m, '/f/b.png'), isNull);
+  });
+
+  test('Cached attachments evict oldest files past maxAttachmentBytes', () async {
+    final big = Uint8List(20 * 1024 * 1024);
+    saved.saveAttachment(m, '/f/1.bin', big);
+    await saved.done;
+    await Future.delayed(const Duration(milliseconds: 20));
+    saved.saveAttachment(m, '/f/2.bin', big);
+    await saved.done;
+    await Future.delayed(const Duration(milliseconds: 20));
+    saved.saveAttachment(m, '/f/3.bin', big);
+    await saved.done;
+    expect(reopened().attachment(m, '/f/1.bin'), isNull);
+    expect(reopened().attachment(m, '/f/2.bin'), isNotNull);
+    expect(reopened().attachment(m, '/f/3.bin'), isNotNull);
   });
 }

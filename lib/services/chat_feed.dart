@@ -85,6 +85,9 @@ class ChatFeed extends ChangeNotifier {
   String reason = '';
   List<ChatItem> items = const [];
 
+  /// The latest active model reported in the loaded transcript lines, if any.
+  String? model;
+
   /// Sent and not in the transcript yet. The caller's list outlives this, so leaving the chat loses none.
   final List<PendingMessage> pending;
 
@@ -256,6 +259,7 @@ class ChatFeed extends ChangeNotifier {
       TranscriptFormat.codex => parseCodexTranscript(_lines),
       TranscriptFormat.opencode => parseOpenCodeTranscript(_lines),
     };
+    model = extractModel(format, _lines);
     state = items.isEmpty && !hasEarlier ? ChatState.empty : ChatState.ready;
     _settle();
     notifyListeners();
@@ -285,6 +289,7 @@ class ChatFeed extends ChangeNotifier {
     _first = 1;
     _lines.clear();
     items = const [];
+    model = null;
   }
 
   static String _words(String s) => s.replaceAll(RegExp(r'\s+'), ' ').trim();
@@ -337,8 +342,18 @@ class ChatFeed extends ChangeNotifier {
     pending.removeWhere((p) {
       if (p.error != null || p.queued) return false;
       final text = _words(p.text);
+      final pendingParsed = extractMessageAttachments(p.text);
+      final pendingClean = _words(pendingParsed.text);
       for (final i in items) {
-        if (i is ChatMessage && i.mine && !p._known.contains(i.id) && !taken.contains(i.id) && _words(i.text).contains(text)) {
+        if (i is! ChatMessage || !i.mine || p._known.contains(i.id) || taken.contains(i.id)) continue;
+        var matched = _words(i.text).contains(text);
+        if (!matched && pendingParsed.attachments.isNotEmpty) {
+          final itemParsed = extractMessageAttachments(i.text, extra: i.attachments);
+          final itemNames = {for (final a in itemParsed.attachments) a.name};
+          matched = _words(itemParsed.text) == pendingClean &&
+              pendingParsed.attachments.every((a) => itemNames.contains(a.name));
+        }
+        if (matched) {
           taken.add(i.id);
           for (final other in pending) {
             other._known.add(i.id);

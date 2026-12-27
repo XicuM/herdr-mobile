@@ -21,9 +21,111 @@ sealed class ChatItem {
   final DateTime? time;
 }
 
+/// A file attached to a user's message, resolved from its `@`-reference or transcript metadata.
+class ChatAttachment {
+  const ChatAttachment({required this.name, this.path});
+
+  /// Display filename, e.g. `image.png`.
+  final String name;
+
+  /// Full remote or local path when known.
+  final String? path;
+
+  bool get isImage => isImageName(name);
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) || (other is ChatAttachment && other.name == name && other.path == path);
+
+  @override
+  int get hashCode => Object.hash(name, path);
+}
+
+final _imageExtension = RegExp(r'\.(?:png|jpe?g|gif|webp)$', caseSensitive: false);
+
+/// Whether [name] ends in an image extension the app can render inline.
+bool isImageName(String name) => _imageExtension.hasMatch(name.trim());
+
+String _basename(String path) {
+  final clean = path.endsWith('/') ? path.substring(0, path.length - 1) : path;
+  final slash = clean.lastIndexOf('/');
+  return slash >= 0 ? clean.substring(slash + 1) : clean;
+}
+
+final _attachmentRefPattern = RegExp(
+  r'(?<=^|\s)(?:'
+  r'@"((?:/|~/)[^"]+)"' // 1: quoted @-path
+  r'|@((?:/|~/)[^\s]+)' // 2: unquoted @-path
+  r'|@\[([^\]]+)\]' // 3: Antigravity @[label]
+  r'|"((?:/|~/)[^"]+/herdr-core/[^"]+/files/[^"]+)"' // 4: quoted Codex herdr-core path
+  r'|((?:/|~/)[^\s]+/herdr-core/[^\s]+/files/[^\s]+)' // 5: unquoted Codex herdr-core path
+  r')',
+);
+
+/// Extracts attachment references from [raw], returning the cleaned text and deduplicated attachments.
+///
+/// Matches only at the start of the string or after whitespace, so emails (`user@example.com`) and URLs
+/// are left untouched. [extra] supplies attachments whose paths are stored out of band (e.g. Antigravity's
+/// `<ADDITIONAL_METADATA>` block).
+({String text, List<ChatAttachment> attachments}) extractMessageAttachments(
+  String raw, {
+  List<ChatAttachment> extra = const [],
+}) {
+  final extraByName = <String, ChatAttachment>{
+    for (final a in extra)
+      if (a.path != null) a.name: a,
+  };
+  final found = <ChatAttachment>[];
+
+  void add(ChatAttachment a) {
+    final idx = found.indexWhere((e) =>
+        (a.path != null && e.path == a.path) || (e.name == a.name && (e.path == null || a.path == null)));
+    if (idx >= 0) {
+      if (found[idx].path == null && a.path != null) found[idx] = a;
+    } else {
+      found.add(a);
+    }
+  }
+
+  final stripped = raw.replaceAllMapped(_attachmentRefPattern, (m) {
+    if (m.group(1) case final p?) {
+      add(ChatAttachment(name: _basename(p), path: p));
+    } else if (m.group(2) case final p?) {
+      add(ChatAttachment(name: _basename(p), path: p));
+    } else if (m.group(3) case final label?) {
+      add(extraByName[label] ?? ChatAttachment(name: label));
+    } else if (m.group(4) case final p?) {
+      add(ChatAttachment(name: _basename(p), path: p));
+    } else if (m.group(5) case final p?) {
+      add(ChatAttachment(name: _basename(p), path: p));
+    }
+    return '';
+  });
+
+  for (final a in extra) {
+    add(a);
+  }
+
+  final cleaned = stripped
+      .split('\n')
+      .map((line) => line.replaceAll(RegExp(r'[ \t]{2,}'), ' ').replaceFirst(RegExp(r'[ \t]+$'), ''))
+      .join('\n')
+      .trim();
+
+  return (text: cleaned, attachments: found);
+}
+
 /// Something said: by the person ([mine], in a bubble) or by the agent (Markdown on the background).
 class ChatMessage extends ChatItem {
-  ChatMessage(super.id, super.time, this.text, {required this.mine, this.images = 0, this.queued = false});
+  ChatMessage(
+    super.id,
+    super.time,
+    this.text, {
+    required this.mine,
+    this.images = 0,
+    this.queued = false,
+    this.attachments = const [],
+  });
   final String text;
   final bool mine;
 
@@ -32,6 +134,9 @@ class ChatMessage extends ChatItem {
 
   /// Typed while the agent worked, and not read by it yet.
   final bool queued;
+
+  /// Files resolved from transcript metadata (e.g. Antigravity's `<ADDITIONAL_METADATA>` or OpenCode files).
+  final List<ChatAttachment> attachments;
 }
 
 /// A tool call and, once it's in, its result.
@@ -522,6 +627,8 @@ String _stripAgyOutputHeader(String s) {
 }
 
 final _userRequestTag = RegExp(r'<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>', dotAll: true);
+final _additionalMetadataTag = RegExp(r'<ADDITIONAL_METADATA>\s*(.*?)\s*</ADDITIONAL_METADATA>', dotAll: true);
+final _agyFileMention = RegExp(r'@\[([^\]]+)\]\s+is a \[File\]:\s*\n([^\n]+)');
 final _systemMessageTag = RegExp(r'<SYSTEM_MESSAGE>\s*(.*?)\s*</SYSTEM_MESSAGE>', dotAll: true);
 
 /// Reads Antigravity's (`agy`) transcript (`~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`)
@@ -584,9 +691,14 @@ List<ChatItem> parseAgyTranscript(Iterable<String> lines) {
         final raw = e['content'] is String ? e['content'] as String : '';
         final match = _userRequestTag.firstMatch(raw);
         final text = (match != null ? match.group(1)! : raw).trim();
+        final meta = _additionalMetadataTag.firstMatch(raw)?.group(1) ?? '';
+        final attachments = [
+          for (final m in _agyFileMention.allMatches(meta))
+            ChatAttachment(name: m.group(1)!.trim(), path: m.group(2)!.trim()),
+        ];
         final images = e['media'] is List ? (e['media'] as List).length : 0;
-        if (text.isNotEmpty || images > 0) {
-          out.add(ChatMessage(id, time, text, mine: true, images: images));
+        if (text.isNotEmpty || images > 0 || attachments.isNotEmpty) {
+          out.add(ChatMessage(id, time, text, mine: true, images: images, attachments: attachments));
         }
       } else if (type == 'PLANNER_RESPONSE') {
         final thinking = e['thinking'];
@@ -787,6 +899,7 @@ List<ChatItem> _ocUser(Map data, String id, DateTime? time, String Function(Stri
   final out = <ChatItem>[];
   final notes = <ChatItem>[];
   final files = data['files'];
+  final attachments = <ChatAttachment>[];
   var images = 0;
   if (files is List) {
     for (final (i, raw) in files.indexed) {
@@ -795,13 +908,25 @@ List<ChatItem> _ocUser(Map data, String id, DateTime? time, String Function(Stri
         continue;
       }
       final mime = '${raw['mime'] ?? ''}';
+      final name = _ocText(raw['name']) ?? _ocText(raw['filename']) ?? _ocText(raw['path']);
+      final source = raw['source'];
+      final rawUri = raw['uri'] ?? raw['url'] ?? (source is Map ? source['uri'] ?? source['url'] : null);
+      final localSource = _ocText(raw['path']) ?? (rawUri is String ? rawUri.trim() : null);
+      if (localSource != null && !localSource.startsWith('data:')) {
+        String? localPath;
+        if (localSource.startsWith('file://')) {
+          localPath = Uri.decodeFull(localSource.substring('file://'.length));
+        } else if (localSource.startsWith('/') || localSource.startsWith('~/')) {
+          localPath = localSource;
+        }
+        if (localPath != null) {
+          attachments.add(ChatAttachment(name: name ?? _basename(localPath), path: localPath));
+        }
+      }
       if (mime.startsWith('image/')) {
         images++;
         continue;
       }
-      final name = _ocText(raw['name']) ?? _ocText(raw['filename']) ?? _ocText(raw['path']);
-      final source = raw['source'];
-      final rawUri = raw['uri'] ?? raw['url'] ?? (source is Map ? source['uri'] ?? source['url'] : null);
       final uri = rawUri is String && rawUri.trim().isNotEmpty
           ? (rawUri.trim().startsWith('data:') ? '[inline]' : rawUri.trim())
           : null;
@@ -824,8 +949,8 @@ List<ChatItem> _ocUser(Map data, String id, DateTime? time, String Function(Stri
     notes.add(_unsupported(uid('$id:text'), time, 'the message text', text));
   }
   final said = text is String ? text : '';
-  if (said.isNotEmpty || images > 0) {
-    out.add(ChatMessage(uid(id), time, said, mine: true, images: images));
+  if (said.isNotEmpty || images > 0 || attachments.isNotEmpty) {
+    out.add(ChatMessage(uid(id), time, said, mine: true, images: images, attachments: attachments));
   }
   out.addAll(notes);
   return out;
@@ -1500,4 +1625,131 @@ List<ChatItem> parseCodexTranscript(Iterable<String> lines) {
     }
   }
   return out;
+}
+
+final _claudeSetModel = RegExp(r'Set model to (?:`([^`\n]+)`|([^(\n]+?))(?:\s+and\s+|\s*\(|\.\s*$|\s*$)');
+final _agyModelChange = RegExp(r'changed setting `Model Selection` from .*? to ([^.\n]+)\.');
+
+/// Returns the latest active model reported in [lines] for [format], if any.
+String? extractModel(TranscriptFormat format, Iterable<String> lines) => switch (format) {
+      TranscriptFormat.claude => _extractClaudeModel(lines),
+      TranscriptFormat.antigravity => _extractAgyModel(lines),
+      TranscriptFormat.codex => _extractCodexModel(lines),
+      TranscriptFormat.opencode => _extractOpenCodeModel(lines),
+    };
+
+String? _extractClaudeModel(Iterable<String> lines) {
+  String? model;
+  for (final line in lines) {
+    if (line.trim().isEmpty) continue;
+    Object? e;
+    try {
+      e = jsonDecode(line);
+    } on FormatException {
+      continue;
+    }
+    if (e is! Map || e['isSidechain'] == true) continue;
+    final type = e['type'];
+    final message = e['message'];
+    if (type == 'assistant' && message is Map) {
+      final m = message['model'];
+      if (m is String && m.trim().isNotEmpty && m.trim() != '<synthetic>') {
+        model = m.trim();
+      }
+    } else if (type == 'user' && message is Map) {
+      final content = message['content'];
+      if (content is String && content.contains('<local-command-stdout>')) {
+        final body = _tag(content, 'local-command-stdout');
+        if (body != null) {
+          final match = _claudeSetModel.firstMatch(body);
+          if (match != null) {
+            final m = (match.group(1) ?? match.group(2) ?? '').trim();
+            if (m.isNotEmpty) model = m;
+          }
+        }
+      }
+    }
+  }
+  return model;
+}
+
+String? _extractAgyModel(Iterable<String> lines) {
+  String? bestModel;
+  int bestStep = -1;
+  var seq = 0;
+  for (final line in lines) {
+    seq++;
+    if (line.trim().isEmpty) continue;
+    Object? e;
+    try {
+      e = jsonDecode(line);
+    } on FormatException {
+      continue;
+    }
+    if (e is! Map) continue;
+    final step = e['step_index'] is int ? e['step_index'] as int : seq;
+    final type = e['type'];
+    String? candidate;
+    if (type == 'PLANNER_RESPONSE') {
+      final m = e['model'];
+      if (m is String && m.trim().isNotEmpty) candidate = m.trim();
+    } else if (type == 'USER_INPUT') {
+      final content = e['content'];
+      if (content is String && content.contains('<USER_SETTINGS_CHANGE>')) {
+        final match = _agyModelChange.firstMatch(content);
+        if (match != null) {
+          final m = match.group(1)!.trim();
+          if (m.isNotEmpty) candidate = m;
+        }
+      }
+    }
+    if (candidate != null && step >= bestStep) {
+      bestStep = step;
+      bestModel = candidate;
+    }
+  }
+  return bestModel;
+}
+
+String? _extractCodexModel(Iterable<String> lines) {
+  String? model;
+  for (final line in lines) {
+    if (line.trim().isEmpty) continue;
+    Object? e;
+    try {
+      e = jsonDecode(line);
+    } on FormatException {
+      continue;
+    }
+    if (e is! Map) continue;
+    if (e['type'] == 'turn_context' && e['payload'] is Map) {
+      final m = (e['payload'] as Map)['model'];
+      if (m is String && m.trim().isNotEmpty) model = m.trim();
+    }
+  }
+  return model;
+}
+
+String? _extractOpenCodeModel(Iterable<String> lines) {
+  String? model;
+  for (final line in lines) {
+    if (line.trim().isEmpty) continue;
+    Object? e;
+    try {
+      e = jsonDecode(line);
+    } on FormatException {
+      continue;
+    }
+    if (e is! Map) continue;
+    final data = e['data'];
+    if (data is! Map) continue;
+    final type = e['type'];
+    final m = type == 'model-switched'
+        ? data['model']
+        : type == 'assistant'
+            ? (data['modelID'] ?? data['model'])
+            : null;
+    if (m is String && m.trim().isNotEmpty) model = m.trim();
+  }
+  return model;
 }

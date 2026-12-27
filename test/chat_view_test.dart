@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:herdr_mobile/changelog.dart';
+import 'package:herdr_mobile/models/agent_status.dart';
 import 'package:herdr_mobile/models/session.dart';
 import 'package:herdr_mobile/models/transcript.dart';
 import 'package:herdr_mobile/services/attached_image.dart';
@@ -13,6 +14,7 @@ import 'package:herdr_mobile/services/herdr_client.dart';
 import 'package:herdr_mobile/services/question_answer.dart';
 import 'package:herdr_mobile/ui/screens/settings_screen.dart';
 import 'package:herdr_mobile/ui/screens/terminal_screen.dart';
+import 'package:herdr_mobile/ui/widgets/agent_avatar.dart';
 import 'package:herdr_mobile/ui/widgets/attachment_preview.dart';
 import 'package:herdr_mobile/ui/widgets/chat_view.dart';
 import 'package:herdr_mobile/ui/widgets/keyboard_accessory_bar.dart';
@@ -389,6 +391,12 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(find.text('New conversation'), findsOneWidget);
+    final agentIconFinder = find.descendant(of: find.byType(ChatView), matching: find.byType(AgentIcon));
+    expect(agentIconFinder, findsOneWidget);
+    final agentIcon = tester.widget<AgentIcon>(agentIconFinder);
+    expect(agentIcon.name, 'Claude');
+    expect(agentIcon.size, 48);
+    expect(find.descendant(of: find.byType(ChatView), matching: find.byIcon(Icons.forum_outlined)), findsNothing);
     await close(tester);
   });
 
@@ -545,6 +553,8 @@ void main() {
     await become({'state': 'idle'}, {'b1': {'state': 'working', 'title': 'Wait for the build'}});
     expect(find.text('Running in the background'), findsOneWidget);
     expect(find.text('Wait for the build'), findsOneWidget);
+    expect(find.descendant(of: find.byType(StatusGlyph), matching: find.byType(CircularProgressIndicator)),
+        findsOneWidget);
     expect(find.text('Working…'), findsNothing);
     await become({'state': 'working', 'msg': '2 shells still running'}, null);
     expect(find.text('2 shells still running'), findsOneWidget);
@@ -1175,6 +1185,255 @@ void main() {
       await tester.pump();
       expect(polls, greaterThan(before));
       feed.dispose();
+    });
+  });
+
+  group('ChatView bubble attachments', () {
+    testWidgets('abstracts @-paths and shows cached image thumbnail and file chip in bubbles', (tester) async {
+      final pngBytes = Uint8List.fromList(png);
+      final feed = ChatFeed(
+        pid: () => 1,
+        format: TranscriptFormat.claude,
+        exec: (_) async {
+          final line = jsonEncode({
+            'type': 'user',
+            'uuid': 'u1',
+            'message': {'content': 'Look @/f/shot.png @/f/notes.txt'},
+          });
+          return (code: 0, out: 'chat s1 1 1 sum reset\n$line\n', err: '', truncated: false);
+        },
+      );
+      await feed.poll();
+      ChatAttachment? opened;
+      Uint8List? openedBytes;
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: ChatView(
+            feed: feed,
+            status: 'idle',
+            background: const Color(0xFF1E1E2E),
+            onOpenUrl: (_) {},
+            onTerminal: () {},
+            onRetry: (_) {},
+            onSendNow: (_) {},
+            cachedAttachment: (path) => path == '/f/shot.png' ? pngBytes : null,
+            onOpenAttachment: (a, b) {
+              opened = a;
+              openedBytes = b;
+            },
+          ),
+        ),
+      ));
+      await tester.pump();
+      expect(find.text('Look'), findsOneWidget);
+      expect(find.textContaining('@/f/shot.png'), findsNothing);
+      expect(find.textContaining('@/f/notes.txt'), findsNothing);
+      expect(find.bySemanticsLabel('shot.png'), findsOneWidget);
+      expect(find.text('notes.txt'), findsOneWidget);
+
+      await tester.tap(find.bySemanticsLabel('shot.png'));
+      await tester.pump();
+      expect(opened?.path, '/f/shot.png');
+      expect(openedBytes, pngBytes);
+      feed.dispose();
+    });
+
+    testWidgets('offline chat bubble renders cached image without calling loadAttachment', (tester) async {
+      final pngBytes = Uint8List.fromList(png);
+      var loaded = 0;
+      final feed = ChatFeed(
+        pid: () => 1,
+        format: TranscriptFormat.antigravity,
+        exec: (_) async {
+          final line = jsonEncode({
+            'step_index': 0,
+            'type': 'USER_INPUT',
+            'content': '<USER_REQUEST>\nCheck @[shot.png]\n</USER_REQUEST>\n'
+                '<ADDITIONAL_METADATA>\n@[shot.png] is a [File]:\n/remote/shot.png\n</ADDITIONAL_METADATA>',
+          });
+          return (code: 0, out: 'chat s1 1 1 sum reset\n$line\n', err: '', truncated: false);
+        },
+      );
+      await feed.poll();
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: ChatView(
+            feed: feed,
+            status: 'idle',
+            offline: 'Offline',
+            background: const Color(0xFF1E1E2E),
+            onOpenUrl: (_) {},
+            onTerminal: () {},
+            onRetry: (_) {},
+            onSendNow: (_) {},
+            cachedAttachment: (path) => path == '/remote/shot.png' ? pngBytes : null,
+            loadAttachment: (_) async {
+              loaded++;
+              return null;
+            },
+          ),
+        ),
+      ));
+      await tester.pump();
+      expect(find.text('Check'), findsOneWidget);
+      expect(find.bySemanticsLabel('shot.png'), findsOneWidget);
+      expect(loaded, 0);
+      feed.dispose();
+    });
+  });
+
+  group('Model selector and commands sheet', () {
+    testWidgets('Claude chat shows model in composer chip and switches without leaving chat', (tester) async {
+      await open(tester, agent: 'claude');
+      log.add(jsonEncode({
+        'type': 'assistant',
+        'uuid': 'am1',
+        'message': {
+          'id': 'am1',
+          'model': 'claude-opus-5-6',
+          'content': [
+            {'type': 'text', 'text': 'Hello'}
+          ],
+        },
+      }));
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+
+      expect(find.text('Opus 5.6'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Model & commands'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Recent messages'), findsNothing);
+      expect(find.text('/compact'), findsOneWidget);
+
+      await tester.tap(find.text('Model'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Sonnet'), findsOneWidget);
+      await tester.tap(find.text('Sonnet'));
+      await tester.pumpAndSettle();
+
+      expect(sent, ['/model sonnet']);
+      expect(find.byType(ChatView), findsOneWidget);
+      expect(find.text('Sonnet'), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('Antigravity chat shows prettified model in chip, fetches agy models, and switches', (tester) async {
+      TerminalScreen.clearDraftsForTesting();
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      sent = [];
+      final agyLog = [
+        jsonEncode({
+          'type': 'PLANNER_RESPONSE',
+          'step_index': 1,
+          'model': 'gemini-4-neon-medium',
+          'content': 'Ready',
+        }),
+      ];
+      client = HerdrClientService()
+        ..setMachines([m], [])
+        ..setSnapshotForTesting(snap(agent: 'antigravity'))
+        ..selectPane('p1')
+        ..setConnectedForTesting(m, true)
+        ..resetForTesting(m, [
+          {
+            'address': 'p1',
+            'state': 'live',
+            'status': {'app': 'antigravity', 'state': 'idle'},
+            'foreground': {'pid': 7, 'name': 'agy', 'cwd': '/x'},
+            'cwd': '/x',
+          }
+        ])
+        ..setSnapshotForTesting(snap(agent: 'antigravity'))
+        ..selectPane('p1')
+        ..chatSend = ((text) async => sent.add(text))
+        ..chatExec = (argv) async {
+          if (argv.isNotEmpty && argv.first == 'agy') {
+            return (
+              code: 0,
+              out:
+                  '\r⠋ Fetching...\rgemini-4-neon-medium          Gemini Neon (Medium)\ngemini-4-carbon-high          Gemini Carbon (High)\n',
+              err: '',
+              truncated: false,
+            );
+          }
+          return (
+            code: 0,
+            out: 'chat s2 1 ${agyLog.length} x reset\n${agyLog.map((l) => '$l\n').join()}',
+            err: '',
+            truncated: false,
+          );
+        };
+      await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('Gemini Neon (Medium)'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Model & commands'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Model'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Gemini Carbon (High)'), findsOneWidget);
+      await tester.tap(find.text('Gemini Carbon (High)'));
+      await tester.pumpAndSettle();
+
+      expect(sent, ['/model gemini-4-carbon-high']);
+      expect(find.byType(ChatView), findsOneWidget);
+      expect(find.text('Gemini Carbon (High)'), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('Commands sheet runs slash command and Open picker in terminal leaves chat', (tester) async {
+      await open(tester, agent: 'claude');
+      expect(find.byType(ChatView), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Model & commands'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.descendant(of: find.byType(BottomSheet), matching: find.text('Model')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Open picker in terminal'), findsOneWidget);
+      await tester.tap(find.text('Open picker in terminal'));
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ChatView), findsNothing);
+      await close(tester);
+    });
+
+    testWidgets('Commands sheet runs /compact and leaves chat for terminal', (tester) async {
+      await open(tester, agent: 'claude');
+      expect(find.byType(ChatView), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Model & commands'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('/compact'));
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ChatView), findsNothing);
+      await close(tester);
+    });
+
+    testWidgets('Non-chat harness shows Model & commands chip with /models row', (tester) async {
+      await open(tester, agent: 'opencode', chat: false);
+      expect(find.byType(ChatView), findsNothing);
+
+      await tester.tap(find.byTooltip('Model & commands'));
+      await tester.pumpAndSettle();
+
+      expect(find.descendant(of: find.byType(BottomSheet), matching: find.text('Model')), findsOneWidget);
+      expect(find.text('/models'), findsOneWidget);
+      expect(find.text('/compact'), findsOneWidget);
+      expect(find.text('Recent messages'), findsNothing);
+      await close(tester);
     });
   });
 }

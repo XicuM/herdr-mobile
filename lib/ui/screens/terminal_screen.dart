@@ -15,6 +15,7 @@ import '../../models/session.dart';
 import '../../models/transcript.dart';
 import '../../services/attached_image.dart';
 import '../../services/chat_feed.dart';
+import '../../services/harness_models.dart';
 import '../../services/herdr_client.dart';
 import '../../services/pty_channel.dart';
 import '../../services/question_answer.dart';
@@ -23,6 +24,7 @@ import '../widgets/agent_avatar.dart';
 import '../widgets/attachment_preview.dart';
 import '../widgets/chat_view.dart';
 import '../widgets/keyboard_accessory_bar.dart';
+import '../widgets/model_selector.dart';
 import '../widgets/workspaces.dart';
 
 class TerminalScreen extends StatefulWidget {
@@ -104,8 +106,6 @@ class _TerminalScreenState extends State<TerminalScreen> {
   SharedPreferences? _prefs;
   List<String> _history = []; // sent messages, newest first, shared by every pane
   List<String> _recentCommands = []; // sent slash commands (`/models`…), newest first, for one-tap resend
-  bool _showingHistory = false; // the recent-messages panel above the pill; the pill filters it
-  String _historyDraft = ''; // the box's text when the panel opened, restored on close without a pick
   String? _draftKey; // the pane whose draft is in the message box
   ChatFeed? _feed; // the shown agent's conversation, while it's shown as a chat
   String? _feedKey; // whose it is, as `machine/pane`
@@ -281,10 +281,6 @@ class _TerminalScreenState extends State<TerminalScreen> {
   KeyEventResult _onMessageKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
     if (event.logicalKey == LogicalKeyboardKey.escape && !HardwareKeyboard.instance.isAltPressed) {
-      if (_showingHistory) {
-        _closeHistory();
-        return KeyEventResult.handled;
-      }
       _messageFocus.unfocus();
       if (_chat) return KeyEventResult.handled;
       _termFocus.canRequestFocus = true;
@@ -295,7 +291,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
       final isCtrl = HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isMetaPressed;
       final isShift = HardwareKeyboard.instance.isShiftPressed;
       if (isCtrl) {
-        if (event is KeyDownEvent && !_showingHistory) {
+        if (event is KeyDownEvent) {
           _sendMessage();
         }
         return KeyEventResult.handled;
@@ -303,7 +299,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
       // Enter sends when that mode is picked, with Shift+Enter for a new line; otherwise Enter
       // (with or without Shift) inserts a new line and Ctrl+Enter sends.
       if (widget.client.enterBehavior == EnterBehavior.send && !isShift) {
-        if (event is KeyDownEvent && !_showingHistory) {
+        if (event is KeyDownEvent) {
           _sendMessage();
         }
         return KeyEventResult.handled;
@@ -332,8 +328,6 @@ class _TerminalScreenState extends State<TerminalScreen> {
       return KeyEventResult.ignored;
     }
     if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
-      // While the history panel is open the pill is a search query: leave the arrows to the field.
-      if (_showingHistory) return KeyEventResult.ignored;
       if (_history.isNotEmpty) {
         if (_historyIndex == -1) _savedDraft = _message.text;
         if (_historyIndex + 1 < _history.length) {
@@ -349,7 +343,6 @@ class _TerminalScreenState extends State<TerminalScreen> {
         }
       }
     } else if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
-      if (_showingHistory) return KeyEventResult.ignored;
       if (_historyIndex > 0) {
         setState(() {
           _historyIndex--;
@@ -378,7 +371,6 @@ class _TerminalScreenState extends State<TerminalScreen> {
     if (_historyIndex != -1 && (_historyIndex >= _history.length || _message.text != _history[_historyIndex])) {
       _historyIndex = -1;
     }
-    if (_showingHistory) return; // the pill is a search query, not a draft, while the panel is open
     if (_draftKey != null) {
       if (_message.text.isNotEmpty) {
         TerminalScreen._drafts[_draftKey!] = _message.text;
@@ -623,9 +615,6 @@ class _TerminalScreenState extends State<TerminalScreen> {
     if (files.any((a) => a.path == null)) return; // still uploading: it would go without it
     final text = _withReferences(typed, files);
     if (_ptyChannel == null || !widget.client.connected) return;
-    // The pill is a search query while the history panel is open: only one-tap resends go out.
-    if (_showingHistory && command == null) return;
-    if (_showingHistory) _closeHistory();
     // Slash commands often open a menu, which only the terminal shows.
     if (_chat && typed.trim().startsWith('/') && !_isNewChatCommand(typed)) _setChat(false, visit: true);
     final chat = _chat;
@@ -724,6 +713,56 @@ class _TerminalScreenState extends State<TerminalScreen> {
     ));
   }
 
+  /// Opens an attached image or text file from a chat bubble, reading from cache or its machine.
+  Future<void> _openChatAttachment(ChatAttachment a, Uint8List? bytes) async {
+    final client = widget.client;
+    final m = client.machine;
+    final paneId = client.selectedPaneId ?? '';
+    if (bytes != null && AttachedImage.mimeOf(bytes) != null) {
+      if (!mounted) return;
+      Navigator.of(context).push(MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => AttachedImageView(file: (name: a.name, bytes: bytes)),
+      ));
+      return;
+    }
+    if (bytes != null && !bytes.contains(0)) {
+      try {
+        final rows = const LineSplitter().convert(utf8.decode(bytes));
+        if (!mounted) return;
+        Navigator.of(context).push(MaterialPageRoute(
+          fullscreenDialog: true,
+          builder: (_) => _FileView(path: a.name, text: rows.take(5000).join('\n'), lines: rows.length),
+        ));
+        return;
+      } on FormatException {
+        // Fall through to remote fetch/open.
+      }
+    }
+    final path = a.path;
+    if (path == null || !client.connected) return;
+    if (a.isImage) {
+      final loaded = await client.loadAttachment(m, paneId, path);
+      if (loaded != null && AttachedImage.mimeOf(loaded) != null && mounted) {
+        Navigator.of(context).push(MaterialPageRoute(
+          fullscreenDialog: true,
+          builder: (_) => AttachedImageView(file: (name: a.name, bytes: loaded)),
+        ));
+      }
+      return;
+    }
+    final file = await client.readFile(m, path, cwd: client.cwdOf(m, paneId));
+    if (!mounted) return;
+    if (file != null) {
+      Navigator.of(context).push(MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => _FileView(path: a.name, text: file.text, lines: file.lines),
+      ));
+      return;
+    }
+    await client.downloadIfExists(m, path, paneId: paneId);
+  }
+
   /// Picks a file of any kind and uploads it to go with the message ([_upload]).
   Future<void> _attachFile() async {
     if (_uploading) return;
@@ -781,6 +820,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
       if (!intoTerminal) setState(() => (TerminalScreen._attachments[key] ??= []).add(attachment));
       final path = attachment.path = await client.uploadFile(file);
       if (path == null) return; // reported through onError
+      client.cacheAttachment(client.machine, path, file.bytes);
       if (intoTerminal && mounted) _pasteFromClipboard(AttachedImage.formatReference(_currentAgent()?.name, path));
     } catch (e) {
       _attachError('$failure ($e).');
@@ -836,80 +876,12 @@ class _TerminalScreenState extends State<TerminalScreen> {
     }();
   }
 
-  /// Recent messages live in a panel above the pill, which stays on screen as its search box:
-  /// typing filters the list, a message goes back in the box to edit or send, and a slash command
-  /// sends at once. Closing without a pick brings back the box's text from before the search.
-  void _toggleHistory() {
-    if (_showingHistory) {
-      _closeHistory();
-      return;
-    }
-    setState(() {
-      _historyDraft = _message.text;
-      _historyIndex = -1;
-      _showingHistory = true;
-      // The pill becomes a search box: start with an empty query over the full
-      // history. The pre-search text is parked in [_historyDraft], not saved as
-      // a draft (see [_onMessageChanged]), and comes back on close.
-      _message.value = const TextEditingValue(text: '');
-    });
-    _messageFocus.requestFocus();
-  }
-
-  void _closeHistory() {
-    setState(() {
-      _showingHistory = false;
-      _message.value = TextEditingValue(
-        text: _historyDraft,
-        selection: TextSelection.collapsed(offset: _historyDraft.length),
-      );
-      _historyDraft = '';
-    });
-  }
-
-  void _pickHistory(String text) {
-    setState(() {
-      _showingHistory = false;
-      _historyDraft = '';
-      _historyIndex = -1;
-      _message.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
-    });
-    _messageFocus.requestFocus();
-  }
-
-  void _deleteHistory(String item) {
-    setState(() {
-      _history.remove(item);
-      final wsId = widget.client.selectedPane?.workspaceId;
-      if (wsId != null && _prefs != null) {
-        final key = 'message_history_$wsId';
-        final wsList = (_prefs!.getStringList(key) ?? [])..remove(item);
-        _prefs!.setStringList(key, wsList);
-      }
-      SharedPreferences.getInstance().then((p) {
-        _prefs = p;
-        p.setStringList('message_history', _history);
-        if (wsId != null) {
-          final key = 'message_history_$wsId';
-          final wsList = (p.getStringList(key) ?? [])..remove(item);
-          p.setStringList(key, wsList);
-        }
-      });
-    });
-  }
-
   List<String> _contextualItems(List<String> global, String prefPrefix) {
     final wsId = widget.client.selectedPane?.workspaceId;
     if (wsId == null || _prefs == null) return global;
     final wsItems = _prefs?.getStringList('${prefPrefix}_$wsId') ?? [];
     if (wsItems.isEmpty) return global;
     return [...wsItems, ...global.where((item) => !wsItems.contains(item))];
-  }
-
-  List<String> _filterHistory(List<String> items, String query) {
-    final q = query.trim().toLowerCase();
-    if (q.isEmpty) return items;
-    return items.where((h) => h.toLowerCase().contains(q)).toList();
   }
 
   /// How much of a quota is [used], as a colour from the status palette: done's green while there's plenty,
@@ -1942,9 +1914,6 @@ class _TerminalScreenState extends State<TerminalScreen> {
 
   /// Parks the box's text as the current pane's draft and brings back [key]'s.
   void _swapDraft(String? key) {
-    // A pane switch ends a history search: the query never becomes a draft.
-    _showingHistory = false;
-    _historyDraft = '';
     if (_draftKey != null) TerminalScreen._drafts[_draftKey!] = _message.text;
     TerminalScreen._drafts.removeWhere((_, text) => text.isEmpty);
     _draftKey = key;
@@ -1985,7 +1954,6 @@ class _TerminalScreenState extends State<TerminalScreen> {
   void _setChat(bool on, {bool visit = false, bool keepKeyboard = false}) {
     final pane = widget.client.selectedPaneId;
     if (pane == null) return;
-    if (_showingHistory) _closeHistory();
     if (_controller.selection != null) _controller.clearSelection();
     final keyboardUp = keepKeyboard && MediaQuery.viewInsetsOf(context).bottom > 0;
     if (on) {
@@ -2010,6 +1978,45 @@ class _TerminalScreenState extends State<TerminalScreen> {
       _connectChat();
     } else {
       widget.client.setChat(widget.client.machine, pane, on);
+    }
+  }
+
+  Future<void> _openCommandSheet(AgentModel agent, String paneId, {required bool chat}) async {
+    final client = widget.client;
+    final m = client.machine;
+    final rawModel = _feed?.model;
+    final config = HarnessModels.configFor(agent.name);
+    final result = await showCommandSheet(
+      context,
+      harness: agent.name,
+      currentRaw: rawModel,
+      activeModelLabel: client.activeModelFor(m, paneId, agent.name, rawModel),
+      initialModels: client.cachedModels(m, agent.name),
+      fetchModels: ({bool force = false}) => client.fetchModels(m, agent.name, force: force),
+      recentCommands: _contextualItems(_recentCommands, 'recent_commands'),
+    );
+    if (!mounted || result == null) return;
+    switch (result) {
+      case SelectedModel(:final choice):
+        if (agent.status == 'blocked') {
+          client.onError?.call('Answer in the terminal first.');
+          return;
+        }
+        final feed = _feed;
+        final err = await client.switchModel(m, paneId, agent.name, choice, transcriptModel: rawModel);
+        if (!mounted) return;
+        if (err != null) {
+          client.onError?.call(err);
+        } else if (feed != null) {
+          Future.delayed(const Duration(milliseconds: 1500), () {
+            if (mounted && _feed == feed) feed.poll();
+          });
+        }
+      case OpenTerminalPicker():
+        if (chat) _setChat(false, visit: true);
+        _sendMessage(config.pickerCommand);
+      case RunSlashCommand(:final command):
+        _sendMessage(command);
     }
   }
 
@@ -2128,7 +2135,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
       machine: m,
       paneId: paneId,
       terminal: _terminal,
-      link: () => client.linkOf(m),
+      link: () => client.terminalLinkOf(m),
       address: client.addressOf(m, paneId),
       // A reattach repaints everything: a selection goes with the old text, rather than hold the new.
       onAttach: () {
@@ -2244,11 +2251,6 @@ class _TerminalScreenState extends State<TerminalScreen> {
     final title = workspace == null ? 'workspace' : snapshot?.titleOf(workspace) ?? workspace.displayName;
 
     return PopScope(
-      canPop: !_showingHistory,
-      onPopInvokedWithResult: (didPop, _) {
-        // System back closes the history search first, restoring the box's text.
-        if (!didPop && _showingHistory) _closeHistory();
-      },
       child: Scaffold(
         key: _scaffold,
         // Only the header and Alt+B open it: an edge swipe would fight the terminal's own gestures.
@@ -2521,19 +2523,15 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                                       alignment: Alignment.center,
                                                       children: [
                                                         AgentIcon(name: agent?.name ?? '', size: 16),
-                                                        if (status == AgentStatus.working)
+                                                        if (status == AgentStatus.working ||
+                                                            status == AgentStatus.monitoring)
                                                           SizedBox.square(
+                                                            key: status == AgentStatus.monitoring
+                                                                ? const ValueKey('monitoring-ring')
+                                                                : null,
                                                             dimension: 24,
                                                             child: CircularProgressIndicator(
                                                                 strokeWidth: 2, color: status.on(context)),
-                                                          ),
-                                                        // Its turn is over but a background shell runs on: the spinner's ring, still.
-                                                        if (status == AgentStatus.monitoring)
-                                                          DecoratedBox(
-                                                            key: const ValueKey('monitoring-ring'),
-                                                            decoration: BoxDecoration(
-                                                                shape: BoxShape.circle, border: Border.all(color: status.on(context), width: 2)),
-                                                            child: const SizedBox.square(dimension: 24),
                                                           ),
                                                         if (status == AgentStatus.done || status == AgentStatus.blocked)
                                                           Positioned(
@@ -2808,112 +2806,10 @@ class _TerminalScreenState extends State<TerminalScreen> {
                           onRetry: (text) => _sendChat(text),
                           onSendNow: (p) => client.sendPending(client.machine, pane.id, p),
                           onAnswerQuestion: _answerQuestion,
+                          cachedAttachment: (path) => client.cachedAttachment(client.machine, path),
+                          loadAttachment: (path) => client.loadAttachment(client.machine, pane.id, path),
+                          onOpenAttachment: _openChatAttachment,
                         ),
-                      ),
-                    // Recent messages float over the terminal's foot, so opening them never resizes it.
-                    if (_showingHistory && !keyBar)
-                      Positioned(
-                        left: 4,
-                        right: 4,
-                        bottom: 0,
-                        child: ValueListenableBuilder<TextEditingValue>(
-                        valueListenable: _message,
-                        builder: (context, val, _) {
-                          final messages = _filterHistory(_contextualItems(_history, 'message_history'), val.text);
-                          final commands = _filterHistory(_contextualItems(_recentCommands, 'recent_commands'), val.text);
-                          final empty = messages.isEmpty && commands.isEmpty;
-                          final viewHeight = MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom;
-                          final maxPanelHeight = (viewHeight * 0.35).clamp(120.0, 300.0);
-                          return ConstrainedBox(
-                            constraints: BoxConstraints(maxHeight: maxPanelHeight),
-                            child: Padding(
-                              padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
-                              child: Material(
-                                color: scheme.surfaceContainerHigh,
-                                borderRadius: BorderRadius.circular(16),
-                                clipBehavior: Clip.antiAlias,
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                                  children: [
-                                    Padding(
-                                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                                      child: Text('Recent messages',
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .titleSmall
-                                              ?.copyWith(color: Theme.of(context).colorScheme.primary)),
-                                    ),
-                                    Flexible(
-                                      child: empty
-                                          ? Padding(
-                                              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                                              child: Text(
-                                                _history.isEmpty && _recentCommands.isEmpty
-                                                    ? 'No recent messages yet'
-                                                    : 'No matches',
-                                                style: Theme.of(context)
-                                                    .textTheme
-                                                    .bodyMedium
-                                                    ?.copyWith(color: scheme.onSurfaceVariant),
-                                              ),
-                                            )
-                                          : ListView(
-                                              shrinkWrap: true,
-                                              children: [
-                                                for (final h in messages)
-                                                  Dismissible(
-                                                    key: ValueKey('history_$h'),
-                                                    background: Container(
-                                                      color: scheme.errorContainer,
-                                                      alignment: Alignment.centerLeft,
-                                                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                                                      child: Icon(Icons.delete_outline, color: scheme.onErrorContainer),
-                                                    ),
-                                                    secondaryBackground: Container(
-                                                      color: scheme.errorContainer,
-                                                      alignment: Alignment.centerRight,
-                                                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                                                      child: Icon(Icons.delete_outline, color: scheme.onErrorContainer),
-                                                    ),
-                                                    onDismissed: (_) => _deleteHistory(h),
-                                                    child: ListTile(
-                                                      dense: true,
-                                                      leading: const Icon(Icons.history),
-                                                      title: Text(h,
-                                                          maxLines: 2, overflow: TextOverflow.ellipsis),
-                                                      onTap: () => _pickHistory(h),
-                                                    ),
-                                                  ),
-                                              ],
-                                            ),
-                                    ),
-                                    if (commands.isNotEmpty)
-                                      SingleChildScrollView(
-                                        scrollDirection: Axis.horizontal,
-                                        padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-                                        child: Row(
-                                          children: [
-                                            for (var i = 0; i < commands.length; i++) ...[
-                                              if (i > 0) const SizedBox(width: 8),
-                                              ActionChip(
-                                                backgroundColor: scheme.secondaryContainer,
-                                                side: BorderSide.none,
-                                                labelStyle: TextStyle(color: scheme.onSecondaryContainer),
-                                                label: Text(commands[i]),
-                                                onPressed: () => _sendMessage(commands[i]),
-                                              ),
-                                            ],
-                                          ],
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          );
-                        },
-                      )
                       ),
                 ],
               ),
@@ -2942,185 +2838,233 @@ class _TerminalScreenState extends State<TerminalScreen> {
             // between chat and the terminal's control keys. Otherwise it swaps between the message box
             // and the control keys. The keys end with the keyboard's button, which shows or hides it.
             // A keyboard that is up stays up across the swap.
-            if (!client.hideMessageTerminal)
+            if (!client.hideMessageTerminal && keyBar)
+              Container(
+                key: _messageBar,
+                color: background,
+                padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
+                child: Row(
+                  children: [
+                    if (chatSwitchInBar)
+                      Theme(
+                        data: onBackground,
+                        child: IconButton(
+                          tooltip: 'Show as chat',
+                          icon: const Icon(Icons.forum_outlined),
+                          onPressed: () => _setChat(true, keepKeyboard: true),
+                        ),
+                      )
+                    else
+                      Theme(
+                        data: onBackground,
+                        child: IconButton(
+                          tooltip: 'Message box',
+                          icon: const Icon(Icons.chat_bubble_outline),
+                          onPressed: () {
+                            // Focus moves before the swap, in one frame.
+                            if (MediaQuery.viewInsetsOf(context).bottom > 0) _messageFocus.requestFocus();
+                            client.setKeyBar(false);
+                          },
+                        ),
+                      ),
+                    Expanded(
+                      child: KeyboardAccessoryBar(
+                        ctrl: _ctrl,
+                        onCtrl: () => setState(() => _ctrl = !_ctrl),
+                        onKey: _key,
+                        onText: _send,
+                      ),
+                    ),
+                    Theme(
+                      data: onBackground,
+                      child: _termFocus.hasFocus && MediaQuery.viewInsetsOf(context).bottom > 0
+                          ? IconButton(
+                              tooltip: 'Hide keyboard',
+                              icon: const Icon(Icons.keyboard_hide_outlined),
+                              onPressed: _termFocus.unfocus,
+                            )
+                          : IconButton(
+                              tooltip: 'Keyboard',
+                              icon: const Icon(Icons.keyboard_outlined),
+                              onPressed: _openKeyboard,
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+            if (!client.hideMessageTerminal && !keyBar)
               Container(
                 // The undo snackbar sits above the message bar, as Gmail's sits above its composer.
                 key: _messageBar,
                 color: background,
-                padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (!keyBar && !_showingHistory && _attached.isNotEmpty)
-                      AttachmentPreviews(
-                        attachments: _attached,
-                        onOpen: _openAttachment,
-                        onRemove: (a) => _detach(_draftKey, a),
-                      ),
-                    Row(
-                      children: [
-                    if (chatSwitchInBar)
-                      if (chat)
-                        client.chatTerminalButton
-                            ? Theme(
-                                data: onBackground,
-                                child: IconButton(
-                                  tooltip: 'Show terminal',
-                                  icon: const Icon(Icons.terminal),
-                                  onPressed: () => _setChat(false, keepKeyboard: true),
-                                ),
-                              )
-                            : const SizedBox(width: 4)
-                      else
-                        Theme(
-                          data: onBackground,
-                          child: IconButton(
-                            tooltip: 'Show as chat',
-                            icon: const Icon(Icons.forum_outlined),
-                            onPressed: () => _setChat(true, keepKeyboard: true),
+                padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+                child: Material(
+                  color: scheme.surfaceContainerHigh,
+                  borderRadius: BorderRadius.circular(24),
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (_attached.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+                          child: AttachmentPreviews(
+                            attachments: _attached,
+                            onOpen: _openAttachment,
+                            onRemove: (a) => _detach(_draftKey, a),
                           ),
-                        )
-                    else if (chat)
-                      const SizedBox(width: 4)
-                    else
-                      Theme(
-                      data: onBackground,
-                      child: keyBar
-                          ? IconButton(
-                              tooltip: 'Message box',
-                              icon: const Icon(Icons.chat_bubble_outline),
-                              onPressed: () {
-                                // Focus moves before the swap, in one frame.
-                                if (MediaQuery.viewInsetsOf(context).bottom > 0) _messageFocus.requestFocus();
-                                client.setKeyBar(false);
-                              },
-                            )
-                          : IconButton(
-                              tooltip: 'Control keys',
-                              icon: const Icon(Icons.keyboard_command_key),
-                              onPressed: () {
-                                if (_showingHistory) _closeHistory();
-                                // Focus moves before the swap, in one frame, mirroring the message box
-                                // button: a keyboard that is up stays up, now into the terminal. The gate
-                                // relocks in the same block (see [_gateKeyboard]): split these apart and a
-                                // stray focus could summon the keyboard uninvited.
-                                if (MediaQuery.viewInsetsOf(context).bottom > 0) {
-                                  _termFocus.canRequestFocus = true;
-                                  _view.currentState?.requestKeyboard();
-                                  _termFocus.canRequestFocus = false;
-                                }
-                                client.setKeyBar(true);
-                              },
-                            ),
-                    ),
-                    Expanded(
-                      child: keyBar
-                          ? KeyboardAccessoryBar(
-                              ctrl: _ctrl,
-                              onCtrl: () => setState(() => _ctrl = !_ctrl),
-                              onKey: _key,
-                              onText: _send,
-                            )
-                          : TextField(
-                              controller: _message,
-                              focusNode: _messageFocus,
-                              minLines: 1,
-                              maxLines: 4,
-                              textCapitalization: TextCapitalization.sentences,
-                              contentInsertionConfiguration: _contentInsertion,
-                              textInputAction: client.enterBehavior == EnterBehavior.send
-                                  ? TextInputAction.send
-                                  : TextInputAction.newline,
-                              onSubmitted: client.enterBehavior == EnterBehavior.send && !_showingHistory
-                                  ? (_) => _sendMessage()
-                                  : null,
-                              // An M3 filled text field, pill-shaped like a search bar.
-                              // With the history panel open it is the panel's search box.
-                              decoration: InputDecoration(
-                                hintText: _showingHistory
-                                    ? 'Search recent messages…'
-                                    : chat
-                                        ? (currentAgent?.status == 'blocked'
-                                            ? (_hasActiveQuestion() ? 'Answer the question above' : 'Answer in the terminal first')
-                                            : 'Message ${widget.client.chatAgentName(widget.client.machine, pane?.id ?? '')}…')
-                                        : 'Message terminal…',
-                                filled: true,
-                                fillColor: scheme.surfaceContainerHigh,
-                                isDense: true,
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(24),
-                                  borderSide: BorderSide.none,
-                                ),
-                                prefixIcon: _showingHistory
-                                    ? IconButton(
-                                        tooltip: 'Close history',
-                                        icon: const Icon(Icons.close),
-                                        onPressed: _closeHistory,
-                                      )
-                                    : IconButton(
-                                        tooltip: 'History and recent commands',
-                                        icon: const Icon(Icons.history),
-                                        onPressed: _toggleHistory,
-                                      ),
-                                suffixIcon: _showingHistory
-                                    ? null
-                                    : IconButton(
-                                        tooltip: _uploading ? 'Uploading file…' : 'Attach file',
-                                        icon: _uploading
-                                            ? const SizedBox.square(
-                                                dimension: 18,
-                                                child: CircularProgressIndicator(strokeWidth: 2),
-                                              )
-                                            : const Icon(Icons.attach_file),
-                                        onPressed: _uploading ? null : _attachFile,
-                                      ),
+                        ),
+                      TextField(
+                        controller: _message,
+                        focusNode: _messageFocus,
+                        minLines: 1,
+                        maxLines: 5,
+                        textCapitalization: TextCapitalization.sentences,
+                        contentInsertionConfiguration: _contentInsertion,
+                        textInputAction: client.enterBehavior == EnterBehavior.send
+                            ? TextInputAction.send
+                            : TextInputAction.newline,
+                        onSubmitted: client.enterBehavior == EnterBehavior.send ? (_) => _sendMessage() : null,
+                        decoration: InputDecoration(
+                          hintText: chat
+                              ? (currentAgent?.status == 'blocked'
+                                  ? (_hasActiveQuestion() ? 'Answer the question above' : 'Answer in the terminal first')
+                                  : 'Message ${widget.client.chatAgentName(widget.client.machine, pane?.id ?? '')}…')
+                              : 'Message terminal…',
+                          border: InputBorder.none,
+                          isDense: true,
+                          contentPadding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(6, 0, 6, 6),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Row(
+                                children: [
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
+                                    tooltip: _uploading ? 'Uploading file…' : 'Attach file',
+                                    icon: _uploading
+                                        ? const SizedBox.square(
+                                            dimension: 18,
+                                            child: CircularProgressIndicator(strokeWidth: 2),
+                                          )
+                                        : const Icon(Icons.attach_file),
+                                    onPressed: _uploading ? null : _attachFile,
+                                  ),
+                                  if (chatSwitchInBar && chat && client.chatTerminalButton)
+                                    IconButton(
+                                      visualDensity: VisualDensity.compact,
+                                      tooltip: 'Show terminal',
+                                      icon: const Icon(Icons.terminal),
+                                      onPressed: () => _setChat(false, keepKeyboard: true),
+                                    )
+                                  else if (chatSwitchInBar && !chat)
+                                    IconButton(
+                                      visualDensity: VisualDensity.compact,
+                                      tooltip: 'Show as chat',
+                                      icon: const Icon(Icons.forum_outlined),
+                                      onPressed: () => _setChat(true, keepKeyboard: true),
+                                    )
+                                  else if (!chat)
+                                    IconButton(
+                                      visualDensity: VisualDensity.compact,
+                                      tooltip: 'Control keys',
+                                      icon: const Icon(Icons.keyboard_command_key),
+                                      onPressed: () {
+                                        // Focus moves before the swap, in one frame, mirroring the message box
+                                        // button: a keyboard that is up stays up, now into the terminal. The gate
+                                        // relocks in the same block (see [_gateKeyboard]): split these apart and a
+                                        // stray focus could summon the keyboard uninvited.
+                                        if (MediaQuery.viewInsetsOf(context).bottom > 0) {
+                                          _termFocus.canRequestFocus = true;
+                                          _view.currentState?.requestKeyboard();
+                                          _termFocus.canRequestFocus = false;
+                                        }
+                                        client.setKeyBar(true);
+                                      },
+                                    ),
+                                  if (currentAgent != null && pane != null)
+                                    Flexible(
+                                      child: () {
+                                        Widget chip() {
+                                          final activeModel = client.activeModelFor(
+                                            client.machine,
+                                            pane.id,
+                                            currentAgent.name,
+                                            _feed?.model,
+                                          );
+                                          final color = client.connected ? scheme.onSurfaceVariant : scheme.outline;
+                                          return Tooltip(
+                                            message: 'Model & commands',
+                                            child: InkWell(
+                                              borderRadius: BorderRadius.circular(16),
+                                              onTap: client.connected
+                                                  ? () => _openCommandSheet(currentAgent, pane.id, chat: chat)
+                                                  : null,
+                                              child: Padding(
+                                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                                child: Row(
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  children: [
+                                                    Flexible(
+                                                      child: Text(
+                                                        activeModel ?? 'Model',
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow.ellipsis,
+                                                        style: Theme.of(context)
+                                                            .textTheme
+                                                            .labelMedium
+                                                            ?.copyWith(color: color),
+                                                      ),
+                                                    ),
+                                                    const SizedBox(width: 2),
+                                                    Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: color),
+                                                  ],
+                                                ),
+                                              ),
+                                            ),
+                                          );
+                                        }
+
+                                        return _feed != null
+                                            ? ListenableBuilder(listenable: _feed!, builder: (_, __) => chip())
+                                            : chip();
+                                      }(),
+                                    ),
+                                ],
                               ),
                             ),
-                    ),
-                    if (keyBar)
-                      Theme(
-                        data: onBackground,
-                        child: _termFocus.hasFocus && MediaQuery.viewInsetsOf(context).bottom > 0
-                            ? IconButton(
-                                tooltip: 'Hide keyboard',
-                                icon: const Icon(Icons.keyboard_hide_outlined),
-                                onPressed: _termFocus.unfocus,
-                              )
-                            : IconButton(
-                                tooltip: 'Keyboard',
-                                icon: const Icon(Icons.keyboard_outlined),
-                                onPressed: _openKeyboard,
-                              ),
-                      ),
-                    // While searching the pill filters; sending waits for a pick.
-                    if (!keyBar && !_showingHistory) ...[
-                      const SizedBox(width: 6),
-                      ValueListenableBuilder<TextEditingValue>(
-                        valueListenable: _message,
-                        builder: (context, val, _) {
-                          final files = _attached;
-                          final empty = val.text.isEmpty && files.isEmpty;
-                          final blocked = chat &&
-                              ((val.text.trim().isEmpty && files.isEmpty) || currentAgent?.status == 'blocked');
-                          return IconButton.filled(
-                            style: IconButton.styleFrom(
-                              fixedSize: Platform.isAndroid ? const Size(48, 48) : null,
-                              backgroundColor: scheme.primary,
-                              foregroundColor: scheme.onPrimary,
+                            const SizedBox(width: 4),
+                            ValueListenableBuilder<TextEditingValue>(
+                              valueListenable: _message,
+                              builder: (context, val, _) {
+                                final files = _attached;
+                                final empty = val.text.isEmpty && files.isEmpty;
+                                final blocked = chat &&
+                                    ((val.text.trim().isEmpty && files.isEmpty) || currentAgent?.status == 'blocked');
+                                return IconButton.filled(
+                                  style: IconButton.styleFrom(
+                                    fixedSize: const Size(36, 36),
+                                    iconSize: 20,
+                                    padding: EdgeInsets.zero,
+                                    backgroundColor: scheme.primary,
+                                    foregroundColor: scheme.onPrimary,
+                                  ),
+                                  tooltip: empty && !chat ? 'Enter' : 'Send',
+                                  icon: Icon(empty && !chat ? Icons.keyboard_return : Icons.arrow_upward_rounded),
+                                  onPressed: blocked || files.any((a) => a.path == null) ? null : _sendMessage,
+                                );
+                              },
                             ),
-                            tooltip: empty && !chat ? 'Enter' : 'Send',
-                            icon: Icon(empty && !chat ? Icons.keyboard_return : Icons.send_rounded),
-                            onPressed: blocked || files.any((a) => a.path == null) ? null : _sendMessage,
-                          );
-                        },
+                          ],
+                        ),
                       ),
-                      const SizedBox(width: 4),
                     ],
-                  ],
-                ),
-                  ],
+                  ),
                 ),
               ),
           ],

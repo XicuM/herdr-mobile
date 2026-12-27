@@ -50,8 +50,8 @@ class StatusDot extends StatelessWidget {
   }
 }
 
-/// Herdr's status marks: a ring spinning while it works, a filled dot when it's done or needs you, a still
-/// ring while it monitors or idles, and nothing with no agent.
+/// Herdr's status marks: a ring spinning while it works or monitors, a filled dot when it's done or needs you, a still
+/// ring while it idles, and nothing with no agent.
 class StatusGlyph extends StatelessWidget {
   final String? status;
   final double size;
@@ -65,7 +65,8 @@ class StatusGlyph extends StatelessWidget {
       dimension: size,
       child: switch (s) {
         AgentStatus.unknown => null,
-        AgentStatus.working => CircularProgressIndicator(strokeWidth: size / 6, color: s.on(context)),
+        AgentStatus.working || AgentStatus.monitoring =>
+          CircularProgressIndicator(strokeWidth: size / 6, color: s.on(context)),
         AgentStatus.done || AgentStatus.blocked =>
           DecoratedBox(decoration: BoxDecoration(shape: BoxShape.circle, color: s.on(context))),
         _ => DecoratedBox(

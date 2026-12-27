@@ -1,0 +1,195 @@
+import 'dart:convert';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:herdr_mobile/models/transcript.dart';
+import 'package:herdr_mobile/services/harness_models.dart';
+
+void main() {
+  group('HarnessModels.parseAgyModels', () {
+    test('strips ANSI codes and spinner carriage returns', () {
+      const stdout =
+          '\r⠋ Fetching available models...\r⠙ Fetching available models...\r'
+          'gemini-4-neon-medium          Gemini Neon (Medium)\n'
+          'gemini-4-neon-xhigh           Gemini Neon (XHigh)\n'
+          'gemini-pro-orchestrator-neon  Orchestrator (Neon)\n'
+          '\x1b[32mclaude-opus-5-5-high\x1b[0m          Claude Opus 5.5 (High)\n'
+          '\n'
+          'invalid line without two spaces\n'
+          'gemini-4-neon-medium          Duplicate Should Skip\n';
+
+      final models = HarnessModels.parseAgyModels(stdout);
+      expect(models.map((m) => m.id).toList(), [
+        'gemini-4-neon-medium',
+        'gemini-4-neon-xhigh',
+        'gemini-pro-orchestrator-neon',
+        'claude-opus-5-5-high',
+      ]);
+      expect(models[0].label, 'Gemini Neon (Medium)');
+      expect(models[0].detail, 'gemini-4-neon-medium');
+      expect(models[2].label, 'Orchestrator (Neon)');
+      expect(models[3].label, 'Claude Opus 5.5 (High)');
+    });
+  });
+
+  group('HarnessModels.formatModelName', () {
+    test('formats Claude IDs, aliases, and date suffixes', () {
+      expect(HarnessModels.formatModelName('claude-opus-5-6'), 'Opus 5.6');
+      expect(HarnessModels.formatModelName('claude-sonnet-4-5-20250929'), 'Sonnet 4.5');
+      expect(HarnessModels.formatModelName('claude-3-5-sonnet-20241022'), 'Sonnet 3.5');
+      expect(HarnessModels.formatModelName('opus'), 'Opus');
+      expect(HarnessModels.formatModelName('default'), 'Default');
+      expect(HarnessModels.formatModelName('fable'), 'Fable');
+    });
+
+    test('formats Antigravity IDs', () {
+      expect(HarnessModels.formatModelName('gemini-4-neon-medium'), 'Gemini Neon (Medium)');
+      expect(HarnessModels.formatModelName('gemini-4-neon-xhigh'), 'Gemini Neon (XHigh)');
+      expect(HarnessModels.formatModelName('gemini-helium-low'), 'Gemini Helium (Low)');
+      expect(HarnessModels.formatModelName('gemini-pro-orchestrator-neon'), 'Orchestrator (Neon)');
+      expect(HarnessModels.formatModelName('gemini-pro-orchestrator'), 'Orchestrator (Carbon)');
+      expect(HarnessModels.formatModelName('claude-opus-5-5-high'), 'Claude Opus 5.5 (High)');
+    });
+
+    test('prefers known choice label and falls back to raw string', () {
+      const known = [ModelChoice(id: 'custom-v1', label: 'Custom V1')];
+      expect(HarnessModels.formatModelName('custom-v1', known: known), 'Custom V1');
+      expect(HarnessModels.formatModelName('my-local-model'), 'my-local-model');
+      expect(HarnessModels.formatModelName('   '), '');
+    });
+  });
+
+  group('HarnessModels.matchesChoice', () {
+    test('matches exact IDs, labels, and Claude family aliases', () {
+      const opus = ModelChoice(id: 'opus', label: 'Opus');
+      const sonnet = ModelChoice(id: 'sonnet', label: 'Sonnet');
+      const neon = ModelChoice(id: 'gemini-4-neon-medium', label: 'Gemini Neon (Medium)');
+
+      expect(HarnessModels.matchesChoice('claude-opus-5-6', opus), isTrue);
+      expect(HarnessModels.matchesChoice('Opus 5.6', opus), isTrue);
+      expect(HarnessModels.matchesChoice('claude-opus-5-6', sonnet), isFalse);
+      expect(HarnessModels.matchesChoice('gemini-4-neon-medium', neon), isTrue);
+      expect(HarnessModels.matchesChoice('Gemini Neon (Medium)', neon), isTrue);
+      expect(HarnessModels.matchesChoice('gemini-4-neon-high', neon), isFalse);
+      expect(HarnessModels.matchesChoice(null, opus), isFalse);
+    });
+  });
+
+  group('HarnessModels.configFor', () {
+    test('returns expected picker and switch behavior per harness', () {
+      expect(HarnessModels.configFor('claude').pickerCommand, '/model');
+      expect(HarnessModels.configFor('claude').supportsDirectSwitch, isTrue);
+      expect(HarnessModels.configFor('claude').supportsDynamicList, isFalse);
+
+      expect(HarnessModels.configFor('agy').harness, 'antigravity');
+      expect(HarnessModels.configFor('antigravity').supportsDirectSwitch, isTrue);
+      expect(HarnessModels.configFor('antigravity').supportsDynamicList, isTrue);
+
+      expect(HarnessModels.configFor('codex').supportsDirectSwitch, isTrue);
+      expect(HarnessModels.configFor('hermes').supportsDirectSwitch, isTrue);
+
+      expect(HarnessModels.configFor('opencode').pickerCommand, '/models');
+      expect(HarnessModels.configFor('opencode').supportsDirectSwitch, isFalse);
+
+      expect(HarnessModels.configFor('copilot').pickerCommand, '/model');
+      expect(HarnessModels.configFor('copilot').supportsDirectSwitch, isFalse);
+
+      expect(HarnessModels.configFor('unknown-agent').pickerCommand, '/model');
+      expect(HarnessModels.configFor('unknown-agent').supportsDirectSwitch, isFalse);
+    });
+  });
+
+  group('HarnessModels.commandsFor', () {
+    test('returns curated slash commands per harness', () {
+      expect(HarnessModels.commandsFor('claude').map((c) => c.command), containsAll(['/compact', '/clear', '/plan', '/resume', '/cost', '/help']));
+      expect(HarnessModels.commandsFor('agy').map((c) => c.command), containsAll(['/compact', '/plan', '/usage', '/clear', '/help']));
+      expect(HarnessModels.commandsFor('codex').map((c) => c.command), containsAll(['/compact', '/new', '/diff', '/status', '/help']));
+      expect(HarnessModels.commandsFor('opencode').map((c) => c.command), containsAll(['/compact', '/new', '/undo', '/sessions', '/help']));
+      expect(HarnessModels.commandsFor('other').map((c) => c.command), ['/compact', '/clear', '/help']);
+    });
+  });
+
+  group('extractModel', () {
+    test('extracts Claude assistant model, ignores sidechains and synthetic, reads /model stdout', () {
+      final lines = [
+        jsonEncode({
+          'type': 'assistant',
+          'uuid': 'a1',
+          'message': {'model': 'claude-opus-5-6', 'content': []},
+        }),
+        jsonEncode({
+          'type': 'assistant',
+          'uuid': 'a2',
+          'isSidechain': true,
+          'message': {'model': 'claude-haiku-4-5', 'content': []},
+        }),
+        jsonEncode({
+          'type': 'assistant',
+          'uuid': 'a3',
+          'message': {'model': '<synthetic>', 'content': []},
+        }),
+        jsonEncode({
+          'type': 'user',
+          'uuid': 'u1',
+          'message': {
+            'content': '<local-command-stdout>Set model to `Sonnet 5.6` and saved as your default for new sessions</local-command-stdout>',
+          },
+        }),
+      ];
+      expect(extractModel(TranscriptFormat.claude, lines), 'Sonnet 5.6');
+    });
+
+    test('extracts Antigravity model by highest step_index including settings changes', () {
+      final lines = [
+        jsonEncode({
+          'type': 'PLANNER_RESPONSE',
+          'step_index': 5,
+          'model': 'gemini-4-neon-medium',
+          'content': 'hi',
+        }),
+        jsonEncode({
+          'type': 'PLANNER_RESPONSE',
+          'step_index': 2,
+          'model': 'gemini-4-carbon-low',
+          'content': 'earlier',
+        }),
+        jsonEncode({
+          'type': 'USER_INPUT',
+          'step_index': 6,
+          'content': '<USER_SETTINGS_CHANGE>\nThe user changed setting `Model Selection` from Gemini Neon (Medium) to Gemini Helium (High).\n</USER_SETTINGS_CHANGE>',
+        }),
+      ];
+      expect(extractModel(TranscriptFormat.antigravity, lines), 'Gemini Helium (High)');
+    });
+
+    test('extracts Codex model from turn_context payload', () {
+      final lines = [
+        jsonEncode({
+          'type': 'turn_context',
+          'payload': {'model': 'gpt-5-codex'},
+        }),
+        jsonEncode({
+          'type': 'event_msg',
+          'payload': {'type': 'token_count'},
+        }),
+        jsonEncode({
+          'type': 'turn_context',
+          'payload': {'model': 'o4-mini'},
+        }),
+      ];
+      expect(extractModel(TranscriptFormat.codex, lines), 'o4-mini');
+    });
+
+    test('extracts OpenCode model from assistant and model-switched events', () {
+      final lines = [
+        jsonEncode({
+          'type': 'assistant',
+          'data': {'modelID': 'claude-sonnet-4'},
+        }),
+        jsonEncode({
+          'type': 'model-switched',
+          'data': {'model': 'gemini-2.5-pro'},
+        }),
+      ];
+      expect(extractModel(TranscriptFormat.opencode, lines), 'gemini-2.5-pro');
+    });
+  });
+}

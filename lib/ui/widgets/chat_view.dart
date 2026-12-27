@@ -7,8 +7,10 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 import '../../models/agent_status.dart';
 import '../../models/transcript.dart';
+import '../../services/attached_image.dart';
 import '../../services/chat_feed.dart';
 import '../../services/question_answer.dart';
+import 'agent_avatar.dart';
 
 const _mono = 'MesloLGS Nerd Font Mono';
 
@@ -30,6 +32,9 @@ class ChatView extends StatefulWidget {
   final void Function(String text) onRetry;
   final void Function(PendingMessage pending) onSendNow;
   final Future<void> Function(QuestionPrompt prompt, List<QuestionAnswer> answers)? onAnswerQuestion;
+  final Uint8List? Function(String path)? cachedAttachment;
+  final Future<Uint8List?> Function(String path)? loadAttachment;
+  final void Function(ChatAttachment attachment, Uint8List? bytes)? onOpenAttachment;
 
   const ChatView({
     super.key,
@@ -44,6 +49,9 @@ class ChatView extends StatefulWidget {
     required this.onRetry,
     required this.onSendNow,
     this.onAnswerQuestion,
+    this.cachedAttachment,
+    this.loadAttachment,
+    this.onOpenAttachment,
   });
 
   @override
@@ -212,14 +220,14 @@ class _ChatViewState extends State<ChatView> {
     final sending = [for (final p in feed.pending) _pending(context, p)];
     switch (feed.state) {
       case ChatState.loading when widget.offline != null:
-        return _notice(context, Icons.wifi_off, 'Not on this phone yet',
+        return _notice(context, const Icon(Icons.wifi_off), 'Not on this phone yet',
             'This chat will show as soon as its computer answers, and is then kept here to read without a connection.');
       case ChatState.loading:
         return const Center(child: CircularProgressIndicator());
       case ChatState.unavailable:
-        return _notice(context, Icons.speaker_notes_off_outlined, "Can't show this chat", feed.reason);
+        return _notice(context, const Icon(Icons.speaker_notes_off_outlined), "Can't show this chat", feed.reason);
       case ChatState.empty when sending.isEmpty && !feed.resetting && widget.status != 'blocked':
-        return _notice(context, Icons.forum_outlined, 'New conversation',
+        return _notice(context, AgentIcon(name: feed.format.displayName, size: 48), 'New conversation',
             'What you and ${feed.format.displayName} say will show here.');
       case ChatState.empty || ChatState.ready:
         break;
@@ -324,6 +332,10 @@ class _ChatViewState extends State<ChatView> {
           item,
           agentName: feed.format.displayName,
           onOpenUrl: widget.onOpenUrl,
+          cachedAttachment: widget.cachedAttachment,
+          loadAttachment: widget.loadAttachment,
+          onOpenAttachment: widget.onOpenAttachment,
+          offline: widget.offline != null,
         ),
       );
     }
@@ -388,13 +400,16 @@ class _ChatViewState extends State<ChatView> {
     );
   }
 
-  Widget _notice(BuildContext context, IconData icon, String title, String text) => Center(
+  Widget _notice(BuildContext context, Widget icon, String title, String text) => Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 48, color: Theme.of(context).colorScheme.onSurfaceVariant),
+              IconTheme(
+                data: IconThemeData(size: 48, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                child: icon,
+              ),
               const SizedBox(height: 12),
               Text(title, style: Theme.of(context).textTheme.titleMedium),
               const SizedBox(height: 8),
@@ -485,12 +500,22 @@ class _ChatViewState extends State<ChatView> {
   }
 
   Widget _pending(BuildContext context, PendingMessage p) {
+    Widget bubble() => Opacity(
+          opacity: 0.6,
+          child: _Bubble(
+            p.text,
+            cachedAttachment: widget.cachedAttachment,
+            loadAttachment: widget.loadAttachment,
+            onOpenAttachment: widget.onOpenAttachment,
+            offline: widget.offline != null,
+          ),
+        );
     if (p.queued) {
       final disabled = widget.offline != null || widget.status == 'blocked';
       return Column(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          Opacity(opacity: 0.6, child: _Bubble(p.text)),
+          bubble(),
           Text('Queued', style: Theme.of(context).textTheme.bodySmall),
           Wrap(children: [
             TextButton(onPressed: disabled ? null : () => widget.onSendNow(p), child: const Text('Send now')),
@@ -504,7 +529,7 @@ class _ChatViewState extends State<ChatView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        Opacity(opacity: 0.6, child: _Bubble(p.text)),
+        bubble(),
         if (trouble == null)
           Text('Sending…', style: Theme.of(context).textTheme.bodySmall)
         else ...[
@@ -648,7 +673,12 @@ class _RailState extends State<_Rail> {
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                         child: Text(
-                          marks[at].text.trim().isEmpty ? 'Image' : marks[at].text.trim(),
+                          () {
+                            final parsed = extractMessageAttachments(marks[at].text, extra: marks[at].attachments);
+                            if (parsed.text.isNotEmpty) return parsed.text;
+                            if (parsed.attachments.isNotEmpty) return parsed.attachments.map((a) => a.name).join(', ');
+                            return 'Image';
+                          }(),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onInverseSurface),
@@ -721,13 +751,32 @@ class _Banner extends StatelessWidget {
 
 /// What the person said.
 class _Bubble extends StatelessWidget {
-  const _Bubble(this.text, {this.images = 0});
+  const _Bubble(
+    this.text, {
+    this.images = 0,
+    this.attachments = const [],
+    this.cachedAttachment,
+    this.loadAttachment,
+    this.onOpenAttachment,
+    this.offline = false,
+  });
   final String text;
   final int images;
+  final List<ChatAttachment> attachments;
+  final Uint8List? Function(String path)? cachedAttachment;
+  final Future<Uint8List?> Function(String path)? loadAttachment;
+  final void Function(ChatAttachment attachment, Uint8List? bytes)? onOpenAttachment;
+  final bool offline;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final parsed = extractMessageAttachments(text, extra: attachments);
+    final items = parsed.attachments;
+    final cleanText = parsed.text;
+    final imageCount = items.where((a) => a.isImage).length;
+    final extraImages = math.max(0, images - imageCount);
+    final multi = items.length > 1;
     return Align(
       alignment: Alignment.centerRight,
       child: Container(
@@ -745,8 +794,184 @@ class _Bubble extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (images > 0) Text(images == 1 ? '1 image' : '$images images', style: const TextStyle(fontStyle: FontStyle.italic)),
-              if (text.trim().isNotEmpty) _Long(text.trim()),
+              if (items.isNotEmpty)
+                Padding(
+                  padding: EdgeInsets.only(bottom: cleanText.isNotEmpty || extraImages > 0 ? 8 : 0),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final a in items)
+                        _BubbleAttachment(
+                          key: ValueKey('${a.name}:${a.path ?? ''}'),
+                          attachment: a,
+                          compact: multi,
+                          cachedAttachment: cachedAttachment,
+                          loadAttachment: loadAttachment,
+                          onOpen: onOpenAttachment,
+                          offline: offline,
+                        ),
+                    ],
+                  ),
+                ),
+              if (extraImages > 0)
+                Text(extraImages == 1 ? '1 image' : '$extraImages images',
+                    style: const TextStyle(fontStyle: FontStyle.italic)),
+              if (cleanText.isNotEmpty) _Long(cleanText),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// An attachment inside a user message bubble: an image thumbnail when available, else a compact file chip.
+class _BubbleAttachment extends StatefulWidget {
+  const _BubbleAttachment({
+    super.key,
+    required this.attachment,
+    required this.compact,
+    required this.cachedAttachment,
+    required this.loadAttachment,
+    required this.onOpen,
+    required this.offline,
+  });
+
+  final ChatAttachment attachment;
+  final bool compact;
+  final Uint8List? Function(String path)? cachedAttachment;
+  final Future<Uint8List?> Function(String path)? loadAttachment;
+  final void Function(ChatAttachment attachment, Uint8List? bytes)? onOpen;
+  final bool offline;
+
+  @override
+  State<_BubbleAttachment> createState() => _BubbleAttachmentState();
+}
+
+class _BubbleAttachmentState extends State<_BubbleAttachment> {
+  Uint8List? _bytes;
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolve();
+  }
+
+  @override
+  void didUpdateWidget(_BubbleAttachment oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.attachment != widget.attachment ||
+        (oldWidget.offline && !widget.offline && _bytes == null) ||
+        oldWidget.loadAttachment != widget.loadAttachment) {
+      _resolve();
+    }
+  }
+
+  void _resolve() {
+    final a = widget.attachment;
+    if (!a.isImage || a.path == null) {
+      _bytes = null;
+      _loading = false;
+      return;
+    }
+    final cached = widget.cachedAttachment?.call(a.path!);
+    if (cached != null) {
+      _bytes = AttachedImage.mimeOf(cached) != null ? cached : null;
+      _loading = false;
+      return;
+    }
+    _bytes = null;
+    if (widget.offline || widget.loadAttachment == null) {
+      _loading = false;
+      return;
+    }
+    final path = a.path!;
+    _loading = true;
+    widget.loadAttachment!(path).then((bytes) {
+      if (!mounted || widget.attachment.path != path) return;
+      setState(() {
+        _loading = false;
+        _bytes = bytes != null && AttachedImage.mimeOf(bytes) != null ? bytes : null;
+      });
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final a = widget.attachment;
+    final bytes = _bytes;
+    final canTap = widget.onOpen != null && (bytes != null || a.path != null);
+    if (bytes != null) {
+      final maxW = widget.compact ? 136.0 : 220.0;
+      final maxH = widget.compact ? 104.0 : 180.0;
+      return Material(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.4),
+        borderRadius: BorderRadius.circular(12),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: canTap ? () => widget.onOpen!(a, bytes) : null,
+          child: Semantics(
+            container: true,
+            label: a.name,
+            image: true,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minWidth: 48, minHeight: 48, maxWidth: maxW, maxHeight: maxH),
+              child: Image(
+                image: ResizeImage(
+                  MemoryImage(bytes),
+                  width: (maxW * MediaQuery.devicePixelRatioOf(context)).round(),
+                ),
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => _chip(theme, scheme, canTap),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    return _chip(theme, scheme, canTap);
+  }
+
+  Widget _chip(ThemeData theme, ColorScheme scheme, bool canTap) {
+    final a = widget.attachment;
+    final lower = a.name.toLowerCase();
+    final isText = RegExp(r'\.(txt|md|json|yaml|yml|toml|dart|py|js|ts|sh|log|csv|xml|html|css|sql)$').hasMatch(lower);
+    final icon = a.isImage
+        ? Icons.image_outlined
+        : isText
+            ? Icons.description_outlined
+            : Icons.insert_drive_file_outlined;
+    return Material(
+      color: scheme.surface.withValues(alpha: 0.35),
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: canTap ? () => widget.onOpen!(a, _bytes) : null,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (_loading)
+                const SizedBox.square(
+                  dimension: 14,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              else
+                Icon(icon, size: 16, color: scheme.onPrimaryContainer),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  a.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(color: scheme.onPrimaryContainer),
+                ),
+              ),
             ],
           ),
         ),
@@ -785,23 +1010,45 @@ class _LongState extends State<_Long> {
 }
 
 class _Item extends StatelessWidget {
-  const _Item(this.item, {this.agentName = 'Claude', required this.onOpenUrl, this.follows = false, this.followed = false});
+  const _Item(
+    this.item, {
+    this.agentName = 'Claude',
+    required this.onOpenUrl,
+    this.follows = false,
+    this.followed = false,
+    this.cachedAttachment,
+    this.loadAttachment,
+    this.onOpenAttachment,
+    this.offline = false,
+  });
   final ChatItem item;
   final String agentName;
 
   /// Whether a command is right before it, and right after.
   final bool follows, followed;
   final void Function(String url) onOpenUrl;
+  final Uint8List? Function(String path)? cachedAttachment;
+  final Future<Uint8List?> Function(String path)? loadAttachment;
+  final void Function(ChatAttachment attachment, Uint8List? bytes)? onOpenAttachment;
+  final bool offline;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     switch (item) {
-      case ChatMessage(mine: true, :final text, :final images, :final queued):
+      case ChatMessage(mine: true, :final text, :final images, :final queued, :final attachments):
         return Column(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            _Bubble(text, images: images),
+            _Bubble(
+              text,
+              images: images,
+              attachments: attachments,
+              cachedAttachment: cachedAttachment,
+              loadAttachment: loadAttachment,
+              onOpenAttachment: onOpenAttachment,
+              offline: offline,
+            ),
             if (queued) Text('Waiting for $agentName to read it', style: theme.textTheme.bodySmall),
           ],
         );

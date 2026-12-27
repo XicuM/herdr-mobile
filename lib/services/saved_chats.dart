@@ -20,6 +20,7 @@ class SavedChats {
 
   static const maxChats = 30;
   static const maxChars = 1000000;
+  static const maxAttachmentBytes = 50 * 1024 * 1024;
   static const _agents = 'agents.json';
 
   /// Null where there's nowhere to keep them, and then nothing is kept.
@@ -45,6 +46,7 @@ class SavedChats {
 
   /// What's still being written, by file, so that it's read as it will be.
   final _writing = <String, String>{};
+  final _writingBytes = <String, Uint8List>{};
   Future<void> _io = Future.value();
 
   /// Once everything asked for so far is on disk.
@@ -54,6 +56,18 @@ class SavedChats {
   String _chat(String m, String pane) => '${_machineDir(m)}/${Uri.encodeComponent(pane)}.chat';
 
   String _queue(String m, String pane) => '${_machineDir(m)}/${Uri.encodeComponent(pane)}.queue';
+
+  String _attachmentPath(String m, String remotePath) => '${_machineDir(m)}/files/${_hash(remotePath)}';
+
+  /// 64-bit FNV-1a hex hash mapping any remote path to a safe filename.
+  static String _hash(String s) {
+    var h = 0xcbf29ce484222325;
+    for (final b in utf8.encode(s)) {
+      h ^= b;
+      h = (h * 0x100000001b3) & 0x7fffffffffffffff;
+    }
+    return h.toRadixString(16).padLeft(16, '0');
+  }
 
   void _run(Future<void> Function() what) {
     _io = _io.then((_) => what()).catchError((Object e) => debugPrint('Keeping chats failed: $e'));
@@ -196,6 +210,63 @@ class SavedChats {
 
   void saveAgents(String m, Map agents) => _write('${_machineDir(m)}/$_agents', jsonEncode(agents));
 
+  /// Reads a cached attachment for [remotePath] on [m], or null when not cached.
+  Uint8List? attachment(String m, String remotePath) {
+    final path = _attachmentPath(m, remotePath);
+    if (_writingBytes[path] case final bytes?) return bytes;
+    try {
+      final f = File(path);
+      return f.existsSync() ? f.readAsBytesSync() : null;
+    } catch (e) {
+      debugPrint('Reading attachment $path failed: $e');
+      return null;
+    }
+  }
+
+  /// Stores [bytes] for [remotePath] on [m] atomically, trimming old files past [maxAttachmentBytes].
+  void saveAttachment(String m, String remotePath, Uint8List bytes) {
+    final path = _attachmentPath(m, remotePath);
+    _writingBytes[path] = bytes;
+    _run(() async {
+      if (!identical(_writingBytes[path], bytes)) return;
+      try {
+        await Directory(path.substring(0, path.lastIndexOf('/'))).create(recursive: true);
+        final part = await File('$path.part').writeAsBytes(bytes, flush: true);
+        await part.rename(path);
+      } finally {
+        if (identical(_writingBytes[path], bytes)) _writingBytes.remove(path);
+      }
+    });
+    _run(_trimAttachments);
+  }
+
+  /// Lets go of the cached attachments read longest ago when total size exceeds [maxAttachmentBytes].
+  Future<void> _trimAttachments() async {
+    if (!await dir.exists()) return;
+    final files = <(File, FileStat)>[];
+    var total = 0;
+    await for (final mDir in dir.list()) {
+      if (mDir is! Directory) continue;
+      final fDir = Directory('${mDir.path}/files');
+      if (!await fDir.exists()) continue;
+      await for (final f in fDir.list()) {
+        if (f is! File || f.path.endsWith('.part')) continue;
+        final stat = await f.stat();
+        if (stat.size >= 0) {
+          files.add((f, stat));
+          total += stat.size;
+        }
+      }
+    }
+    if (total <= maxAttachmentBytes) return;
+    files.sort((a, b) => a.$2.modified.compareTo(b.$2.modified));
+    for (final (f, stat) in files) {
+      if (total <= maxAttachmentBytes) break;
+      await f.delete();
+      total -= stat.size;
+    }
+  }
+
   /// Forgets everything of [m]'s.
   void deleteMachine(String m) => _deleteAll(Directory(_machineDir(m)));
 
@@ -207,10 +278,11 @@ class SavedChats {
 
   void _deleteAll(Directory d) {
     _writing.removeWhere((path, _) => path.startsWith('${d.path}/'));
+    _writingBytes.removeWhere((path, _) => path.startsWith('${d.path}/'));
     _run(() async {
       if (!await d.exists()) return;
       await for (final f in d.list(recursive: true)) {
-        if (f is File && !_writing.containsKey(f.path)) await f.delete();
+        if (f is File && !_writing.containsKey(f.path) && !_writingBytes.containsKey(f.path)) await f.delete();
       }
     });
   }

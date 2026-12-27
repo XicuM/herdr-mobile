@@ -46,8 +46,9 @@ class HcLink {
   }
 
   /// herdr-core's own line for reaching itself over SSH: it may not be on a non-login shell's PATH.
-  static const _line = "sh -c 'p=\$(command -v herdr-core) || p=\$HOME/.local/bin/herdr-core; "
-      "[ -x \"\$p\" ] || { echo \"herdr-core is not installed here\" >&2; exit 127; }; exec \"\$p\" connect'";
+  static const _find = "p=\$(command -v herdr-core) || p=\$HOME/.local/bin/herdr-core; "
+      "[ -x \"\$p\" ] || { echo \"herdr-core is not installed here\" >&2; exit 127; }; ";
+  static const _line = "sh -c '${_find}exec \"\$p\" connect'";
 
   static const data = 0, credit = 1, close = 2, resize = 3;
 
@@ -85,28 +86,74 @@ class HcLink {
       username: at > 0 ? target.substring(0, at) : '',
       identities: key == null ? null : [key.pair],
       onVerifyHostKey: (_, fp) => verifyHostKey(fp.map((b) => b.toRadixString(16).padLeft(2, '0')).join(':')),
-      keepAliveInterval: const Duration(seconds: 20),
+      keepAliveInterval: null, // each link's own: [_keepAlive], or [QuietLink]'s much rarer one
       onUserauthBanner: onBanner,
     );
-    final SSHSession session;
     try {
-      session = await ssh.execute(_line);
+      return await _core(ssh);
     } catch (_) {
       ssh.close();
       rethrow;
     }
-    final link = HcLink(session.stdout, session.write, () {
-      session.close();
-      ssh.close();
-    }, errors: session.stderr, ssh: ssh);
+  }
+
+  /// A herdr-core session over [ssh], which can carry several.
+  static Future<HcLink> _core(SSHClient ssh) async {
+    final session = await ssh.execute(_line);
+    final link = HcLink(session.stdout, session.write, session.close, errors: session.stderr, ssh: ssh);
     ssh.done.then((_) => link._drop(null), onError: (e) => link._drop('$e'));
     try {
       await link.hello();
     } catch (_) {
-      link.dispose();
+      link._end();
       rethrow;
     }
+    link._keepAlive();
     return link;
+  }
+
+  Timer? _ping;
+
+  void _keepAlive() {
+    var pinging = false;
+    _ping = Timer.periodic(const Duration(seconds: 20), (_) async {
+      if (pinging) return;
+      pinging = true;
+      try {
+        await _ssh!.ping();
+      } catch (_) {
+        // The connection's end is heard from ssh.done.
+      } finally {
+        pinging = false;
+      }
+    });
+  }
+
+  /// Whether this is a [QuietLink].
+  bool get quiet => false;
+
+  /// The other kind of link over the same SSH login: a [QuietLink] from a full one, a full one from a
+  /// [QuietLink]. Null where there's no SSH (this computer's own core), which has no radio to spare.
+  Future<HcLink?> other() async {
+    final ssh = _ssh;
+    if (ssh == null) return null;
+    return QuietLink(() async {
+      final s = await ssh.execute(QuietLink.command);
+      return (s.stdout, s.close);
+    }, () => _core(ssh), ssh: ssh);
+  }
+
+  var _retired = false;
+
+  /// Lets go of this link but not of the SSH login under it, once its calls have been answered.
+  void retire() {
+    _retired = true;
+    if (_calls.isEmpty) _end();
+  }
+
+  void _end() {
+    _drop(null);
+    _close();
   }
 
   /// This computer's own herdr-core (`herdr-core connect`, no SSH), for the target `local` on Linux.
@@ -195,6 +242,7 @@ class HcLink {
   void _message(String text) {
     final msg = jsonDecode(text);
     final c = _calls.remove(msg['id']);
+    if (_retired && _calls.isEmpty) scheduleMicrotask(retire);
     if (c == null) return;
     final e = msg['error'];
     e == null ? c.complete(msg['result']) : c.completeError(HcError('${e['data']?['kind'] ?? ''}', '${e['message']}'));
@@ -202,6 +250,7 @@ class HcLink {
 
   void _drop(String? why) {
     if (_done.isCompleted) return;
+    _ping?.cancel();
     _done.complete(why == null || why.isEmpty ? null : why);
     for (final c in _calls.values) {
       c.completeError(HcError('unavailable', why ?? 'Connection lost'));
@@ -314,8 +363,145 @@ class HcLink {
     }
   }
 
-  void dispose() {
-    _drop(null);
-    _close();
+  /// Reads [remotePath] over SFTP into memory, returning null when the file exceeds [maxBytes] or this link has no SSH client.
+  Future<Uint8List?> readSftpBytes(String remotePath, {int maxBytes = 8 * 1024 * 1024}) async {
+    final ssh = _ssh;
+    if (ssh == null) return null;
+    final sftp = await ssh.sftp();
+    try {
+      final file = await sftp.open(remotePath, mode: SftpFileOpenMode.read);
+      try {
+        final total = (await file.stat()).size;
+        if (total != null && total > maxBytes) return null;
+        final builder = BytesBuilder(copy: false);
+        await for (final chunk in file.read()) {
+          if (builder.length + chunk.length > maxBytes) return null;
+          builder.add(chunk);
+        }
+        return builder.takeBytes();
+      } finally {
+        await file.close();
+      }
+    } finally {
+      await sftp.close();
+    }
   }
+
+  void dispose() {
+    _end();
+    _ssh?.close();
+  }
+}
+
+/// What a machine's link becomes out of sight with alerts on, so the phone's radio (and Tailscale's, which
+/// keeps pinging a peer that was just heard from) can sleep. Instead of herdr-core's whole event stream, with
+/// its heartbeat every 15 s, it hears `herdr-core events` through a filter that runs on the machine. A call
+/// still works: it opens a herdr-core session for itself over the same SSH login, closed soon after.
+class QuietLink extends HcLink {
+  QuietLink(this._watch, this._openCore, {super.ssh}) : super(StreamController<Uint8List>().stream, (_) {}, () {}) {
+    _ssh?.done.then((_) => _drop(null), onError: (e) => _drop('$e'));
+    done.then((_) {
+      _check?.cancel();
+      _idle?.cancel();
+      _stop?.call();
+      _side?.then((l) => l.retire()).ignore();
+    });
+  }
+
+  /// Passes on at once what an alert or a queued message waits for: the terminals, turns, labels, a status
+  /// whose state changed, terminals coming and going, and whatever it doesn't know. Titles, the foreground
+  /// program, the app's layout and a status that only says more of the same state wait for the next of those
+  /// (or for 40 of them), in order; sizes are dropped. One heartbeat in 16 passes, every 4 minutes, which
+  /// also ends this once nobody reads it. Plain sh, with no single quotes: it goes inside them.
+  static const filter = r'n=0 g=0 c=0 h= last= key=; nl=$(printf "\nx"); nl=${nl%x}; while IFS= read -r l; do case $l in '
+      r'*"\"method\":\"heartbeat\""*) n=$((n+1)); [ $((n%16)) = 0 ] || continue;; '
+      r'*"\"method\":\"missed\""*) g=$((g+1));; '
+      r'*"\"type\":\"size\"}}") continue;; '
+      r'*"\"type\":\"title\"}}"|*"\"type\":\"foreground\"}}"|*"\"type\":\"doc\"}}"|*"\"type\":\"status\"}}") '
+      r't=${l##*\"terminal\":\"}; t=${t%%\"*}; k=${l##*\"type\":\"}$t; hold=1; '
+      r'case $l in *"\"type\":\"status\"}}") '
+      r's=${l##*\"state\":\"}; s=${s%%\"*}; v=$t; '
+      r'while :; do case $v in *[!a-zA-Z0-9_]*) v=${v%%[!a-zA-Z0-9_]*}_${v#*[!a-zA-Z0-9_]};; *) break;; esac; done; '
+      r'eval "o=\${s${g}_$v-}"; [ "$o" = "$s" ] || { hold=; eval "s${g}_$v=\$s"; };; esac; '
+      r'if [ "$hold" ]; then '
+      r'if [ "$k" != "$key" ]; then h=$h$last c=$((c+1)); fi; last=$l$nl key=$k; '
+      r'[ $c -ge 40 ] || continue; printf %s "$h$last"; h= last= key= c=0; continue; fi;; '
+      r'esac; printf "%s\n" "$h$last$l"; h= last= key= c=0; done';
+
+  static const command = "sh -c '${HcLink._find}\"\$p\" events --json | { $filter; }'";
+
+  final Future<(Stream<Uint8List>, void Function())> Function() _watch;
+  final Future<HcLink> Function() _openCore;
+  void Function()? _stop;
+  Timer? _check, _idle;
+  Future<HcLink>? _side;
+  var _busy = 0;
+
+  @override
+  bool get quiet => true;
+
+  @override
+  Future<HcLink?> other() => _openCore();
+
+  @override
+  Future<Map> subscribe(void Function(Map notification) onNotification) async {
+    final first = Completer<Map>();
+    final (out, stop) = await _watch();
+    _stop = stop;
+    if (_done.isCompleted) stop();
+    out.cast<List<int>>().transform(const Utf8Decoder(allowMalformed: true)).transform(const LineSplitter()).listen((line) {
+      _heard();
+      final msg = jsonDecode(line) as Map;
+      first.isCompleted ? onNotification(msg) : first.complete(msg);
+    }, onDone: () => _drop(null), onError: (e) => _drop('$e'));
+    done.then((why) {
+      if (!first.isCompleted) first.completeError(HcError('unavailable', why ?? 'Connection lost'));
+    });
+    return first.future;
+  }
+
+  /// Nothing for two heartbeats: ask whether the connection still stands, and let go of it if not.
+  void _heard() {
+    _check?.cancel();
+    if (_done.isCompleted) return;
+    _check = Timer(const Duration(minutes: 9), () async {
+      try {
+        await _ssh?.ping().timeout(const Duration(seconds: 30));
+        _heard();
+      } catch (_) {
+        dispose();
+      }
+    });
+  }
+
+  @override
+  Future<dynamic> call(String method, [Map<String, dynamic> params = const {}]) async {
+    if (_done.isCompleted) throw HcError('unavailable', 'Not connected');
+    _idle?.cancel();
+    _busy++;
+    final opening = _side ??= _openCore();
+    try {
+      final side = await opening;
+      side.done.then((_) {
+        if (_side == opening) _side = null;
+      });
+      return await side.call(method, params);
+    } catch (_) {
+      // One that didn't open is no use to the next call.
+      opening.then((_) {}, onError: (_) {
+        if (_side == opening) _side = null;
+      });
+      rethrow;
+    } finally {
+      if (--_busy == 0 && !_done.isCompleted) {
+        _idle = Timer(const Duration(seconds: 10), () {
+          _side?.then((l) => l.retire()).ignore();
+          _side = null;
+        });
+      }
+    }
+  }
+
+  @override
+  void retire() => _drop(null);
 }

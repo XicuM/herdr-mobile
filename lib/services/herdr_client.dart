@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'package:material_color_utilities/material_color_utilities.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -11,6 +12,7 @@ import '../models/session.dart';
 import '../ui/widgets/agent_avatar.dart';
 import '../models/transcript.dart';
 import 'chat_feed.dart';
+import 'harness_models.dart';
 import 'hc.dart';
 import 'saved_chats.dart';
 
@@ -197,6 +199,12 @@ class _Conn {
   Object? attempt;
   Timer? retry;
 
+  /// The event stream listened to: what any other still says is old news ([HerdrClientService._listen]).
+  Object? feed;
+
+  /// Its link is being changed for the other kind ([HerdrClientService._retune]), or can't be made quiet.
+  bool retuning = false, noQuiet = false;
+
   /// Failed attempts in a row, which space the retries out.
   int fails = 0;
   bool connected = false;
@@ -304,6 +312,13 @@ class HerdrClientService extends ChangeNotifier {
   /// ([_sleepSoon]), so nothing dials in the background.
   bool _asleep = false;
   Timer? _sleep;
+
+  /// Out of sight for a while with alerts on, every link is a [QuietLink] until the app is back.
+  bool _quiet = false;
+
+  /// Only a phone has a battery and radio to spare; a desktop window can also be seen without being resumed.
+  @visibleForTesting
+  bool quietOutOfSight = Platform.isAndroid;
   bool _disposed = false;
   final _conns = <String, _Conn>{};
 
@@ -374,6 +389,7 @@ class HerdrClientService extends ChangeNotifier {
         SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle());
         _sleep?.cancel();
         _asleep = false;
+        setQuiet(false);
         _loadSystemSeed();
         for (final m in _machines) {
           // One still dialing is left to finish (it times out): another would race it.
@@ -394,7 +410,8 @@ class HerdrClientService extends ChangeNotifier {
   }
 
   /// Out of sight: without alerts, nothing needs the connections, so a minute later (time to come back from
-  /// a quick look elsewhere) they close, and [_sync] dials none until the app is back. With alerts, they stay.
+  /// a quick look elsewhere) they close, and [_sync] dials none until the app is back. With alerts, they stay,
+  /// but quiet ([setQuiet]).
   void _sleepSoon() {
     _stopDiscoveryTimer();
     for (final m in _machines) {
@@ -402,7 +419,8 @@ class HerdrClientService extends ChangeNotifier {
     }
     _sleep?.cancel();
     _sleep = Timer(const Duration(minutes: 1), () {
-      if (_alerts || _disposed) return;
+      if (_disposed) return;
+      if (_alerts) return setQuiet(quietOutOfSight);
       _asleep = true;
       for (final m in _machines) {
         if (parentOf(m) == null) _close(m);
@@ -410,6 +428,92 @@ class HerdrClientService extends ChangeNotifier {
       }
       notifyListeners();
     });
+  }
+
+  @visibleForTesting
+  void setQuiet(bool on) {
+    _quiet = on;
+    for (final m in _machines) {
+      if (!on) _conns[m]?.noQuiet = false;
+      _retune(m);
+    }
+  }
+
+  /// Changes [m]'s link for a quiet one out of sight, or for a full one back in it, over the same SSH login.
+  /// The new one starts with every terminal as it is then, so what happened during the change alerts too, and
+  /// nothing the old one still says is heard, so nothing alerts twice.
+  Future<void> _retune(String m) async {
+    final c = _conns[m];
+    if (c == null || c.retuning) return;
+    c.retuning = true;
+    try {
+      while (!_disposed && c.connected && c.link != null && c.link!.quiet != _quiet && !(_quiet && c.noQuiet)) {
+        final old = c.link!;
+        HcLink? next;
+        try {
+          final opening = old.other();
+          next = await opening.timeout(const Duration(seconds: 10), onTimeout: () {
+            opening.then((l) => l?.retire()).ignore();
+            throw TimeoutException('retune');
+          });
+          if (next == null) return;
+          final link = next;
+          final listening = c.link == old &&
+              await _listen(m, c, link, notifyNew: true, ready: () {
+                c.link = link;
+                link.done.then((why) => _dropped(m, c, link, why));
+              });
+          if (!listening) {
+            link.retire();
+            continue;
+          }
+          old.retire();
+          if (!link.quiet) {
+            await _discover(m);
+            await _fetchLayouts(m);
+          }
+        } catch (e) {
+          debugPrint('Could not make $m ${_quiet ? 'quiet' : 'full'}: $e');
+          if (c.link != old) continue;
+          next?.retire();
+          // A core whose events can't be followed so stays as it was; anything else dials again.
+          try {
+            if (old.quiet) rethrow;
+            c.noQuiet = true;
+            await _listen(m, c, old, notifyNew: true);
+          } catch (_) {
+            if (c.link != old) continue;
+            _close(m);
+            notifyListeners();
+          }
+          return;
+        }
+      }
+    } finally {
+      c.retuning = false;
+    }
+  }
+
+  /// Follows [link]'s events in place of any other of [m]'s, from its terminals as they are now; [ready] runs
+  /// just before those are shown. False when [m] was closed, or listened to elsewhere, meanwhile.
+  Future<bool> _listen(String m, _Conn c, HcLink link, {bool notifyNew = false, void Function()? ready}) async {
+    final feed = c.feed = Object();
+    List<Map>? early = [];
+    final first = await link.subscribe((n) {
+      if (c.feed != feed) return;
+      final waiting = early;
+      waiting == null ? _onNotification(m, n) : waiting.add(n);
+    }).timeout(const Duration(seconds: 15));
+    if (c.feed != feed || _disposed) return false;
+    ready?.call();
+    _reset(m, first['terminals'], notifyNew: notifyNew);
+    // What came with the terminals happened after them.
+    final waiting = early;
+    early = null;
+    for (final n in waiting) {
+      _onNotification(m, n);
+    }
+    return true;
   }
 
   /// Fails harmlessly off Android (e.g. in tests).
@@ -902,12 +1006,137 @@ class HerdrClientService extends ChangeNotifier {
   /// Forgets every chat and agent kept on the phone.
   /// Messages not sent yet stay: they're the person's, and kept nowhere else.
   Future<void> clearSaved() async {
+    _attachmentCache.clear();
+    _attachmentMissing.clear();
     final cleared = saved?.clear();
     for (final key in _sending.keys) {
       final slash = key.lastIndexOf('/');
       _keepPending(key.substring(0, slash), key.substring(slash + 1));
     }
     await cleared;
+  }
+
+  /// Small LRU-ish in-memory cache of decoded attachment bytes by `machine\0remotePath`.
+  final _attachmentCache = <String, Uint8List>{};
+  final _attachmentMissing = <String>{};
+  final _attachmentLoading = <String, Future<Uint8List?>>{};
+  static const _maxMemoryAttachments = 20;
+
+  static String _attachmentKey(String m, String remotePath) => '$m\u0000$remotePath';
+
+  /// Stores [bytes] for [remotePath] on [m] in memory and in [saved] on disk.
+  void cacheAttachment(String m, String remotePath, Uint8List bytes) {
+    final key = _attachmentKey(m, remotePath);
+    _attachmentMissing.remove(key);
+    _attachmentCache.remove(key);
+    _attachmentCache[key] = bytes;
+    while (_attachmentCache.length > _maxMemoryAttachments) {
+      _attachmentCache.remove(_attachmentCache.keys.first);
+    }
+    saved?.saveAttachment(m, remotePath, bytes);
+  }
+
+  /// Returns cached bytes for [remotePath] on [m] synchronously, or null when not cached.
+  /// For the local machine, reads the real file directly when it exists within [AttachedImage.maxBytes].
+  Uint8List? cachedAttachment(String m, String remotePath) {
+    final key = _attachmentKey(m, remotePath);
+    if (_attachmentCache[key] case final mem?) return mem;
+    if (saved?.attachment(m, remotePath) case final disk?) {
+      _attachmentCache[key] = disk;
+      while (_attachmentCache.length > _maxMemoryAttachments) {
+        _attachmentCache.remove(_attachmentCache.keys.first);
+      }
+      return disk;
+    }
+    if (m == 'local') {
+      final localPath = _resolveRemotePath(m, null, remotePath, forSftp: false);
+      try {
+        final f = File(localPath);
+        if (f.existsSync() && f.lengthSync() <= AttachedImage.maxBytes) {
+          final bytes = f.readAsBytesSync();
+          _attachmentCache[key] = bytes;
+          while (_attachmentCache.length > _maxMemoryAttachments) {
+            _attachmentCache.remove(_attachmentCache.keys.first);
+          }
+          return bytes;
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  /// Loads [remotePath] on [m] (from cache, local disk, SFTP, or `machine.exec` fallback) and caches it.
+  Future<Uint8List?> loadAttachment(String m, String paneId, String remotePath) {
+    final hit = cachedAttachment(m, remotePath);
+    if (hit != null) return Future.value(hit);
+    final key = _attachmentKey(m, remotePath);
+    if (_attachmentMissing.contains(key) || !isConnected(m)) return Future.value(null);
+    return _attachmentLoading.putIfAbsent(key, () async {
+      try {
+        final bytes = await _fetchAttachmentBytes(m, paneId, remotePath);
+        if (bytes != null) {
+          cacheAttachment(m, remotePath, bytes);
+          return bytes;
+        }
+        _attachmentMissing.add(key);
+        return null;
+      } catch (_) {
+        _attachmentMissing.add(key);
+        return null;
+      } finally {
+        _attachmentLoading.remove(key);
+      }
+    });
+  }
+
+  Future<Uint8List?> _fetchAttachmentBytes(String m, String paneId, String remotePath) async {
+    if (m == 'local') {
+      final f = File(_resolveRemotePath(m, paneId, remotePath, forSftp: false));
+      if (!await f.exists()) return null;
+      if (await f.length() > AttachedImage.maxBytes) return null;
+      return f.readAsBytes();
+    }
+    if (parentOf(m) == null) {
+      final link = linkOf(m);
+      if (link != null) {
+        final sftpPath = _resolveRemotePath(m, paneId, remotePath, forSftp: true);
+        final bytes = await link.readSftpBytes(sftpPath, maxBytes: AttachedImage.maxBytes);
+        if (bytes != null) return bytes;
+      }
+    }
+    final (routeLink, prefix) = _route(m);
+    if (routeLink == null) return null;
+    final on = prefix.isNotEmpty ? prefix.substring(0, prefix.length - 1) : null;
+    final resolved = _resolveRemotePath(m, paneId, remotePath, forSftp: false);
+    final sizeRes = await routeLink.call('machine.exec', {
+      'argv': ['sh', '-c', 'p="\$1"; case "\$p" in "~/"*) p="\$HOME/\${p#~/}";; esac; test -f "\$p" && wc -c < "\$p"', '_', resolved],
+      if (on != null) 'on': on,
+      'timeout': 15,
+    }) as Map;
+    if ((sizeRes['code'] as int? ?? -1) != 0) return null;
+    final size = int.tryParse(utf8.decode(base64.decode('${sizeRes['stdout'] ?? ''}'), allowMalformed: true).trim());
+    if (size == null || size <= 0 || size > AttachedImage.maxBytes) return null;
+    final builder = BytesBuilder(copy: false);
+    const chunkBytes = 512 * 1024;
+    for (var i = 0; builder.length < size; i++) {
+      final res = await routeLink.call('machine.exec', {
+        'argv': [
+          'sh',
+          '-c',
+          'p="\$1"; case "\$p" in "~/"*) p="\$HOME/\${p#~/}";; esac; dd if="\$p" bs=$chunkBytes skip=$i count=1 2>/dev/null',
+          '_',
+          resolved,
+        ],
+        if (on != null) 'on': on,
+        'timeout': 30,
+      }) as Map;
+      if ((res['code'] as int? ?? -1) != 0) return null;
+      final chunk = base64.decode('${res['stdout'] ?? ''}');
+      if (chunk.isEmpty) break;
+      if (builder.length + chunk.length > AttachedImage.maxBytes) return null;
+      builder.add(chunk);
+    }
+    return builder.isEmpty ? null : builder.takeBytes();
   }
 
   /// Keeps on the phone what [paneId]'s agent hasn't taken yet, so closing the app doesn't lose it.
@@ -1030,6 +1259,75 @@ class HerdrClientService extends ChangeNotifier {
 
   @visibleForTesting
   Future<void> Function(String text)? chatSend;
+
+  final _modelsCache = <String, ({DateTime at, List<ModelChoice> models})>{};
+  final _pickedModels = <String, ({String label, String? baseline})>{};
+  static const _modelsTtl = Duration(minutes: 10);
+
+  /// Cached model choices for [harness] on [m], or static choices if defined.
+  List<ModelChoice>? cachedModels(String m, String harness) {
+    final norm = HarnessModels.normalize(harness);
+    final entry = _modelsCache['$m/$norm'];
+    if (entry != null && DateTime.now().difference(entry.at) < _modelsTtl) {
+      return entry.models;
+    }
+    final statics = HarnessModels.staticChoices(harness);
+    return statics.isEmpty ? null : statics;
+  }
+
+  /// Fetches available model choices for [harness] on [m].
+  Future<List<ModelChoice>> fetchModels(String m, String harness, {bool force = false}) async {
+    final norm = HarnessModels.normalize(harness);
+    final key = '$m/$norm';
+    final entry = _modelsCache[key];
+    if (!force && entry != null && DateTime.now().difference(entry.at) < _modelsTtl) {
+      return entry.models;
+    }
+    final models = await HarnessModels.fetch(
+      harness,
+      chatExec ?? (argv) => _exec(m, argv, timeout: 15),
+    );
+    _modelsCache[key] = (at: DateTime.now(), models: models);
+    notifyListeners();
+    return models;
+  }
+
+  /// Display label for the active model of [paneId] on [m], preferring an optimistic pick until
+  /// [transcriptModel] changes past the baseline recorded when it was picked.
+  String? activeModelFor(String m, String paneId, String harness, String? transcriptModel) {
+    final key = '$m/$paneId';
+    final known = cachedModels(m, harness) ?? const <ModelChoice>[];
+    final picked = _pickedModels[key];
+    if (picked != null) {
+      if (transcriptModel == picked.baseline) {
+        return HarnessModels.formatModelName(picked.label, known: known);
+      }
+      if (transcriptModel != null) {
+        _pickedModels.remove(key);
+      }
+    }
+    if (transcriptModel == null || transcriptModel.trim().isEmpty) return null;
+    final formatted = HarnessModels.formatModelName(transcriptModel, known: known);
+    return formatted.isEmpty ? null : formatted;
+  }
+
+  /// Sends the harness's switch command for [choice] to [paneId] on [m].
+  /// Returns null on success, else an error message.
+  Future<String?> switchModel(
+    String m,
+    String paneId,
+    String harness,
+    ModelChoice choice, {
+    String? transcriptModel,
+  }) async {
+    final cmd = HarnessModels.configFor(harness).switchCommand(choice.id);
+    final error = await sendChat(m, paneId, cmd);
+    if (error == null) {
+      _pickedModels['$m/$paneId'] = (label: choice.label, baseline: transcriptModel);
+      notifyListeners();
+    }
+    return error;
+  }
 
   /// Whether the agent in [paneId] on [machine] (or the active machine) is pinned: its `herdr.pinned`
   /// label, so every Herdr client shows it first.
@@ -1290,18 +1588,17 @@ class HerdrClientService extends ChangeNotifier {
       c.approve = null;
       if (c.attempt != attempt) return link.dispose(); // closed or redialed meanwhile
       c.link = link;
-      final first = await link.subscribe((n) => _onNotification(m, n));
-      if (c.attempt != attempt) return; // closed meanwhile: _close disposed it
-      c
+      final listening = await _listen(m, c, link, ready: () => c
         ..dialing = false
         ..connected = true
         ..failure = null
-        ..fails = 0;
-      _reset(m, first['terminals']);
+        ..fails = 0);
+      if (!listening) return; // closed meanwhile: _close disposed it
       final dropped = link;
       link.done.then((why) => _dropped(m, c, dropped, why));
       await _discover(m);
       await _fetchLayouts(m);
+      if (_quiet) return _retune(m).ignore(); // dialed again out of sight
       await _fetchUsage(m);
     } catch (e) {
       link?.dispose();
@@ -1371,6 +1668,7 @@ class HerdrClientService extends ChangeNotifier {
     c.fails = 0;
     c.dialing = false;
     c.attempt = null;
+    c.feed = null;
     final link = c.link;
     c.link = null;
     link?.dispose();
@@ -1379,6 +1677,9 @@ class HerdrClientService extends ChangeNotifier {
 
   /// The link that reaches [m]'s terminals now, and [pane]'s address through it, for a terminal stream.
   HcLink? linkOf(String m) => _route(m).$1;
+
+  /// [linkOf], but null while it's quiet, which carries no terminal: back in sight it's full in a moment.
+  HcLink? terminalLinkOf(String m) => switch (linkOf(m)) { final l? when !l.quiet => l, _ => null };
   String addressOf(String m, String pane) => '${_route(m).$2}$pane';
 
   /// [m]'s root link and the address prefix of its terminals as seen through it (`rohan/` for a machine
@@ -1395,7 +1696,7 @@ class HerdrClientService extends ChangeNotifier {
   }
 
   /// Replaces every terminal of [root] and the machines its core reaches.
-  void _reset(String root, List terminals) {
+  void _reset(String root, List terminals, {bool notifyNew = false}) {
     for (final m in [root, ..._machines.where((x) => parentOf(x) == root)]) {
       _conns.putIfAbsent(m, _Conn.new).terminals.clear();
     }
@@ -1411,7 +1712,7 @@ class HerdrClientService extends ChangeNotifier {
       saved?.keepOnly(m, live);
     }
     for (final m in [root, ..._machines.where((x) => parentOf(x) == root)]) {
-      _syncDeliveries(m, notifyNew: false);
+      _syncDeliveries(m, notifyNew: notifyNew);
       _rebuild(m);
     }
   }
@@ -2838,7 +3139,9 @@ done''';
       'name': AttachedImage.safeName(file.name),
       'data': base64Encode(file.bytes),
     });
-    return res is Map ? res['path'] as String? : null;
+    final path = res is Map ? res['path'] as String? : null;
+    if (path != null) cacheAttachment(machine, path, file.bytes);
+    return path;
   }
 
   /// Closes a tab and ends its terminals; one of the phone's own ([termTab]), or any without the Herdr app,

@@ -1150,4 +1150,99 @@ void main() {
       );
     });
   });
+
+  group('extractMessageAttachments', () {
+    test('extracts @-paths, quoted paths, home paths, @[label], and Codex herdr-core paths', () {
+      final abs = extractMessageAttachments('Check this @/tmp/shot.png please');
+      expect(abs.text, 'Check this please');
+      expect(abs.attachments, [const ChatAttachment(name: 'shot.png', path: '/tmp/shot.png')]);
+
+      final quoted = extractMessageAttachments('@"/tmp/my shot.png" look');
+      expect(quoted.text, 'look');
+      expect(quoted.attachments, [const ChatAttachment(name: 'my shot.png', path: '/tmp/my shot.png')]);
+
+      final home = extractMessageAttachments('See @~/docs/notes.txt');
+      expect(home.text, 'See');
+      expect(home.attachments, [const ChatAttachment(name: 'notes.txt', path: '~/docs/notes.txt')]);
+
+      final agy = extractMessageAttachments(
+        'We can abstract the @ on the chat view @[image.png]',
+        extra: const [ChatAttachment(name: 'image.png', path: '/home/u/.local/state/herdr-core/default/files/t71/image.png')],
+      );
+      expect(agy.text, 'We can abstract the @ on the chat view');
+      expect(agy.attachments, [
+        const ChatAttachment(name: 'image.png', path: '/home/u/.local/state/herdr-core/default/files/t71/image.png'),
+      ]);
+
+      final codex = extractMessageAttachments(
+        'Look /home/u/.local/state/herdr-core/default/files/t1/shot.png "/home/u/.local/state/herdr-core/default/files/t1/my doc.pdf"',
+      );
+      expect(codex.text, 'Look');
+      expect(codex.attachments, [
+        const ChatAttachment(name: 'shot.png', path: '/home/u/.local/state/herdr-core/default/files/t1/shot.png'),
+        const ChatAttachment(name: 'my doc.pdf', path: '/home/u/.local/state/herdr-core/default/files/t1/my doc.pdf'),
+      ]);
+    });
+
+    test('leaves emails, relative @-paths, and multiline text intact', () {
+      final email = extractMessageAttachments('Email me at user@example.com or check @lib/main.dart');
+      expect(email.text, 'Email me at user@example.com or check @lib/main.dart');
+      expect(email.attachments, isEmpty);
+
+      final only = extractMessageAttachments('@/f/shot.png @/f/notes.txt');
+      expect(only.text, '');
+      expect(only.attachments.map((a) => a.name), ['shot.png', 'notes.txt']);
+
+      final multi = extractMessageAttachments('Line one\nLine two @/f/shot.png\nLine three');
+      expect(multi.text, 'Line one\nLine two\nLine three');
+      expect(multi.attachments, [const ChatAttachment(name: 'shot.png', path: '/f/shot.png')]);
+    });
+  });
+
+  test('parseAgyTranscript extracts ADDITIONAL_METADATA file attachments', () {
+    final items = parseAgyTranscript([
+      jsonEncode({
+        'step_index': 0,
+        'type': 'USER_INPUT',
+        'content': '<USER_REQUEST>\nLook at this @[image.png]\n</USER_REQUEST>\n'
+            '<ADDITIONAL_METADATA>\n'
+            '@[image.png] is a [File]:\n'
+            '/home/u/.local/state/herdr-core/default/files/t71/image.png\n'
+            '</ADDITIONAL_METADATA>',
+      }),
+    ]);
+    final msg = items.single as ChatMessage;
+    expect(msg.mine, isTrue);
+    expect(msg.attachments, [
+      const ChatAttachment(name: 'image.png', path: '/home/u/.local/state/herdr-core/default/files/t71/image.png'),
+    ]);
+  });
+
+  test('ChatFeed settles pending @/path message against Antigravity @[name] transcript entry', () async {
+    var poll = 0;
+    final feed = ChatFeed(
+      pid: () => 42,
+      format: TranscriptFormat.antigravity,
+      exec: (_) async {
+        poll++;
+        if (poll == 1) return (code: 0, out: 'chat s1 1 0 sum reset\n', err: '', truncated: false);
+        final line = jsonEncode({
+          'step_index': 0,
+          'type': 'USER_INPUT',
+          'content': '<USER_REQUEST>\nFix this @[image.png]\n</USER_REQUEST>\n'
+              '<ADDITIONAL_METADATA>\n'
+              '@[image.png] is a [File]:\n'
+              '/home/u/.local/state/herdr-core/default/files/t71/image.png\n'
+              '</ADDITIONAL_METADATA>',
+        });
+        return (code: 0, out: 'chat s1 1 1 sum2 reset\n$line\n', err: '', truncated: false);
+      },
+    );
+    await feed.poll();
+    feed.sending('Fix this @/home/u/.local/state/herdr-core/default/files/t71/image.png');
+    expect(feed.pending, hasLength(1));
+    await feed.poll();
+    expect(feed.pending, isEmpty);
+    feed.dispose();
+  });
 }
