@@ -7,7 +7,7 @@ const changelog = <(String, List<String>)>[
     [
       'Codex agents open as a chat too.',
       'When an agent asks you a question, answer it in the chat instead of in its terminal.',
-      'Agents can send files to your phone, with tools/herdr-send on their computer: open, install or share them from the chat.',
+      'Agents can send files to your phone: turn it on when the app offers it, or on the page of a machine, then ask for one. Open, install or share it from the chat.',
       'See and change the agent\'s model from the message box.',
       'Images and files you sent show in your messages in the chat, and open with a tap.',
       'An agent\'s to-do list shows in the chat as a checklist.',

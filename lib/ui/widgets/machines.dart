@@ -256,6 +256,7 @@ class _MachineDialogState extends State<_MachineDialog> {
   void initState() {
     super.initState();
     if (m == null) client.discoverMachines();
+    if (m != null && client.isConnected(m!)) client.checkFileSkill(m!);
   }
 
   @override
@@ -263,6 +264,12 @@ class _MachineDialogState extends State<_MachineDialog> {
     target.dispose();
     name.dispose();
     super.dispose();
+  }
+
+  Future<void> _setFileSkill(bool on) async {
+    setState(() => busy = true);
+    await client.setFileSkill(m!, on);
+    if (mounted) setState(() => busy = false);
   }
 
   void _copy(String text) {
@@ -436,6 +443,18 @@ class _MachineDialogState extends State<_MachineDialog> {
                         style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
                   ),
                 ],
+                if (m != null)
+                  if (client.fileSkillOn(m) case final on?) ...[
+                    const SizedBox(height: 8),
+                    SwitchListTile(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                      title: const Text('Agents can send files here'),
+                      subtitle: const Text('Adds a skill to its agents that tells them how. '
+                          'Those already running may need a new session.'),
+                      value: on,
+                      onChanged: busy ? null : _setFileSkill,
+                    ),
+                  ],
                 if (m != null && (client.errorOf(m)?.contains('host key') ?? false))
                   TextButton.icon(
                     onPressed: () => client.forgetHostKey(m),

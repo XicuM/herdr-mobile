@@ -1,0 +1,140 @@
+// The skill that tells agents how to send files: its script in a real sh, over a home folder of its own.
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:herdr_mobile/changelog.dart';
+import 'package:herdr_mobile/services/file_skill.dart';
+import 'package:herdr_mobile/services/hc.dart';
+import 'package:herdr_mobile/services/herdr_client.dart';
+import 'package:herdr_mobile/ui/screens/agents_home_screen.dart';
+import 'package:herdr_mobile/ui/widgets/machines.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// A herdr-core with one agent, whose skill is [on], or can't be changed when [fails].
+class _Core extends HcLink {
+  _Core() : super(const Stream.empty(), (_) {}, () {});
+  var on = false, fails = false;
+
+  @override
+  Future<Map> subscribe(void Function(Map notification) onNotification) async => {
+        'seq': 1,
+        'terminals': [
+          {'address': 't1', 'state': 'live', 'cwd': '/p', 'status': {'app': 'claude-code', 'state': 'idle'}},
+        ],
+      };
+
+  @override
+  Future<dynamic> call(String method, [Map<String, dynamic> params = const {}]) async {
+    if (method == 'machine.list') return {'machines': []};
+    if (method == 'doc.get') return {'version': 0, 'value': null};
+    final argv = params['argv'] as List?;
+    if (argv == null || !argv.contains('herdr-mobile-skill')) throw HcError('not_found', method);
+    if (argv[4] != 'check' && !fails) on = argv[4] == 'on';
+    return {
+      'code': fails ? 1 : 0,
+      'stdout': base64.encode(utf8.encode(on ? 'on\n' : 'off\n')),
+      'stderr': base64.encode(utf8.encode(fails ? 'read-only' : '')),
+    };
+  }
+}
+
+void main() {
+  group('the script', () {
+    late Directory home;
+    setUp(() => home = Directory.systemTemp.createTempSync('skill home'));
+    tearDown(() => home.deleteSync(recursive: true));
+
+    String run(String action, {int code = 0}) {
+      final [sh, ...args] = FileSkill.argv(action);
+      final r = Process.runSync(sh, args, environment: {'HOME': home.path});
+      expect(r.exitCode, code, reason: '${r.stderr}');
+      return '${r.stdout}'.trim();
+    }
+
+    File at(String dir) => File('${home.path}/$dir/herdr-mobile/SKILL.md');
+
+    test('installs it whole for the agents there, and removes it', () {
+      Directory('${home.path}/.claude').createSync();
+      expect(run('check'), 'off');
+      expect(at('.agents/skills').existsSync(), isFalse, reason: 'checking installs nothing');
+      expect(run('on'), 'on');
+      expect(at('.agents/skills').readAsStringSync(), FileSkill.text);
+      expect(at('.claude/skills').readAsStringSync(), FileSkill.text);
+      expect(Directory('${home.path}/.gemini').existsSync(), isFalse);
+      expect(run('check'), 'on');
+      expect(run('off'), 'off');
+      expect(at('.claude/skills').parent.existsSync(), isFalse);
+      expect(at('.claude/skills').parent.parent.existsSync(), isTrue);
+    });
+
+    test('a check updates an older copy, keeps a newer one, and adds an agent installed since', () {
+      run('on');
+      final file = at('.agents/skills');
+      file.writeAsStringSync('<!-- herdr-mobile skill v0 -->\nold');
+      Directory('${home.path}/.gemini').createSync();
+      expect(run('check'), 'on');
+      expect(file.readAsStringSync(), FileSkill.text);
+      expect(at('.gemini/config/skills').existsSync(), isTrue);
+      const newer = '<!-- herdr-mobile skill v999 -->\nnew';
+      file.writeAsStringSync(newer);
+      run('check');
+      expect(file.readAsStringSync(), newer);
+    });
+
+    test("someone else's skill of that name is left alone", () {
+      final file = at('.agents/skills')..createSync(recursive: true);
+      file.writeAsStringSync('mine');
+      expect(run('on'), 'off');
+      expect(run('off'), 'off');
+      expect(file.readAsStringSync(), 'mine');
+    });
+
+    test('says when it cannot write', () {
+      File('${home.path}/.agents').createSync();
+      expect(run('on', code: 1), 'off');
+    });
+  });
+
+  testWidgets('offered once on the home screen, and switched on the page of its machine', (tester) async {
+    SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+    const m = 'me@box';
+    final core = _Core();
+    final errors = <String>[];
+    final client = HerdrClientService()
+      ..onError = errors.add
+      ..load(await SharedPreferences.getInstance())
+      ..setMachines([m], [], [])
+      ..configure(m, connect: false);
+    await client.connectForTesting(m, core);
+    await client.checkFileSkill(m);
+    expect(client.fileSkillOn(m), isFalse);
+
+    await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: client)));
+    await tester.pump();
+    expect(find.text('Get files from your agents'), findsOneWidget);
+    core.fails = true;
+    await tester.tap(find.text('Turn on'));
+    await tester.pump();
+    expect(errors.single, contains('read-only'));
+    expect(find.text('Get files from your agents'), findsOneWidget, reason: 'still to be answered');
+    core.fails = false;
+    await tester.tap(find.text('Turn on'));
+    await tester.pump();
+    await tester.pump();
+    expect(core.on, isTrue);
+    expect(find.text('Get files from your agents'), findsNothing);
+
+    showMachinePage(tester.element(find.byType(AgentsHomeScreen)), client, m);
+    await tester.pump(const Duration(seconds: 1));
+    expect(tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value, isTrue);
+    await tester.ensureVisible(find.byType(SwitchListTile));
+    await tester.tap(find.byType(SwitchListTile));
+    await tester.pump(const Duration(seconds: 1));
+    expect(core.on, isFalse);
+    expect(client.fileSkillOffer, isNull, reason: 'turned off, not asked about again');
+    await tester.pumpWidget(const SizedBox());
+    client.dispose();
+  });
+}

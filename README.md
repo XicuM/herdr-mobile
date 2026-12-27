@@ -68,6 +68,9 @@
    (Tailscale MagicDNS) or `me@100.x.y.z`, with `:port` if SSH isn't on 22.
 5. Tap **Copy login command** and run it once on that computer: it adds the phone's key to
    `~/.ssh/authorized_keys`. With [Tailscale SSH](https://tailscale.com/kb/1193/tailscale-ssh) on, skip this.
+6. To get files from your agents, tap **Turn on** when the app offers it, or switch on **Agents can send files
+   here** on the machine's page (tap its name in **☰**). It adds a small skill to the agents there, so you can ask
+   any of them to "send it to my phone".
 
 Machines that computer's herdr-core reaches (`hc machine ls`) show up under it by themselves. To add one only
 that computer can reach, pick it under **Connect from** when adding.

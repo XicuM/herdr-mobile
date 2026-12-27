@@ -12,6 +12,7 @@ import '../models/session.dart';
 import '../ui/widgets/agent_avatar.dart';
 import '../models/transcript.dart';
 import 'chat_feed.dart';
+import 'file_skill.dart';
 import 'harness_models.dart';
 import 'hc.dart';
 import 'saved_chats.dart';
@@ -1605,6 +1606,7 @@ class HerdrClientService extends ChangeNotifier {
       await _discover(m);
       await _fetchLayouts(m);
       if (_quiet) return _retune(m).ignore(); // dialed again out of sight
+      checkFileSkill(m).ignore();
       await _fetchUsage(m);
     } catch (e) {
       link?.dispose();
@@ -2146,6 +2148,56 @@ done''';
     return null;
   }
 
+  final _fileSkill = <String, bool>{};
+
+  /// Whether [m]'s agents have been told how to send files here ([FileSkill]); null while that isn't known.
+  bool? fileSkillOn(String m) => isConnected(m) ? _fileSkill[m] : null;
+
+  /// A machine to offer it for, once each: one this phone dials, whose agents don't have it.
+  String? get fileSkillOffer => _machines
+      .where((m) => m != 'local' && parentOf(m) == null && fileSkillOn(m) == false && !_fileSkillAsked.contains(m))
+      .firstOrNull;
+
+  Set<String> get _fileSkillAsked => {...?_prefs?.getStringList('file_skill_asked')};
+
+  /// Answered or not wanted: [fileSkillOffer] doesn't bring [m] up again. Its page still has the switch.
+  void dismissFileSkillOffer(String m) {
+    _prefs?.setStringList('file_skill_asked', [..._fileSkillAsked.difference({m}), m]);
+    notifyListeners();
+  }
+
+  /// Asks [m] whether it has it, which also updates an older one there.
+  Future<void> checkFileSkill(String m) async {
+    try {
+      await _runFileSkill(m, 'check');
+    } catch (e) {
+      debugPrint('Checking the file skill on $m failed: $e');
+    }
+  }
+
+  /// Installs or removes it on [m]; a failure goes to [onError].
+  Future<void> setFileSkill(String m, bool on) async {
+    try {
+      await _runFileSkill(m, on ? 'on' : 'off');
+      dismissFileSkillOffer(m);
+    } catch (e) {
+      onError?.call("Could not ${on ? 'let agents on ${nameOf(m)} send files' : 'turn it off on ${nameOf(m)}'}: ${_parseError(e)}");
+    }
+  }
+
+  Future<void> _runFileSkill(String m, String action) async {
+    final r = await _exec(m, FileSkill.argv(action), timeout: 20);
+    if (_disposed) return;
+    final state = r.out.trim();
+    if (state == 'on' || state == 'off') {
+      _fileSkill[m] = state == 'on';
+      notifyListeners();
+    }
+    if (r.code != 0 || (action != 'check' && state != action)) {
+      throw r.err.trim().isEmpty ? 'its skills folders could not be changed' : r.err.trim();
+    }
+  }
+
   /// Runs the herdr-usage program on [m], where its install.sh puts it if it's not on the PATH.
   static const _herdrUsage =
       r'p=$(command -v herdr-usage) || p=$HOME/.local/bin/herdr-usage; [ -x "$p" ] || exit 127; exec "$p" "$@"';
@@ -2363,6 +2415,7 @@ done''';
       _close(m);
       _conns.remove(m);
       _dropPending(m);
+      _fileSkill.remove(m);
       saved?.deleteMachine(m);
     }
     _machines = _machines.where((x) => !gone.contains(x)).toList();
