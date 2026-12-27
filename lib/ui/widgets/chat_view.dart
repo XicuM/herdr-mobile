@@ -834,8 +834,9 @@ class _CodeBlock extends MarkdownElementBuilder {
 
 /// Copies [text], turning into a tick for a moment.
 class _Copy extends StatefulWidget {
-  const _Copy(this.text);
+  const _Copy(this.text, {this.tooltip = 'Copy'});
   final String text;
+  final String tooltip;
 
   @override
   State<_Copy> createState() => _CopyState();
@@ -852,7 +853,7 @@ class _CopyState extends State<_Copy> {
 
   @override
   Widget build(BuildContext context) => IconButton(
-        tooltip: 'Copy',
+        tooltip: widget.tooltip,
         iconSize: 20,
         icon: Icon(_done == null ? Icons.content_copy : Icons.check),
         onPressed: () {
@@ -1021,10 +1022,21 @@ class _CommandState extends State<_Command> with AutomaticKeepAliveClientMixin {
                       const Text('No output')
                     else
                       _Long(c.output!.trimRight(), style: mono.copyWith(color: c.failed ? scheme.error : null)),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: _Copy([shell ? c.summary : '${c.name} ${c.summary}', c.output ?? ''].join('\n').trim()),
-                    ),
+                    const SizedBox(height: 4),
+                    Row(children: [
+                      TextButton.icon(
+                        onPressed: () => setState(() {
+                          _open = false;
+                          updateKeepAlive();
+                        }),
+                        icon: const Icon(Icons.expand_less, size: 20),
+                        label: const Text('Collapse'),
+                      ),
+                      const Spacer(),
+                      if (c.done && c.output!.trim().isNotEmpty)
+                        _Copy(c.output!.trimRight(), tooltip: 'Copy output'),
+                      _Copy(shell ? c.summary : '${c.name} ${c.summary}'.trim(), tooltip: 'Copy command'),
+                    ]),
                   ],
                 ),
               ),
