@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:xterm/core.dart';
 import 'package:xterm/src/ui/infinite_scroll_view.dart';
@@ -12,6 +13,7 @@ class TerminalScrollGestureHandler extends StatefulWidget {
     required this.terminal,
     required this.getCellOffset,
     required this.getLineHeight,
+    required this.getCellWidth,
     this.simulateScroll = true,
     required this.child,
   });
@@ -23,6 +25,9 @@ class TerminalScrollGestureHandler extends StatefulWidget {
 
   /// Returns the pixel height of lines in the terminal.
   final double Function() getLineHeight;
+
+  /// Returns the pixel width of a cell in the terminal.
+  final double Function() getCellWidth;
 
   /// Whether to simulate scroll events in the terminal when the application
   /// doesn't declare it supports mouse wheel events. true by default as it
@@ -49,6 +54,14 @@ class _TerminalScrollGestureHandlerState
   /// This variable tracks the last offset where the scroll gesture started.
   /// Used to calculate the cell offset of the terminal mouse event.
   var lastPointerPosition = Offset.zero;
+
+  /// How far a sideways drag has gone past the last tick sent for it.
+  var _dx = 0.0;
+
+  /// The fingers down, and whether this gesture has had two: a pinch never
+  /// scrolls sideways, not even with the finger left after it.
+  final _pointers = <int>{};
+  var _multiTouch = false;
 
   @override
   void initState() {
@@ -111,6 +124,32 @@ class _TerminalScrollGestureHandlerState
     lastLineOffset = currentLineOffset;
   }
 
+  /// A sideways drag is a wheel tick per cell, for programs that scroll wide
+  /// content sideways (Claude Code's tables and code blocks). They go to the
+  /// cell the drag started on, so that what's under the finger scrolls. Those
+  /// that don't take the mouse get nothing: arrow keys would move their cursor.
+  void _onHorizontalDrag(DragUpdateDetails details) {
+    if (_multiTouch) return;
+    _dx += details.delta.dx;
+    final width = widget.getCellWidth();
+    final ticks = _dx ~/ width;
+    if (ticks == 0) return;
+    _dx -= ticks * width;
+    final position = widget.getCellOffset(lastPointerPosition);
+    for (var i = 0; i < ticks.abs(); i++) {
+      widget.terminal.mouseInput(
+        // The content follows the finger: dragging left shows what's right.
+        ticks < 0
+            ? TerminalMouseButton.wheelRight
+            : TerminalMouseButton.wheelLeft,
+        TerminalMouseButtonState.down,
+        position,
+      );
+    }
+  }
+
+  void _onPointerGone(PointerEvent event) => _pointers.remove(event.pointer);
+
   @override
   Widget build(BuildContext context) {
     if (!isAltBuffer) {
@@ -123,10 +162,24 @@ class _TerminalScrollGestureHandlerState
       },
       onPointerDown: (event) {
         lastPointerPosition = event.localPosition;
+        _pointers.add(event.pointer);
+        _multiTouch = _pointers.length > 1;
       },
-      child: InfiniteScrollView(
-        onScroll: _onScroll,
-        child: widget.child,
+      onPointerUp: _onPointerGone,
+      onPointerCancel: _onPointerGone,
+      child: GestureDetector(
+        // A mouse's drag selects text.
+        supportedDevices: const {
+          PointerDeviceKind.touch,
+          PointerDeviceKind.stylus,
+        },
+        excludeFromSemantics: true,
+        onHorizontalDragStart: (_) => _dx = 0,
+        onHorizontalDragUpdate: _onHorizontalDrag,
+        child: InfiniteScrollView(
+          onScroll: _onScroll,
+          child: widget.child,
+        ),
       ),
     );
   }

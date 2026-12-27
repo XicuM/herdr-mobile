@@ -246,6 +246,7 @@ class TerminalViewState extends State<TerminalView> {
       simulateScroll: widget.simulateScroll,
       getCellOffset: (offset) => renderTerminal.getCellOffset(offset),
       getLineHeight: () => renderTerminal.lineHeight,
+      getCellWidth: () => renderTerminal.cellSize.width,
       child: child,
     );
 

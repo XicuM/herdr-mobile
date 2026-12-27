@@ -1784,11 +1784,12 @@ class _TerminalScreenState extends State<TerminalScreen> {
   }
 
   /// xterm scrolls a one-finger drag itself: its scrollback, or for a full-screen program that takes the
-  /// mouse, wheel ticks. This only notes that the press became a drag, so it isn't a tap. A press held
-  /// still past the long-press timeout is text selection instead, and so is any mouse drag.
+  /// mouse, wheel ticks, sideways too (Claude Code's wide tables). This only notes that the press became a
+  /// drag, so it isn't a tap. A press held still past the long-press timeout is text selection instead, and
+  /// so is any mouse drag.
   void _scroll(PointerMoveEvent e) {
     if (e.kind == PointerDeviceKind.mouse || _dragging) return;
-    if (e.timeStamp - _downTime >= kLongPressTimeout || (e.position.dy - _downAt.dy).abs() < kTouchSlop) return;
+    if (e.timeStamp - _downTime >= kLongPressTimeout || (e.position - _downAt).distance < kTouchSlop) return;
     _dragging = true;
   }
 
