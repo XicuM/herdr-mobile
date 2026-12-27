@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
@@ -13,6 +14,9 @@ const _mono = 'MesloLGS Nerd Font Mono';
 class ChatView extends StatefulWidget {
   final ChatFeed feed;
   final String? status;
+
+  /// Why what's shown may be old, while the agent's terminal is out of reach.
+  final String? offline;
   final Color background;
   final void Function(String url) onOpenUrl;
   final VoidCallback onTerminal;
@@ -22,6 +26,7 @@ class ChatView extends StatefulWidget {
     super.key,
     required this.feed,
     required this.status,
+    this.offline,
     required this.background,
     required this.onOpenUrl,
     required this.onTerminal,
@@ -116,7 +121,9 @@ class _ChatViewState extends State<ChatView> {
     final count = foot.length + items.length + 1;
     return Column(
       children: [
-        if (feed.stale)
+        if (widget.offline case final why?)
+          _Banner(icon: Icons.wifi_off, text: why, onTerminal: widget.onTerminal)
+        else if (feed.stale)
           _Banner(icon: Icons.sync_problem, text: 'Not updating: what you see may be behind.', onTerminal: widget.onTerminal),
         Expanded(
           child: Stack(
@@ -501,7 +508,7 @@ class _CommandState extends State<_Command> with AutomaticKeepAliveClientMixin {
 
   /// One of its arguments; an edit's old and new text as a diff's removed and added lines.
   List<Widget> _field(BuildContext context, String key, Object? value, TextStyle mono) {
-    final text = value is String ? value : '$value';
+    final text = value is String ? value : const JsonEncoder.withIndent('  ').convert(value);
     final dark = Theme.of(context).brightness == Brightness.dark;
     final (mark, color) = switch (key) {
       'old_string' => ('- ', dark ? const Color(0xFFF38BA8) : const Color(0xFFB3261E)),

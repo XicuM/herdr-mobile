@@ -230,4 +230,32 @@ void main() {
     expect(find.textContaining('Line 44', findRichText: true), findsWidgets);
     await close(tester);
   });
+
+  testWidgets('A lost connection shows over the chat', (tester) async {
+    await open(tester);
+    client.setConnectedForTesting(m, false);
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('Reconnecting…'), findsWidgets);
+    expect(find.descendant(of: find.byType(ChatView), matching: find.text('Reconnecting…')), findsOneWidget);
+    expect(find.text('Run the tests'), findsOneWidget); // what was read stays
+    await close(tester);
+  });
+
+  testWidgets('A message that failed is still there after a look at the terminal', (tester) async {
+    await open(tester);
+    client.chatSend = (_) async => throw HcError('blocked', 'blocked');
+    await tester.enterText(find.byType(TextField), 'keep me');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Show terminal'));
+    await tester.pump();
+    expect(find.text('keep me'), findsNothing);
+    await tester.tap(find.byTooltip('Show as chat'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('keep me'), findsOneWidget);
+    expect(find.text('Send again'), findsOneWidget);
+    await close(tester);
+  });
 }

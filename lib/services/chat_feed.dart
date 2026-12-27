@@ -29,7 +29,7 @@ class PendingMessage {
 /// lines sent, and a checksum of the last line already here, so a transcript that was rewritten, or a read cut
 /// short, is read again whole rather than shown wrong.
 class ChatFeed extends ChangeNotifier {
-  ChatFeed({required this.pid, required this.exec});
+  ChatFeed({required this.pid, required this.exec, List<PendingMessage>? pending}) : pending = pending ?? [];
 
   final int? Function() pid;
   final Future<ExecResult> Function(List<String> argv) exec;
@@ -42,7 +42,9 @@ class ChatFeed extends ChangeNotifier {
   /// Why there's no chat, while [state] is unavailable.
   String reason = '';
   List<ChatItem> items = const [];
-  final pending = <PendingMessage>[];
+
+  /// Sent and not in the transcript yet. The caller's list outlives this, so leaving the chat loses none.
+  final List<PendingMessage> pending;
 
   /// The last reads failed: what's shown may be behind.
   bool stale = false;

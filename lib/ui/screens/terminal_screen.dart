@@ -558,7 +558,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     }
 
     if (key != LogicalKeyboardKey.audioVolumeUp && key != LogicalKeyboardKey.audioVolumeDown) return false;
-    if (_chat && client.volumeKeys == VolumeKeys.arrows) return false; // they'd type into the covered terminal
+    if (_chat) return false; // they'd type into the covered terminal, or zoom it
     if (client.volumeKeys == VolumeKeys.volume || !Platform.isAndroid) return false;
     if (event is! KeyUpEvent) {
       final up = key == LogicalKeyboardKey.audioVolumeUp;
@@ -1879,6 +1879,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
     final error = await client.sendChat(client.machine, pane, text);
     if (error != null) {
       feed.failed(p, error);
+      // Its chat, which shows this, isn't on screen any more.
+      if (_feed != feed) client.onError?.call(error);
     } else {
       feed.poll();
     }
@@ -2514,6 +2516,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                           key: ValueKey(_feedKey),
                           feed: _feed!,
                           status: currentAgent?.status,
+                          offline: _stale || !client.connected ? _ended ?? 'Reconnecting…' : null,
                           background: background,
                           onOpenUrl: client.openUrl,
                           onTerminal: () => _setChat(false),

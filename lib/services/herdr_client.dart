@@ -548,7 +548,11 @@ class HerdrClientService extends ChangeNotifier {
   ChatFeed chatFeed(String m, String paneId) => ChatFeed(
         pid: () => (_conns[m]?.terminals[paneId]?['foreground'] as Map?)?['pid'] as int?,
         exec: chatExec ?? (argv) => _exec(m, argv, timeout: 20),
+        pending: _sending.putIfAbsent('$m/$paneId', () => []),
       );
+
+  /// Messages sent from each chat that aren't in its transcript yet, by `machine/pane_id`.
+  final _sending = <String, List<PendingMessage>>{};
 
   @visibleForTesting
   Future<ExecResult> Function(List<String> argv)? chatExec;
