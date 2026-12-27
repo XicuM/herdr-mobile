@@ -3,6 +3,12 @@ import 'package:flutter/material.dart';
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
+    '2.4.12',
+    [
+      'Fixed the black status bar strip on Android by making the status and navigation bars transparent and extending edge-to-edge into the display cutout.',
+    ]
+  ),
+  (
     '2.4.11',
     [
       'Restored edge-to-edge layout on Android so the status bar matches the top bar again instead of showing a solid black bar.',
