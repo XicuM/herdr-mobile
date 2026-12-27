@@ -305,6 +305,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       '${size.hasData ? 'Now ${(size.data! / 1e6).toStringAsFixed(1)} MB.' : ''}'),
                   onTap: () async {
                     final messenger = ScaffoldMessenger.of(context);
+                    final ok = await showDialog<bool>(
+                      context: context,
+                      builder: (context) => AlertDialog(
+                        title: const Text('Clear saved chats?'),
+                        content: const Text("Without a connection there'll be nothing to read until each chat is opened again. "
+                            'The conversations stay on their computers.'),
+                        actions: [
+                          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+                          TextButton(
+                            style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
+                            onPressed: () => Navigator.pop(context, true),
+                            child: const Text('Clear'),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (ok != true) return;
                     await client.clearSaved();
                     if (!mounted) return;
                     setState(() => _savedSize = null);
@@ -376,7 +393,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             SwitchListTile(
               secondary: const Icon(Icons.chat_bubble_outline),
               title: const Text('Hide message bar'),
-              subtitle: const Text('Hide the message box and control keys under the terminal'),
+              subtitle: const Text('Hide the message box and control keys under the terminal. The chat keeps its message box.'),
               value: client.hideMessageTerminal,
               onChanged: (v) => setState(() => client.setHideMessageTerminal(v)),
             ),

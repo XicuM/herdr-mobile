@@ -105,7 +105,7 @@ void main() {
     }
   }, skip: !usage);
 
-  test('A live Claude reads as a chat, and a program that asks something is never sent a message', () async {
+  test('A live agent reads as a chat', () async {
     TestWidgetsFlutterBinding.ensureInitialized();
     SharedPreferences.setMockInitialValues({});
     final link = await HcLink.local();
@@ -121,7 +121,16 @@ void main() {
       print('$pane: ${feed.items.length} items');
       feed.dispose();
     }
+    client.dispose();
+  }, skip: !local);
 
+  // Only with HC_BLOCKED_TEST=1: phones connected to this computer alert that it needs you, as for any agent.
+  test('A program that asks something is never sent a message', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    SharedPreferences.setMockInitialValues({});
+    final link = await HcLink.local();
+    final client = HerdrClientService()..setMachines(['local'], [], ['local']);
+    await client.connectForTesting('local', link);
     // A terminal of its own, whose program says it's blocked, as an agent asking for permission does.
     final run = await link.call('terminal.run', {
       'argv': ['bash', '-c', r'''printf '\033]7501;state=blocked:app=chat-test\007'; read -r x; echo "got:$x"; sleep 30'''],
@@ -144,5 +153,5 @@ void main() {
       await link.call('terminal.kill', {'terminal': address}).catchError((_) => null);
       client.dispose();
     }
-  }, skip: !local);
+  }, skip: !local || Platform.environment['HC_BLOCKED_TEST'] != '1');
 }

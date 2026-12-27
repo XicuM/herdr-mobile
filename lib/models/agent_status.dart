@@ -18,7 +18,10 @@ enum AgentStatus {
 
   /// Its colour as text or a mark on the theme's surface: as is in dark, and in light its hue at tone 40,
   /// as the theme's own colours, since the pastel shades fade into a light surface.
-  Color on(BuildContext context) {
+  Color on(BuildContext context) => readable(context, color);
+
+  /// [on], for a colour of the palette that's no status.
+  static Color readable(BuildContext context, Color color) {
     if (Theme.of(context).brightness == Brightness.dark) return color;
     final hct = Hct.fromInt(color.value);
     return Color(TonalPalette.of(hct.hue, hct.chroma).get(40));

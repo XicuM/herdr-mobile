@@ -284,6 +284,13 @@ void main() {
     await tester.pump();
     await tester.scrollUntilVisible(find.text('Clear saved chats'), 200, scrollable: find.byType(Scrollable).first);
     await tester.tap(find.text('Clear saved chats'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(saved.chat(m, 't1'), isNotNull);
+    await tester.tap(find.text('Clear saved chats'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Clear'));
     await written(tester);
     await tester.pump();
     expect(find.text('Saved chats cleared'), findsOneWidget);

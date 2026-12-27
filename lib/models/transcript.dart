@@ -191,8 +191,11 @@ class ChatCommand extends ChatItem {
 
 /// Commands run one after another, as one line until it's opened.
 class ChatCommands extends ChatItem {
-  ChatCommands(this.commands) : super('group:${commands.first.id}', commands.first.time);
+  ChatCommands(this.commands) : super(commands.first.id, commands.first.time);
   final List<ChatCommand> commands;
+
+  /// Only files read, by the name each agent gives that, so they can say which.
+  bool get reads => commands.every((c) => const {'Read', 'read', 'read_file', 'view_file'}.contains(c.name));
 }
 
 /// What of the agent's work its chat shows. Commands in a row are always folded into [ChatCommands].
@@ -200,7 +203,7 @@ class ChatOptions {
   const ChatOptions({this.thinking = true, this.events = true, this.rail = true, this.textScale = 1});
   final bool thinking, events;
 
-  /// Marks on the left to jump between the person's messages.
+  /// Marks on the right to jump between the person's messages.
   final bool rail;
   final double textScale;
 

@@ -254,6 +254,7 @@ void main() {
               {'pane_id': 'p:$s', 'workspace_id': 'w1', 'tab_id': 'w1:$s', 'agent_status': s, 'focused': s == 'idle'}
           ],
         }))
+        ..setConnectedForTesting('100.1.2.3:7788', true)
         ..selectPane('p:idle');
       await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
       await tester.pump(const Duration(seconds: 1));

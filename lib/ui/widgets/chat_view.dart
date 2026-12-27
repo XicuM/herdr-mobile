@@ -663,9 +663,10 @@ class _RailState extends State<_Rail> {
                   return Semantics(
                     label: 'Your messages',
                     value: now < 0 ? null : '${now + 1} of $n',
-                    increasedValue: '${math.min(now + 2, n)} of $n',
-                    decreasedValue: '${math.max(now, 1)} of $n',
-                    onIncrease: now < n - 1 ? () => jump(now + 1) : null,
+                    // None until the current one is known: a step needs somewhere to start.
+                    increasedValue: now < 0 ? null : '${math.min(now + 2, n)} of $n',
+                    decreasedValue: now < 0 ? null : '${math.max(now, 1)} of $n',
+                    onIncrease: now >= 0 && now < n - 1 ? () => jump(now + 1) : null,
                     onDecrease: now > 0 ? () => jump(now - 1) : null,
                     child: GestureDetector(
                       key: const ValueKey('message marks'),
@@ -1283,7 +1284,7 @@ class _CommandState extends State<_Command> with AutomaticKeepAliveClientMixin {
     // What it's for, when the agent said, over the command itself.
     final title = switch (c.input['description'] ?? c.input['toolSummary']) {
       final String s when shell && s.trim().isNotEmpty => s.trim(),
-      _ => c.byUser ? 'You ran' : shell ? 'Command' : c.name,
+      _ => c.byUser ? 'You ran' : shell ? 'Command' : _toolNames[c.name] ?? c.name,
     };
     // Its result came when it went to the background: how it's going is its task's.
     final (status, color, label) = c.task != null && c.taskEnd == null
@@ -1458,7 +1459,24 @@ class _CommandState extends State<_Command> with AutomaticKeepAliveClientMixin {
   }
 }
 
-/// Commands in a row, folded to how many there are and whether any failed.
+/// Antigravity's tools, by the names Claude Code gives the same ones.
+const _toolNames = {
+  'view_file': 'Read',
+  'read_file': 'Read',
+  'list_dir': 'List folder',
+  'write_file': 'Write',
+  'write_to_file': 'Write',
+  'edit_file': 'Edit',
+  'replace_file_content': 'Edit',
+  'multi_replace_file_content': 'Edit',
+  'grep_search': 'Grep',
+  'find_by_name': 'Glob',
+  'search_web': 'WebSearch',
+  'read_url_content': 'WebFetch',
+  'invoke_subagent': 'Agent',
+};
+
+/// Commands in a row, folded to how many there are (or, only files read, which) and whether any failed.
 class _Group extends StatefulWidget {
   const _Group(this.group);
   final ChatCommands group;
@@ -1480,6 +1498,9 @@ class _GroupState extends State<_Group> with AutomaticKeepAliveClientMixin {
     final scheme = theme.colorScheme;
     final all = widget.group.commands;
     final failed = all.where((c) => c.failed || c.taskEnd == 'failed').length;
+    final reads = widget.group.reads;
+    // Each file once, however many parts of it were read.
+    final files = reads ? {for (final c in all) c.summary} : const <String>{};
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Column(
@@ -1497,9 +1518,24 @@ class _GroupState extends State<_Group> with AutomaticKeepAliveClientMixin {
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
                 child: Row(children: [
-                  Icon(Icons.terminal, color: scheme.onSurfaceVariant),
+                  Icon(reads ? Icons.description_outlined : Icons.terminal, color: scheme.onSurfaceVariant),
                   const SizedBox(width: 16),
-                  Expanded(child: Text('${all.length} commands', style: theme.textTheme.bodyLarge)),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(reads ? 'Read ${files.length} ${files.length == 1 ? 'file' : 'files'}' : '${all.length} commands',
+                            style: theme.textTheme.bodyLarge),
+                        if (reads)
+                          Text(
+                            [for (final f in files) f.split('/').last].join(', '),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontFamily: _mono, fontSize: 13, color: scheme.onSurfaceVariant),
+                          ),
+                      ],
+                    ),
+                  ),
                   if (failed > 0)
                     Text('$failed failed', style: theme.textTheme.labelLarge?.copyWith(color: scheme.error)),
                   Icon(_open ? Icons.expand_less : Icons.expand_more, color: scheme.onSurfaceVariant),

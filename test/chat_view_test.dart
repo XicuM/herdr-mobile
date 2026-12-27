@@ -723,6 +723,105 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('A chat that opens on several of my messages has its marks read out properly', (tester) async {
+    await open(tester);
+    log.add(user('u2', 'And again'));
+    await tester.tap(find.byTooltip('Show terminal'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Show as chat'));
+    await tester.pump(); // the first frame, before which one is on screen is known
+    await tester.pump();
+    await tester.pump();
+    expect(rail, findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await close(tester);
+  });
+
+  testWidgets('Only files read in a row are one row naming them; with others, they are counted', (tester) async {
+    await open(tester);
+    String use(String id, String name, Map input) => jsonEncode({
+          'type': 'assistant', 'uuid': 'm$id', 'message': {'id': 'm$id', 'content': [{'type': 'tool_use', 'id': id, 'name': name, 'input': input}]}
+        });
+    log.addAll([
+      use('f1', 'Read', {'file_path': '/x/one.dart'}),
+      use('f2', 'Read', {'file_path': '/x/two.dart'}),
+      use('f3', 'Read', {'file_path': '/x/two.dart', 'offset': 90}),
+      said('then', 'Now the edit'),
+      use('e1', 'Edit', {'file_path': '/x/one.dart'}),
+      use('f4', 'Read', {'file_path': '/x/three.dart'}),
+    ]);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    expect(find.text('Read 2 files'), findsOneWidget);
+    expect(find.text('one.dart, two.dart'), findsOneWidget);
+    expect(find.text('2 commands'), findsOneWidget);
+    await tester.ensureVisible(find.text('Read 2 files'));
+    await tester.tap(find.text('Read 2 files'));
+    await tester.pump();
+    expect(find.text('/x/two.dart'), findsNWidgets(2));
+    await close(tester);
+  });
+
+  testWidgets('A read that becomes one of several while scrolled back does not move the chat', (tester) async {
+    await open(tester);
+    String read(String id) => jsonEncode({
+          'type': 'assistant', 'uuid': 'm$id', 'message': {'id': 'm$id', 'content': [{'type': 'tool_use', 'id': id, 'name': 'Read', 'input': {'file_path': '/x/$id.dart'}}]}
+        });
+    log.addAll([for (var i = 0; i < 30; i++) said('s$i', 'Line $i'), read('f1')]);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    await tester.drag(find.descendant(of: find.byType(ChatView), matching: find.byType(CustomScrollView)), const Offset(0, 300));
+    await tester.pump();
+    await tester.pump();
+    final line = find.textContaining('Line 20', findRichText: true).first;
+    final at = tester.getTopLeft(line);
+    log.addAll([read('f2'), said('end', 'Read them')]);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    expect(tester.getTopLeft(line), at);
+    expect(find.text('1 new'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('Hiding the message bar hides the terminal\'s only: the chat has nowhere else to type', (tester) async {
+    await open(tester);
+    client.setHideMessageTerminal(true);
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), 'Still here');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump();
+    expect(sent, ['Still here']);
+    await tester.tap(find.byTooltip('Show terminal'));
+    await tester.pump();
+    expect(find.byType(TextField), findsNothing);
+    await tester.tap(find.byTooltip('Show as chat'));
+    await tester.pump();
+    expect(find.byType(TextField), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('Without a connection nothing is sent, and what was typed waits', (tester) async {
+    await open(tester, status: 'working');
+    expect(find.descendant(of: find.byType(AppBar), matching: find.byType(CircularProgressIndicator)), findsOneWidget);
+    client.setConnectedForTesting(m, false);
+    await tester.pump();
+    expect(find.text('Not connected'), findsOneWidget);
+    expect(find.descendant(of: find.byType(AppBar), matching: find.byType(CircularProgressIndicator)), findsNothing);
+    await tester.enterText(find.byType(TextField), 'Later');
+    await tester.pump();
+    final send = find.ancestor(of: find.byIcon(Icons.arrow_upward_rounded), matching: find.byType(IconButton));
+    expect(tester.widget<IconButton>(send).onPressed, isNull);
+    await tester.testTextInput.receiveAction(TextInputAction.send);
+    await tester.pump();
+    expect(sent, isEmpty);
+    expect(find.text('Later'), findsOneWidget);
+    client.setConnectedForTesting(m, true);
+    await tester.pump();
+    expect(tester.widget<IconButton>(send).onPressed, isNotNull);
+    await close(tester);
+  });
+
   testWidgets('No marks for one message, nor when switched off', (tester) async {
     await open(tester);
     expect(rail, findsNothing);

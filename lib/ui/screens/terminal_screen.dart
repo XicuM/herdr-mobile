@@ -789,7 +789,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     final file = client.sharedFile;
     if (file == null || client.selectedPaneId == null || !client.connected) return;
     client.sharedFile = null;
-    if (!_chat && client.canChat(client.machine, client.selectedPaneId!) && client.chatByDefault && !client.hideMessageTerminal) {
+    if (!_chat && client.canChat(client.machine, client.selectedPaneId!) && client.chatByDefault) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _setChat(true));
     } else if (client.keyBar) {
       WidgetsBinding.instance.addPostFrameCallback((_) => client.setKeyBar(false));
@@ -886,11 +886,12 @@ class _TerminalScreenState extends State<TerminalScreen> {
 
   /// How much of a quota is [used], as a colour from the status palette: done's green while there's plenty,
   /// draft peach from 75%, needs-you red from 90%; grey when nothing is recorded, so that never looks fine.
-  static Color _quotaColor(ColorScheme scheme, double? used) => switch (used) {
-        null => scheme.onSurfaceVariant,
-        >= 0.90 => AgentStatus.blocked.color,
-        >= 0.75 => AgentStatus.draftColor,
-        _ => AgentStatus.done.color,
+  /// Darker on a light theme, as the statuses are.
+  static Color _quotaColor(BuildContext context, double? used) => switch (used) {
+        null => Theme.of(context).colorScheme.onSurfaceVariant,
+        >= 0.90 => AgentStatus.blocked.on(context),
+        >= 0.75 => AgentStatus.readable(context, AgentStatus.draftColor),
+        _ => AgentStatus.done.on(context),
       };
 
   static String _formatResetTime(String raw) {
@@ -1193,7 +1194,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                       final limit = limits[i];
                       final leftPct = ((1.0 - limit.percent) * 100).round();
                       final usedPct = (limit.percent * 100).round();
-                      final statusColor = usage!.stale ? scheme.onSurfaceVariant : _quotaColor(scheme, limit.percent);
+                      final statusColor = usage!.stale ? scheme.onSurfaceVariant : _quotaColor(context, limit.percent);
                       final elapsed = limit.elapsed;
                       final pace = elapsed == null
                           ? null
@@ -2367,7 +2368,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
             Builder(
               builder: (context) {
                 // Grey while the reading is old or failed, as the mod dims it.
-                final quotaFg = _quotaColor(scheme, currentUsage.stale ? null : currentUsage.highestPercent);
+                final quotaFg = _quotaColor(context, currentUsage.stale ? null : currentUsage.highestPercent);
                 final quotaBg = quotaFg.withAlpha(35);
                 final pct = currentUsage.highestPercent != null
                     ? ((1.0 - currentUsage.highestPercent!).clamp(0.0, 1.0) * 100).round()
@@ -2522,8 +2523,10 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                                       alignment: Alignment.center,
                                                       children: [
                                                         AgentIcon(name: agent?.name ?? '', size: 16),
-                                                        if (status == AgentStatus.working ||
-                                                            status == AgentStatus.monitoring)
+                                                        // Out of reach, whether it still runs isn't known.
+                                                        if (client.connected &&
+                                                            (status == AgentStatus.working ||
+                                                                status == AgentStatus.monitoring))
                                                           SizedBox.square(
                                                             key: status == AgentStatus.monitoring
                                                                 ? const ValueKey('monitoring-ring')
@@ -2891,7 +2894,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
                   ],
                 ),
               ),
-            if (!client.hideMessageTerminal && !keyBar)
+            // The chat always has its box: it's the only way to write there.
+            if (chat || (!client.hideMessageTerminal && !keyBar))
               Container(
                 // The undo snackbar sits above the message bar, as Gmail's sits above its composer.
                 key: _messageBar,
@@ -2927,7 +2931,9 @@ class _TerminalScreenState extends State<TerminalScreen> {
                         onSubmitted: client.enterBehavior == EnterBehavior.send ? (_) => _sendMessage() : null,
                         decoration: InputDecoration(
                           hintText: chat
-                              ? (currentAgent?.status == 'blocked'
+                              ? !client.connected
+                                  ? 'Not connected'
+                                  : (currentAgent?.status == 'blocked'
                                   ? (_hasActiveQuestion() ? 'Answer the question above' : 'Answer in the terminal first')
                                   : 'Message ${widget.client.chatAgentName(widget.client.machine, pane?.id ?? '')}…')
                               : 'Message terminal…',
@@ -3044,7 +3050,9 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                 final files = _attached;
                                 final empty = val.text.isEmpty && files.isEmpty;
                                 final blocked = chat &&
-                                    ((val.text.trim().isEmpty && files.isEmpty) || currentAgent?.status == 'blocked');
+                                    (!client.connected || // kept in the box till it's back
+                                        (val.text.trim().isEmpty && files.isEmpty) ||
+                                        currentAgent?.status == 'blocked');
                                 return IconButton.filled(
                                   style: IconButton.styleFrom(
                                     fixedSize: const Size(36, 36),
