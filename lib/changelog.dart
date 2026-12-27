@@ -3,6 +3,19 @@ import 'package:flutter/material.dart';
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
+    '2.6.0',
+    [
+      'OpenCode agents open as a chat too. Their computer needs sqlite3 installed.',
+      'A message you send while the agent is working waits as Queued and goes when it finishes its turn, or right away with Send now. It is kept on the phone, even if the app closes, and goes once the app is connected.',
+      '/new and /clear start a new conversation without leaving the chat.',
+      'Files you attach show above the message box before you send them: tap an image or a text file to see it full screen.',
+      'The button between the chat and the terminal is now beside the message box.',
+      'Long commands in the chat can be closed from their end, with buttons to copy the output or the command.',
+      'The top bar shows the project\'s icon, or its initial, and how many files changed.',
+      'Tabs made on the phone can be renamed.',
+    ]
+  ),
+  (
     '2.5.2',
     [
       'Chats are kept on the phone: without a connection you can still open the list of agents and read the latest part of each chat. Settings, Chat clears them.',
