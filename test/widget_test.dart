@@ -2996,7 +2996,7 @@ void main() {
           .setMockMethodCallHandler(const MethodChannel('herdr/android'), null);
     });
 
-    test("A pane's name is its block's title, and the phone's own tabs can't be renamed", () {
+    test("A pane's name is its block's title, and the phone's own tabs take their tab name label", () async {
       const root = 'me@laptop';
       final client = HerdrClientService()..setMachines([root], []);
       Map term(String address) => {'address': address, 'state': 'live', 'cwd': '/w', 'turn': 0};
@@ -3024,8 +3024,27 @@ void main() {
       expect(s.panes.firstWhere((p) => p.id == 't1').name, 'api');
       expect(s.panes.firstWhere((p) => p.id == 't2').name, '');
       expect(s.tabs.first.displayName, 'servers');
-      expect(HerdrClientService.canRenameTab('tb1'), isTrue);
-      expect(HerdrClientService.canRenameTab(s.tabs.firstWhere((t) => t.id != 'tb1').id), isFalse); // t3's own
+      expect(HerdrClientService.isAppTab('tb1'), isTrue);
+      final own = s.tabs.firstWhere((t) => t.id != 'tb1'); // t3's own
+      expect(HerdrClientService.isAppTab(own.id), isFalse);
+      expect(own.label, '');
+
+      await client.renameTab(own.id, 'shell');
+      expect(client.snapshotOf(root)!.tabs.firstWhere((t) => t.id == own.id).label, 'shell');
+
+      // A labels event (from herdr-core, or another client) wins over the local name too.
+      client.handleNotificationForTesting(root, {
+        'method': 'event',
+        'params': {
+          'type': 'labels',
+          'terminal': 't3',
+          'data': {'labels': {HerdrClientService.tabNameLabel: 'notes'}},
+        },
+      });
+      expect(client.snapshotOf(root)!.tabs.firstWhere((t) => t.id == own.id).label, 'notes');
+
+      await client.renameTab(own.id, '');
+      expect(client.snapshotOf(root)!.tabs.firstWhere((t) => t.id == own.id).label, '');
     });
 
     test("Sub-agents list under their agent, in its section; a helper's done doesn't move it", () {
