@@ -541,8 +541,17 @@ class HerdrClientService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Whether [paneId] on [m] can be shown as a chat: only Claude Code's transcript is understood.
-  bool canChat(String m, String paneId) => snapshotOf(m)?.agentOf(paneId)?.name == 'claude';
+  TranscriptFormat? _chatFormat(String m, String paneId) => switch (snapshotOf(m)?.agentOf(paneId)?.name) {
+        'claude' => TranscriptFormat.claude,
+        'antigravity' || 'agy' => TranscriptFormat.antigravity,
+        _ => null,
+      };
+
+  /// What the chat calls [paneId]'s agent.
+  String chatAgentName(String m, String paneId) => (_chatFormat(m, paneId) ?? TranscriptFormat.claude).displayName;
+
+  /// Whether [paneId] on [m] can be shown as a chat: Claude Code and Antigravity transcripts are understood.
+  bool canChat(String m, String paneId) => _chatFormat(m, paneId) != null;
 
   /// Whether [paneId] on [m] is shown as a chat rather than its terminal.
   bool isChat(String m, String paneId) => canChat(m, paneId) && _otherView.contains('$m/$paneId') != _chatByDefault;
@@ -612,6 +621,7 @@ class HerdrClientService extends ChangeNotifier {
   ChatFeed chatFeed(String m, String paneId) => ChatFeed(
         pid: () => (_conns[m]?.terminals[paneId]?['foreground'] as Map?)?['pid'] as int?,
         exec: chatExec ?? (argv) => _exec(m, argv, timeout: 20),
+        format: _chatFormat(m, paneId) ?? TranscriptFormat.claude,
         pending: _sending.putIfAbsent('$m/$paneId', () => []),
       );
 
@@ -1256,12 +1266,18 @@ class HerdrClientService extends ChangeNotifier {
   }
 
   /// Git in each folder given as an argument (home for an empty one): a line each, empty outside git, else
-  /// its top folder, git folder, branch and the commits ahead and behind its upstream, by tabs.
+  /// its top folder, git folder, branch, the lines its checkout added and removed since its last commit
+  /// (untracked files too, up to 50, as [changesOf] reads them) and the commits ahead and behind its
+  /// upstream, by tabs.
   static const _gitScript = r'''
 for d; do
   if cd "${d:-$HOME}" 2>/dev/null && top=$(git rev-parse --path-format=absolute --show-toplevel 2>/dev/null); then
-    printf '%s\t%s\t%s\t%s\n' "$top" "$(git rev-parse --path-format=absolute --git-common-dir)" \
-      "$(git symbolic-ref -q --short HEAD)" "$(git rev-list --left-right --count 'HEAD...@{upstream}' 2>/dev/null)"
+    lines=$(cd "$top" && { git diff HEAD --numstat --no-ext-diff 2>/dev/null
+      git ls-files -o --exclude-standard -z | tr '\0' '\n' | head -n 50 | tr '\n' '\0' |
+        xargs -0 -r -n1 git diff --numstat --no-ext-diff --no-index -- /dev/null
+    } | awk '{a += $1; r += $2} END {printf "%d\t%d", a, r}')
+    printf '%s\t%s\t%s\t%s\t%s\n' "$top" "$(git rev-parse --path-format=absolute --git-common-dir)" \
+      "$(git symbolic-ref -q --short HEAD)" "$lines" "$(git rev-list --left-right --count 'HEAD...@{upstream}' 2>/dev/null)"
   else echo; fi
 done''';
 
@@ -1282,8 +1298,10 @@ done''';
                 repo: f[1],
                 name: _repoName(f[1]),
                 branch: f[2].isEmpty ? null : f[2],
-                ahead: int.tryParse(f.elementAtOrNull(3) ?? '') ?? 0,
-                behind: int.tryParse(f.elementAtOrNull(4) ?? '') ?? 0,
+                added: int.tryParse(f.elementAtOrNull(3) ?? '') ?? 0,
+                removed: int.tryParse(f.elementAtOrNull(4) ?? '') ?? 0,
+                ahead: int.tryParse(f.elementAtOrNull(5) ?? '') ?? 0,
+                behind: int.tryParse(f.elementAtOrNull(6) ?? '') ?? 0,
                 linked: f[1] != '${f[0]}/.git',
               );
       }
@@ -1953,6 +1971,18 @@ done''';
     _show(m);
     // After a dropout [before] is the last snapshot seen, so what changed meanwhile still alerts.
     if (before != null && _alerts) _alertChanges(m, before, snapshot);
+    // A turn that ends has likely changed its checkout: ask git now rather than with the next minute's.
+    if (before != null) {
+      final turns = {for (final a in before.agents) a.paneId: a.completionSeq};
+      final ended = {
+        for (final a in snapshot.agents)
+          if (turns.containsKey(a.paneId) && (a.completionSeq ?? 0) > (turns[a.paneId] ?? 0)) a.paneId
+      };
+      if (ended.isNotEmpty) {
+        final spaces = {for (final p in snapshot.panes) if (ended.contains(p.id)) p.workspaceId};
+        _fetchGit(m, {for (final w in snapshot.workspaces) if (spaces.contains(w.id)) w.folder});
+      }
+    }
     // A pane gone mustn't leave its completion count, nor its mute, to a later one.
     c.completions.removeWhere((id, _) => !snapshot.panes.any((p) => p.id == id));
     // Until the layout is in, tabbed panes without a running agent are missing, not gone.

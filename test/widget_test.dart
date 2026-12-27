@@ -655,7 +655,7 @@ void main() {
             number: 1,
             label: 'app',
             agentStatus: 'idle',
-            git: (top: '/p/app', repo: '/p/app/.git', name: 'app', branch: 'main', ahead: 0, behind: 0, linked: false),
+            git: (top: '/p/app', repo: '/p/app/.git', name: 'app', branch: 'main', ahead: 0, behind: 0, linked: false, added: 2, removed: 1),
           ),
         ], tabs: [
           TabModel(id: 'w1:t0', workspaceId: 'w1', number: 1, label: 'sh', agentStatus: 'idle'),
@@ -664,13 +664,15 @@ void main() {
         ], agents: []))
         ..selectPane('w1:p0');
       await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
+      // Its lines added and removed, on the chip in the top bar.
+      expect(find.text('+2 −1', findRichText: true), findsOneWidget);
       await tester.tap(find.byTooltip('Changes'));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
 
       // A summary over every file, and each file's name with its folder under it, its letter and counts.
       expect(find.textContaining('3 files', findRichText: true), findsOneWidget);
-      expect(find.textContaining('+2', findRichText: true), findsOneWidget);
+      expect(find.textContaining('+2', findRichText: true), findsNWidgets(2)); // the chip's and the summary's
       expect(find.text('app.dart'), findsOneWidget);
       expect(find.text('lib'), findsOneWidget);
       expect(find.text('A'), findsNWidgets(2));
@@ -702,6 +704,8 @@ void main() {
             ahead: ahead,
             behind: 0,
             linked: linked,
+            added: 0,
+            removed: 0,
           );
       WorkspaceModel ws(String id, String label, [GitInfo? g]) =>
           WorkspaceModel(id: id, number: 1, label: label, agentStatus: 'idle', git: g);

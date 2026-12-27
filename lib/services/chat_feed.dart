@@ -23,16 +23,22 @@ class PendingMessage {
   bool get late => DateTime.now().difference(at) > const Duration(seconds: 12);
 }
 
-/// Follows the transcript of the Claude Code running as [pid] on a machine, through [exec].
+/// Follows the transcript of the agent running as [pid] on a machine, through [exec].
 ///
 /// Every read names the session anew, as `/clear` and `/resume` change it, and checks itself: a count of the
 /// lines sent, and a checksum of the last line already here, so a transcript that was rewritten, or a read cut
 /// short, is read again whole rather than shown wrong.
 class ChatFeed extends ChangeNotifier {
-  ChatFeed({required this.pid, required this.exec, List<PendingMessage>? pending}) : pending = pending ?? [];
+  ChatFeed({
+    required this.pid,
+    required this.exec,
+    this.format = TranscriptFormat.claude,
+    List<PendingMessage>? pending,
+  }) : pending = pending ?? [];
 
   final int? Function() pid;
   final Future<ExecResult> Function(List<String> argv) exec;
+  final TranscriptFormat format;
 
   static const pageLines = 250;
   static const period = Duration(seconds: 2);
@@ -157,7 +163,10 @@ class ChatFeed extends ChangeNotifier {
   }
 
   void _parse() {
-    items = parseTranscript(_lines);
+    items = switch (format) {
+      TranscriptFormat.claude => parseTranscript(_lines),
+      TranscriptFormat.antigravity => parseAgyTranscript(_lines),
+    };
     state = items.isEmpty && !hasEarlier ? ChatState.empty : ChatState.ready;
     _settle();
     notifyListeners();
@@ -230,9 +239,10 @@ class ChatFeed extends ChangeNotifier {
     });
   }
 
-  /// Runs [script] and checks what came; null when there's no transcript, having set [state].
+  /// Runs the transcript script and checks what came; null when there's no transcript, having set [state].
   Future<({String session, int first, int last, String sum, bool reset, List<String> lines})?> _fetch(List<String> args) async {
-    final r = await exec(['sh', '-c', script, 'sh', ...args]);
+    final src = format == TranscriptFormat.antigravity ? agyScript : script;
+    final r = await exec(['sh', '-c', src, 'sh', ...args]);
     if (_disposed) return null;
     if (r.truncated) {
       // Too much for one answer: smaller pages, and what was asked for is asked again.
@@ -246,7 +256,7 @@ class ChatFeed extends ChangeNotifier {
     if (head.first == 'none') {
       switch (head.elementAtOrNull(1)) {
         case 'session':
-          _unavailable("Claude Code's session wasn't found on that computer.");
+          _unavailable("${format.possessive} session wasn't found on that computer.");
         case 'transcript':
           _forget();
           if (state != ChatState.empty) {
@@ -314,5 +324,74 @@ if [ "$how" = more ] && [ "$last" -eq "$at" ]; then check=$sum; else check=$(sum
 echo "chat $id $first $last $check $how"
 [ "$first" -le "$last" ] || exit 0
 sed -n "$first,${last}p;${last}q" "$f" | sed -E 's/^\{"type":"api-request.*/{}/; s/"(data|base64|signature)":"[A-Za-z0-9+\/=]{200,}"/"\1":""/g'
+''';
+
+  /// Same protocol as [script], for Antigravity (`agy`).
+  ///
+  /// Finds the conversation from the open fd on `<appDataDir>/presence/<id>.lock` (or
+  /// `<appDataDir>/conversations/<id>.db`), then reads `<appDataDir>/brain/<id>/.system_generated/logs/transcript.jsonl`.
+  static const agyScript = r'''
+export LC_ALL=C
+pid=$1 have=$2 at=$3 sum=$4 page=$5 before=$6
+match=
+scan_proc() {
+  for fd in "/proc/$1"/fd/*; do
+    t=$(readlink "$fd" 2>/dev/null) || continue
+    case "$t" in
+      */presence/*.lock) match=$t; return 0 ;;
+      */conversations/*.db) [ -n "$match" ] || match=$t ;;
+    esac
+  done
+  return 1
+}
+if [ -d "/proc/$pid/fd" ]; then
+  scan_proc "$pid" || {
+    for p in $(ps -eo pid=,pgid= 2>/dev/null | awk -v g="$pid" '$2==g{print $1}'); do
+      [ "$p" = "$pid" ] && continue
+      scan_proc "$p" && break
+    done
+  }
+elif command -v lsof >/dev/null 2>&1; then
+  for t in $(lsof -Fn -p "$pid" 2>/dev/null | sed -n 's/^n//p'); do
+    case "$t" in
+      */presence/*.lock) match=$t; break ;;
+      */conversations/*.db) [ -n "$match" ] || match=$t ;;
+    esac
+  done
+fi
+[ -n "$match" ] || { echo "none session"; exit 0; }
+case "$match" in
+  */presence/*.lock)
+    d=${match%/presence/*}
+    id=${match##*/}; id=${id%.lock}
+    ;;
+  */conversations/*.db)
+    d=${match%/conversations/*}
+    id=${match##*/}; id=${id%.db}
+    ;;
+  *)
+    echo "none session"; exit 0
+    ;;
+esac
+[ -n "$d" ] && [ -n "$id" ] || { echo "none session"; exit 0; }
+f="$d/brain/$id/.system_generated/logs/transcript.jsonl"
+[ -f "$f" ] || { echo "none transcript"; exit 0; }
+sumof() { sed -n "$1{p;q;}" "$f" | cksum | tr ' ' '-'; }
+total=$(wc -l <"$f" | tr -d ' ')
+[ "$total" -gt 0 ] || { echo "none transcript"; exit 0; }
+how=reset
+if [ "$id" = "$have" ] && [ "$at" -gt 0 ] && [ "$at" -le "$total" ] && [ "$(sumof "$at")" = "$sum" ]; then how=more; fi
+if [ "$how" = more ] && [ "$before" -gt 0 ]; then
+  last=$((before - 1)) first=$((before - page))
+elif [ "$how" = more ]; then
+  last=$total first=$((at + 1))
+else
+  last=$total first=$((total - page + 1))
+fi
+[ "$first" -ge 1 ] || first=1
+if [ "$how" = more ] && [ "$last" -eq "$at" ]; then check=$sum; else check=$(sumof "$last"); fi
+echo "chat $id $first $last $check $how"
+[ "$first" -le "$last" ] || exit 0
+sed -n "$first,${last}p;${last}q" "$f"
 ''';
 }

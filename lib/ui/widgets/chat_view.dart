@@ -189,7 +189,8 @@ class _ChatViewState extends State<ChatView> {
       case ChatState.unavailable:
         return _notice(context, Icons.speaker_notes_off_outlined, "Can't show this chat", feed.reason);
       case ChatState.empty when sending.isEmpty && widget.status != 'blocked':
-        return _notice(context, Icons.forum_outlined, 'No messages yet', 'What you and Claude say will show here.');
+        return _notice(context, Icons.forum_outlined, 'No messages yet',
+            'What you and ${feed.format.displayName} say will show here.');
       case ChatState.empty || ChatState.ready:
         break;
     }
@@ -266,6 +267,7 @@ class _ChatViewState extends State<ChatView> {
         built: _built,
         child: _Item(
           item,
+          agentName: feed.format.displayName,
           onOpenUrl: widget.onOpenUrl,
           follows: at > 0 && items[at - 1] is ChatCommand,
           followed: at < items.length - 1 && items[at + 1] is ChatCommand,
@@ -403,7 +405,7 @@ class _ChatViewState extends State<ChatView> {
               Icon(Icons.front_hand_outlined, color: scheme.onErrorContainer),
               const SizedBox(width: 16),
               Expanded(
-                child: Text('Claude needs you',
+                child: Text('${widget.feed.format.displayName} needs you',
                     style: Theme.of(context).textTheme.titleMedium?.copyWith(color: scheme.onErrorContainer)),
               ),
             ]),
@@ -712,8 +714,9 @@ class _LongState extends State<_Long> {
 }
 
 class _Item extends StatelessWidget {
-  const _Item(this.item, {required this.onOpenUrl, this.follows = false, this.followed = false});
+  const _Item(this.item, {this.agentName = 'Claude', required this.onOpenUrl, this.follows = false, this.followed = false});
   final ChatItem item;
+  final String agentName;
 
   /// Whether a command is right before it, and right after.
   final bool follows, followed;
@@ -728,7 +731,7 @@ class _Item extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
             _Bubble(text, images: images),
-            if (queued) Text('Waiting for Claude to read it', style: theme.textTheme.bodySmall),
+            if (queued) Text('Waiting for $agentName to read it', style: theme.textTheme.bodySmall),
           ],
         );
       case ChatMessage(:final text):
@@ -738,7 +741,7 @@ class _Item extends StatelessWidget {
       case final ChatCommands group:
         return _Group(group);
       case final ChatNote note:
-        return _Note(note, onOpenUrl: onOpenUrl);
+        return _Note(note, agentName: agentName, onOpenUrl: onOpenUrl);
     }
   }
 }
@@ -894,13 +897,13 @@ class _CommandState extends State<_Command> with AutomaticKeepAliveClientMixin {
     super.build(context);
     final c = widget.command;
     final scheme = Theme.of(context).colorScheme;
-    final shell = c.name == 'Bash';
+    final shell = c.name == 'Bash' || c.name == 'run_command';
     const mono = TextStyle(fontFamily: _mono, fontSize: 13);
     final theme = Theme.of(context);
     // Commands in a row are one group: rounded outside, nearly square where they meet.
     const outer = Radius.circular(16), inner = Radius.circular(4);
     // What it's for, when the agent said, over the command itself.
-    final title = switch (c.input['description']) {
+    final title = switch (c.input['description'] ?? c.input['toolSummary']) {
       final String s when shell && s.trim().isNotEmpty => s.trim(),
       _ => c.byUser ? 'You ran' : shell ? 'Command' : c.name,
     };
@@ -935,12 +938,28 @@ class _CommandState extends State<_Command> with AutomaticKeepAliveClientMixin {
                 child: Row(children: [
                   Icon(
                     switch (c.name) {
-                      'Bash' => Icons.terminal,
-                      'Edit' || 'MultiEdit' || 'Write' || 'NotebookEdit' => Icons.edit_outlined,
-                      'Read' => Icons.description_outlined,
-                      'Grep' || 'Glob' || 'WebSearch' || 'ToolSearch' => Icons.search,
-                      'WebFetch' => Icons.public,
-                      'Agent' || 'Task' => Icons.smart_toy_outlined,
+                      'Bash' || 'run_command' => Icons.terminal,
+                      'Edit' ||
+                      'MultiEdit' ||
+                      'Write' ||
+                      'NotebookEdit' ||
+                      'edit_file' ||
+                      'write_file' ||
+                      'write_to_file' ||
+                      'replace_file_content' ||
+                      'multi_replace_file_content' =>
+                        Icons.edit_outlined,
+                      'Read' || 'read_file' || 'view_file' || 'list_dir' => Icons.description_outlined,
+                      'Grep' ||
+                      'Glob' ||
+                      'WebSearch' ||
+                      'ToolSearch' ||
+                      'grep_search' ||
+                      'find_by_name' ||
+                      'search_web' =>
+                        Icons.search,
+                      'WebFetch' || 'read_url_content' => Icons.public,
+                      'Agent' || 'Task' || 'invoke_subagent' => Icons.smart_toy_outlined,
                       _ => Icons.build_outlined,
                     },
                     color: scheme.onSurfaceVariant,
@@ -1008,12 +1027,12 @@ class _CommandState extends State<_Command> with AutomaticKeepAliveClientMixin {
     final text = value is String ? value : const JsonEncoder.withIndent('  ').convert(value);
     final dark = Theme.of(context).brightness == Brightness.dark;
     final (mark, color) = switch (key) {
-      'old_string' => ('- ', dark ? const Color(0xFFF38BA8) : const Color(0xFFB3261E)),
-      'new_string' => ('+ ', dark ? const Color(0xFFA6E3A1) : const Color(0xFF2E6B2B)),
+      'old_string' || 'Target' || 'TargetContent' => ('- ', dark ? const Color(0xFFF38BA8) : const Color(0xFFB3261E)),
+      'new_string' || 'Replacement' || 'ReplacementContent' => ('+ ', dark ? const Color(0xFFA6E3A1) : const Color(0xFF2E6B2B)),
       _ => ('', null),
     };
     return [
-      if (key != 'command' && mark.isEmpty)
+      if (key != 'command' && key != 'CommandLine' && mark.isEmpty)
         Text(key, style: Theme.of(context).textTheme.labelSmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant)),
       Padding(
         padding: const EdgeInsets.only(bottom: 6),
@@ -1082,8 +1101,9 @@ class _GroupState extends State<_Group> with AutomaticKeepAliveClientMixin {
 }
 
 class _Note extends StatefulWidget {
-  const _Note(this.note, {required this.onOpenUrl});
+  const _Note(this.note, {this.agentName = 'Claude', required this.onOpenUrl});
   final ChatNote note;
+  final String agentName;
   final void Function(String url) onOpenUrl;
 
   @override
@@ -1167,6 +1187,7 @@ class _NoteState extends State<_Note> with AutomaticKeepAliveClientMixin {
                 for (final (at, i) in note.items.indexed)
                   _Item(
                     i,
+                    agentName: widget.agentName,
                     onOpenUrl: widget.onOpenUrl,
                     follows: at > 0 && note.items[at - 1] is ChatCommand,
                     followed: at < note.items.length - 1 && note.items[at + 1] is ChatCommand,

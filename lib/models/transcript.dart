@@ -1,5 +1,15 @@
 import 'dart:convert';
 
+/// The transcript format an agent writes on its computer.
+enum TranscriptFormat {
+  claude('Claude', "Claude Code's"),
+  antigravity('Antigravity', "Antigravity's");
+
+  const TranscriptFormat(this.displayName, this.possessive);
+  final String displayName;
+  final String possessive;
+}
+
 /// One thing the chat shows, in the order it happened.
 sealed class ChatItem {
   ChatItem(this.id, this.time);
@@ -41,7 +51,29 @@ class ChatCommand extends ChatItem {
 
   /// What it does, in a line: the command, the file, the query…
   String get summary {
-    for (final key in const ['command', 'file_path', 'notebook_path', 'pattern', 'query', 'url', 'skill', 'description', 'path', 'prompt']) {
+    for (final key in const [
+      'command',
+      'CommandLine',
+      'file_path',
+      'Path',
+      'AbsolutePath',
+      'TargetFile',
+      'notebook_path',
+      'DirectoryPath',
+      'pattern',
+      'Pattern',
+      'query',
+      'Query',
+      'url',
+      'Url',
+      'skill',
+      'description',
+      'toolSummary',
+      'path',
+      'Role',
+      'prompt',
+      'Prompt',
+    ]) {
       if (input[key] case final String s when s.trim().isNotEmpty) return s.trim();
     }
     return input.isEmpty ? '' : jsonEncode(input);
@@ -437,4 +469,176 @@ void _result(ChatCommand call, Map b) {
     text.add(content is String ? content : jsonEncode(content));
   }
   call.output = text.join('\n').replaceAll(_ansi, '');
+}
+
+const _agyToolResultTypes = {
+  'GENERIC',
+  'RUN_COMMAND',
+  'VIEW_FILE',
+  'LIST_DIRECTORY',
+  'CODE_ACTION',
+  'GREP_SEARCH',
+  'SEARCH_WEB',
+  'READ_URL_CONTENT',
+  'ASK_QUESTION',
+};
+
+DateTime? _agyTime(Map e) => DateTime.tryParse('${e['created_at']}')?.toLocal();
+
+Map<String, Object?> _decodeAgyArgs(Object? raw) {
+  if (raw is! Map) return const {};
+  final out = <String, Object?>{};
+  for (final entry in raw.entries) {
+    final k = '${entry.key}';
+    final v = entry.value;
+    if (v is String) {
+      try {
+        out[k] = jsonDecode(v);
+      } on FormatException {
+        out[k] = v;
+      }
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+final _agyHeaderLine = RegExp(r'^(?:Created At|Completed At): [^\n]*\n');
+
+String _stripAgyOutputHeader(String s) {
+  var out = s;
+  while (true) {
+    final m = _agyHeaderLine.matchAsPrefix(out);
+    if (m == null) break;
+    out = out.substring(m.end);
+  }
+  return out.replaceAll(_ansi, '');
+}
+
+final _userRequestTag = RegExp(r'<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>', dotAll: true);
+final _systemMessageTag = RegExp(r'<SYSTEM_MESSAGE>\s*(.*?)\s*</SYSTEM_MESSAGE>', dotAll: true);
+
+/// Reads Antigravity's (`agy`) transcript (`~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`)
+/// into [ChatItem]s.
+///
+/// Steps are written in completion order, so a tool result can appear on disk before the `PLANNER_RESPONSE` that
+/// called it. Entries are sorted by `step_index` before pairing tool calls with their results.
+List<ChatItem> parseAgyTranscript(Iterable<String> lines) {
+  final parsed = <Map>[];
+  final byStep = <int, int>{}; // step_index -> index in parsed
+  var n = 0;
+  for (final line in lines) {
+    n++;
+    if (line.trim().isEmpty) continue;
+    Object? e;
+    try {
+      e = jsonDecode(line);
+    } on FormatException {
+      e = null;
+    }
+    if (e is! Map) {
+      parsed.add({'type': 'unreadable', 'line': line, '#': 'line$n', '_order': n});
+      continue;
+    }
+    final step = e['step_index'];
+    final copy = Map<Object?, Object?>.from(e);
+    copy['#'] = step is int ? 'step:$step' : 'line$n';
+    copy['_order'] = n;
+    if (step is int) {
+      final existing = byStep[step];
+      if (existing != null) {
+        parsed[existing] = copy;
+        continue;
+      }
+      byStep[step] = parsed.length;
+    }
+    parsed.add(copy);
+  }
+
+  parsed.sort((a, b) {
+    final sa = a['step_index'] is int ? (a['step_index'] as int).toDouble() : double.infinity;
+    final sb = b['step_index'] is int ? (b['step_index'] as int).toDouble() : double.infinity;
+    final c = sa.compareTo(sb);
+    if (c != 0) return c;
+    return (a['_order'] as int).compareTo(b['_order'] as int);
+  });
+
+  final out = <ChatItem>[];
+  // Each call's result is the step as far after its own as its place among the calls. One that was interrupted has
+  // none, so the results can't just be handed out in order.
+  final calls = <int, ChatCommand>{};
+
+  for (final e in parsed) {
+    final id = e['#'] as String;
+    final time = _agyTime(e);
+    try {
+      final type = e['type'];
+      final step = e['step_index'];
+      if (type == 'USER_INPUT') {
+        final raw = e['content'] is String ? e['content'] as String : '';
+        final match = _userRequestTag.firstMatch(raw);
+        final text = (match != null ? match.group(1)! : raw).trim();
+        final images = e['media'] is List ? (e['media'] as List).length : 0;
+        if (text.isNotEmpty || images > 0) {
+          out.add(ChatMessage(id, time, text, mine: true, images: images));
+        }
+      } else if (type == 'PLANNER_RESPONSE') {
+        final thinking = e['thinking'];
+        if (thinking is String && thinking.trim().isNotEmpty) {
+          out.add(ChatNote('$id:thinking', time, NoteKind.thinking, 'Thought', thinking.trim()));
+        }
+        final content = e['content'];
+        if (content is String && content.trim().isNotEmpty) {
+          out.add(ChatMessage('$id:text', time, content.trim(), mine: false));
+        }
+        final toolCalls = e['tool_calls'];
+        if (toolCalls is List) {
+          for (final (i, tc) in toolCalls.indexed) {
+            if (tc is! Map) continue;
+            final call = ChatCommand('$id:call:$i', time, '${tc['name'] ?? 'tool'}', _decodeAgyArgs(tc['args']));
+            out.add(call);
+            if (step is int) calls[step + 1 + i] = call;
+          }
+        }
+      } else if (type is String && _agyToolResultTypes.contains(type)) {
+        var call = calls.remove(step);
+        if (call == null) out.add(call = ChatCommand(id, time, type, const {})); // called before what's loaded
+        var rawOut = e['content'] is String ? _stripAgyOutputHeader(e['content'] as String) : '';
+        if (rawOut.isEmpty && e['error'] is String) rawOut = e['error'] as String;
+        call.output = rawOut;
+        call.failed = e['status'] == 'ERROR' ||
+            (e['exit_code'] is num && e['exit_code'] != 0) ||
+            (e['error'] is String && (e['error'] as String).isNotEmpty);
+        if (e['media'] is List) call.images += (e['media'] as List).length;
+      } else if (type == 'CHECKPOINT') {
+        out.add(ChatNote(id, time, NoteKind.compacted, 'Conversation compacted', '${e['content'] ?? ''}'.trim()));
+      } else if (type == 'ERROR_MESSAGE' && calls.containsKey(step)) {
+        // A call that couldn't be run.
+        calls.remove(step)!
+          ..output = _stripAgyOutputHeader('${e['content'] ?? e['error'] ?? 'Error'}').trim()
+          ..failed = true;
+      } else if (type == 'ERROR_MESSAGE') {
+        final raw = '${e['error'] ?? e['content'] ?? 'Error'}'.trim();
+        final firstLine = raw.split('\n').first.trim();
+        final body = '${e['content'] ?? e['error'] ?? ''}'.trim();
+        out.add(ChatNote(id, time, NoteKind.error, firstLine.isEmpty ? 'Error' : firstLine, body));
+      } else if (type == 'SYSTEM_MESSAGE') {
+        final raw = '${e['content'] ?? ''}'.trim();
+        final match = _systemMessageTag.firstMatch(raw);
+        final inner = (match != null ? match.group(1)! : raw).trim();
+        out.add(ChatNote(id, time, NoteKind.event, 'System message', inner));
+      } else if (type == 'EPHEMERAL_MESSAGE' || type == 'CONVERSATION_HISTORY') {
+        // Internal system reminders / history bookkeeping.
+        continue;
+      } else if (type == 'unreadable') {
+        out.add(_unsupported(id, time, 'a line that could not be read', '${e['line']}'));
+      } else {
+        out.add(_unsupported(id, time, 'a "$type" entry', {...e}..remove('#')..remove('_order')));
+      }
+    } catch (_) {
+      out.add(_unsupported(id, time, 'a "${e['type']}" entry', {...e}..remove('#')..remove('_order')));
+    }
+  }
+  return out;
 }

@@ -338,5 +338,231 @@ void main() {
       expect(feed.pending, isEmpty);
       feed.dispose();
     });
+
+    test('follows Antigravity transcripts from an open presence lock fd', () async {
+      final lockDir = Directory('${dir.path}/.gemini/antigravity-cli/presence')..createSync(recursive: true);
+      final brainDir = Directory('${dir.path}/.gemini/antigravity-cli/brain/conv-1/.system_generated/logs')
+        ..createSync(recursive: true);
+      final lockFile = File('${lockDir.path}/conv-1.lock')..createSync();
+      RandomAccessFile? lock = lockFile.openSync(mode: FileMode.write);
+      addTearDown(() => lock?.closeSync());
+      final agyLog = File('${brainDir.path}/transcript.jsonl');
+
+      final feed = ChatFeed(pid: () => p, exec: run, format: TranscriptFormat.antigravity);
+      await feed.poll();
+      expect(feed.state, ChatState.empty);
+
+      agyLog.writeAsStringSync('${jsonEncode({
+            'step_index': 0,
+            'source': 'USER_EXPLICIT',
+            'type': 'USER_INPUT',
+            'status': 'DONE',
+            'created_at': '2026-12-27T16:46:22Z',
+            'content': '<USER_REQUEST>\nHello agy\n</USER_REQUEST>\n<ADDITIONAL_METADATA>x</ADDITIONAL_METADATA>',
+          })}\n');
+      await feed.poll();
+      expect(feed.state, ChatState.ready);
+      expect(say(feed.items), ['me: Hello agy']);
+
+      agyLog.writeAsStringSync(
+        '${jsonEncode({
+              'step_index': 1,
+              'source': 'MODEL',
+              'type': 'PLANNER_RESPONSE',
+              'status': 'DONE',
+              'created_at': '2026-12-27T16:46:23Z',
+              'content': 'Hi there!',
+            })}\n',
+        mode: FileMode.append,
+      );
+      await feed.poll();
+      expect(say(feed.items), ['me: Hello agy', 'it: Hi there!']);
+
+      // Switch conversation by closing the old lock and opening a new one.
+      lock.closeSync();
+      lock = null;
+      await feed.poll();
+      expect(feed.state, ChatState.unavailable);
+
+      final lock2 = File('${lockDir.path}/conv-2.lock')..createSync();
+      final brain2 = Directory('${dir.path}/.gemini/antigravity-cli/brain/conv-2/.system_generated/logs')
+        ..createSync(recursive: true);
+      File('${brain2.path}/transcript.jsonl').writeAsStringSync('${jsonEncode({
+            'step_index': 0,
+            'type': 'USER_INPUT',
+            'status': 'DONE',
+            'content': '<USER_REQUEST>\nSecond\n</USER_REQUEST>',
+          })}\n');
+      lock = lock2.openSync(mode: FileMode.write);
+      await feed.poll();
+      expect(feed.state, ChatState.ready);
+      expect(say(feed.items), ['me: Second']);
+      feed.dispose();
+    });
   }, skip: Platform.isWindows);
+
+  group('parseAgyTranscript', () {
+    test('extracts user requests, thinking, replies, and decodes tool args with out-of-order steps', () {
+      final items = parseAgyTranscript([
+        jsonEncode({
+          'step_index': 0,
+          'source': 'USER_EXPLICIT',
+          'type': 'USER_INPUT',
+          'status': 'DONE',
+          'created_at': '2026-12-27T16:46:22Z',
+          'content': '<USER_REQUEST>\nCheck status\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nnow\n</ADDITIONAL_METADATA>',
+          'media': [{'mime': 'image/png'}],
+        }),
+        // Tool result appears BEFORE PLANNER_RESPONSE on disk.
+        jsonEncode({
+          'step_index': 2,
+          'source': 'MODEL',
+          'type': 'RUN_COMMAND',
+          'status': 'DONE',
+          'exit_code': 0,
+          'created_at': '2026-12-27T16:46:25Z',
+          'content': 'Created At: 2026-12-27T17:46:25+01:00\nCompleted At: 2026-12-27T17:46:26+01:00\nclean',
+        }),
+        jsonEncode({
+          'step_index': 3,
+          'source': 'MODEL',
+          'type': 'GENERIC',
+          'status': 'ERROR',
+          'exit_code': 1,
+          'created_at': '2026-12-27T16:46:27Z',
+          'content': 'Created At: 2026-12-27T17:46:27+01:00\nboom',
+        }),
+        jsonEncode({
+          'step_index': 1,
+          'source': 'MODEL',
+          'type': 'PLANNER_RESPONSE',
+          'status': 'DONE',
+          'created_at': '2026-12-27T16:46:23Z',
+          'thinking': 'Let me check git.',
+          'content': 'Running checks.',
+          'tool_calls': [
+            {
+              'name': 'run_command',
+              'args': {'CommandLine': '"git status"', 'toolSummary': '"Git status"'},
+            },
+            {
+              'name': 'run_command',
+              'args': {'CommandLine': '"false"', 'toolSummary': '"Fail"'},
+            },
+          ],
+        }),
+        jsonEncode({
+          'step_index': 4,
+          'source': 'SYSTEM',
+          'type': 'CONVERSATION_HISTORY',
+          'status': 'DONE',
+        }),
+        jsonEncode({
+          'step_index': 5,
+          'source': 'SYSTEM',
+          'type': 'EPHEMERAL_MESSAGE',
+          'status': 'DONE',
+          'content': 'hidden reminder',
+        }),
+      ]);
+
+      expect(say(items), [
+        'me: Check status',
+        'thinking: Thought',
+        'it: Running checks.',
+        r'$ git status -> clean',
+        r'$ false -> boom (failed)',
+      ]);
+      expect((items.first as ChatMessage).images, 1);
+      final firstCmd = items[3] as ChatCommand;
+      expect(firstCmd.input['CommandLine'], 'git status');
+      expect(firstCmd.input['toolSummary'], 'Git status');
+    });
+
+    test('handles checkpoint, error, system message, unmatched result, unknown type, and bad JSON', () {
+      final items = parseAgyTranscript([
+        jsonEncode({
+          'step_index': 0,
+          'type': 'CHECKPOINT',
+          'content': 'summary',
+        }),
+        jsonEncode({
+          'step_index': 1,
+          'type': 'ERROR_MESSAGE',
+          'error': 'Parse failed\ndetails',
+          'content': 'Error body',
+        }),
+        jsonEncode({
+          'step_index': 2,
+          'type': 'SYSTEM_MESSAGE',
+          'content': 'Prefix\n<SYSTEM_MESSAGE>\nTask finished\n</SYSTEM_MESSAGE>',
+        }),
+        jsonEncode({
+          'step_index': 3,
+          'type': 'VIEW_FILE',
+          'status': 'DONE',
+          'content': 'Created At: x\nCompleted At: y\nfile body',
+        }),
+        jsonEncode({
+          'step_index': 4,
+          'type': 'FUTURE_TYPE',
+          'content': 'hi',
+        }),
+        '{not json',
+      ]);
+
+      expect(say(items), [
+        'compacted: Conversation compacted',
+        'error: Parse failed',
+        'event: System message',
+        r'$  -> file body',
+        'unsupported: Can\'t show this here: a "FUTURE_TYPE" entry',
+        'unsupported: Can\'t show this here: a line that could not be read',
+      ]);
+      expect((items[2] as ChatNote).body, 'Task finished');
+    });
+
+    final agyBrain = Directory('$home/.gemini/antigravity-cli/brain');
+    final agyFiles = agyBrain.existsSync()
+        ? [
+            for (final d in agyBrain.listSync().whereType<Directory>())
+              File('${d.path}/.system_generated/logs/transcript.jsonl'),
+          ].where((f) => f.existsSync()).toList()
+        : <File>[];
+
+    test('An output stays with its command when another has none', () {
+      String step(int n, String type, [Map more = const {}]) => jsonEncode({'step_index': n, 'type': type, 'status': 'DONE', ...more});
+      Map call(String c) => {'name': 'run_command', 'args': {'CommandLine': jsonEncode(c)}};
+      final commands = parseAgyTranscript([
+        step(1, 'PLANNER_RESPONSE', {'tool_calls': [call('interrupted')]}),
+        step(3, 'PLANNER_RESPONSE', {'tool_calls': [call('one'), call('missing'), call('three'), call('invalid')]}),
+        step(4, 'RUN_COMMAND', {'content': 'out one'}),
+        step(6, 'GENERIC', {'content': 'out three'}),
+        step(7, 'ERROR_MESSAGE', {'error': 'invalid tool call'}),
+        step(9, 'PLANNER_RESPONSE', {'tool_calls': [call('last')]}),
+        step(10, 'RUN_COMMAND', {'content': 'out last'}),
+      ]).cast<ChatCommand>();
+      expect([for (final c in commands) (c.summary, c.output, c.failed)], [
+        ('interrupted', null, false),
+        ('one', 'out one', false),
+        ('missing', null, false),
+        ('three', 'out three', false),
+        ('invalid', 'invalid tool call', true),
+        ('last', 'out last', false),
+      ]);
+    });
+
+    test('Real Antigravity transcripts parse with unique ids and nothing unsupported', () {
+      for (final f in agyFiles) {
+        final items = parseAgyTranscript(f.readAsLinesSync());
+        final name = f.path.split('/').reversed.elementAt(3);
+        expect(items.map((i) => i.id).toSet().length, items.length, reason: '$name: ids are unique');
+        expect(
+          [for (final i in items) if (i is ChatNote && i.kind == NoteKind.unsupported) i.title],
+          isEmpty,
+          reason: '$name: all understood',
+        );
+      }
+    }, skip: agyFiles.isEmpty);
+  });
 }

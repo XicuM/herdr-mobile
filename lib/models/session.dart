@@ -46,8 +46,19 @@ class SessionSnapshot {
 
 /// A space's checkout, as git says in its [WorkspaceModel.folder]: its top folder, its repo (the
 /// common git folder, the same for every worktree of it) and the repo's name, the branch (null when
-/// detached), the commits ahead of and behind its upstream, and whether it's a linked worktree.
-typedef GitInfo = ({String top, String repo, String name, String? branch, int ahead, int behind, bool linked});
+/// detached), the commits ahead of and behind its
+/// upstream, whether it's a linked worktree, and the lines added and removed since its last commit.
+typedef GitInfo = ({
+  String top,
+  String repo,
+  String name,
+  String? branch,
+  int ahead,
+  int behind,
+  bool linked,
+  int added,
+  int removed,
+});
 
 class WorkspaceModel {
   final String id;

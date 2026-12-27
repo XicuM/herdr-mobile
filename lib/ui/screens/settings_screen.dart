@@ -237,7 +237,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const ListTile(
               leading: Icon(Icons.forum_outlined),
               title: Text('Default view'),
-              subtitle: Text('What Claude agents open in. The button in the top bar switches just one. '
+              subtitle: Text('What Claude and Antigravity agents open in. The button in the top bar switches just one. '
                   'Other agents always open in their terminal.'),
             ),
             Padding(
@@ -275,7 +275,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             SwitchListTile(
               secondary: const Icon(Icons.psychology_outlined),
               title: const Text('Thinking'),
-              subtitle: const Text("Claude's thoughts, when it shares them"),
+              subtitle: const Text("The agent's thoughts, when it shares them"),
               value: client.chatOptions.thinking,
               onChanged: (v) => client.setChatOptions(thinking: v),
             ),
@@ -296,7 +296,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             SwitchListTile(
               secondary: const Icon(Icons.terminal),
               title: const Text('Terminal button'),
-              subtitle: const Text('Show it in the top bar. When Claude needs you, Answer still opens the terminal.'),
+              subtitle: const Text('Show it in the top bar. When the agent needs you, Answer still opens the terminal.'),
               value: client.chatTerminalButton,
               onChanged: client.setChatTerminalButton,
             ),

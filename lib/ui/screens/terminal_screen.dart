@@ -900,6 +900,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     _messageFocus.unfocus();
     FocusScope.of(context).unfocus();
     var changes = widget.client.changesOf(ws);
+    widget.client.refreshGit(); // the chip's counts, to agree with what's listed
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -2094,6 +2095,51 @@ class _TerminalScreenState extends State<TerminalScreen> {
           ),
         ),
         actions: [
+          if (pane != null && client.canChat(client.machine, pane.id) && (!chat || client.chatTerminalButton))
+            IconButton(
+              icon: Icon(chat ? Icons.terminal : Icons.forum_outlined),
+              tooltip: chat ? 'Show terminal' : 'Show as chat',
+              onPressed: () => _setChat(!chat),
+            ),
+          // What the space's checkout changed, its lines added and removed on a chip; a space outside git has
+          // nothing to show.
+          if (workspace?.git case final git?)
+            if (git.added == 0 && git.removed == 0)
+              IconButton(
+                icon: const Icon(Icons.difference_outlined),
+                tooltip: 'Changes',
+                onPressed: () => _showChanges(workspace!),
+              )
+            else
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: Tooltip(
+                  message: 'Changes',
+                  child: Material(
+                    color: scheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(16),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () => _showChanges(workspace!),
+                      child: Container(
+                        height: 32,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        alignment: Alignment.center,
+                        child: Text.rich(
+                          TextSpan(children: [
+                            if (git.added > 0)
+                              TextSpan(text: '+${_formatTokens(git.added)}', style: const TextStyle(color: Colors.green)),
+                            if (git.added > 0 && git.removed > 0) const TextSpan(text: ' '),
+                            if (git.removed > 0)
+                              TextSpan(text: '−${_formatTokens(git.removed)}', style: TextStyle(color: scheme.error)),
+                          ]),
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
           // The agent's usage from herdr-usage on its machine; hidden when none is recorded.
           if (currentAgent != null && currentUsage != null)
             Builder(
@@ -2105,8 +2151,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                     ? ((1.0 - currentUsage.highestPercent!).clamp(0.0, 1.0) * 100).round()
                     : null;
                 return Padding(
-                  // The Changes button's own padding is the gap when it follows.
-                  padding: EdgeInsets.only(right: workspace?.git != null ? 0 : 8),
+                  padding: const EdgeInsets.only(right: 8),
                   child: Tooltip(
                     message: 'Usage and quotas',
                     child: Material(
@@ -2142,20 +2187,6 @@ class _TerminalScreenState extends State<TerminalScreen> {
                   ),
                 );
               },
-            ),
-          if (pane != null && client.canChat(client.machine, pane.id) && (!chat || client.chatTerminalButton))
-            IconButton(
-              icon: Icon(chat ? Icons.terminal : Icons.forum_outlined),
-              tooltip: chat ? 'Show terminal' : 'Show as chat',
-              onPressed: () => _setChat(!chat),
-            ),
-          // What the space's checkout changed; a space outside git has nothing to show. Right of
-          // the usage.
-          if (workspace?.git != null)
-            IconButton(
-              icon: const Icon(Icons.difference_outlined),
-              tooltip: 'Changes',
-              onPressed: () => _showChanges(workspace!),
             ),
         ],
         // The workspace's tabs: top-rounded tabs, the current one filled with the terminal's background so it
@@ -2739,7 +2770,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                 hintText: _showingHistory
                                     ? 'Search recent messages…'
                                     : chat
-                                        ? (currentAgent?.status == 'blocked' ? 'Answer in the terminal first' : 'Message Claude…')
+                                        ? (currentAgent?.status == 'blocked' ? 'Answer in the terminal first' : 'Message ${widget.client.chatAgentName(widget.client.machine, pane?.id ?? '')}…')
                                         : 'Message terminal…',
                                 filled: true,
                                 fillColor: scheme.surfaceContainerHigh,

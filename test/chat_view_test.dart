@@ -108,12 +108,65 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('Only Claude has a chat', (tester) async {
+  testWidgets('Unsupported agents have no chat', (tester) async {
     await open(tester, agent: 'codex');
     expect(find.byType(ChatView), findsNothing);
     expect(find.byTooltip('Show as chat'), findsNothing);
     await close(tester);
   });
+
+  for (final agent in ['antigravity', 'agy']) {
+    testWidgets('$agent opens as a chat and shows Antigravity labels', (tester) async {
+      final agyLog = [
+        jsonEncode({
+          'step_index': 0,
+          'type': 'USER_INPUT',
+          'status': 'DONE',
+          'content': '<USER_REQUEST>\nRun agy check\n</USER_REQUEST>',
+        }),
+        jsonEncode({
+          'step_index': 1,
+          'type': 'PLANNER_RESPONSE',
+          'status': 'DONE',
+          'content': 'All **good**.',
+          'tool_calls': [
+            {
+              'name': 'run_command',
+              'args': {'CommandLine': '"echo ok"', 'toolSummary': '"Echo check"'},
+            },
+          ],
+        }),
+        jsonEncode({
+          'step_index': 2,
+          'type': 'GENERIC',
+          'status': 'DONE',
+          'exit_code': 0,
+          'content': 'Created At: t\nCompleted At: t\nok',
+        }),
+      ];
+      await open(tester, agent: agent, status: 'blocked');
+      client.chatExec = (argv) async => (
+            code: 0,
+            out: 'chat c1 1 ${agyLog.length} x reset\n${agyLog.map((l) => '$l\n').join()}',
+            err: '',
+            truncated: false,
+          );
+      // Recreate the feed with the Antigravity exec mock by toggling view.
+      await tester.tap(find.byTooltip('Show terminal'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('Show as chat'));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byType(ChatView), findsOneWidget);
+      expect(find.text('Run agy check'), findsOneWidget);
+      expect(find.text(r'$ echo ok'), findsOneWidget);
+      expect(find.text('Echo check'), findsOneWidget);
+      expect(shown(tester), contains('All good.'));
+      expect(find.text('Antigravity needs you'), findsOneWidget);
+      await close(tester);
+    });
+  }
 
   testWidgets('My words are in a bubble; replies are on the background, with their tags', (tester) async {
     String? url;
