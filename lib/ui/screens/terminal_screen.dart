@@ -2139,20 +2139,36 @@ class _TerminalScreenState extends State<TerminalScreen> {
             borderRadius: BorderRadius.circular(8),
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    title,
-                    style: Theme.of(context).textTheme.titleMedium,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  if (workspace != null) ...[
+                    ProjectIcon(
+                      name: title,
+                      spaceColor: client.spaceColorOf(client.machine, workspace.id),
+                      icon: workspace.icon,
+                      size: 28,
+                    ),
+                    const SizedBox(width: 10),
+                  ],
+                  Flexible(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          title,
+                          style: Theme.of(context).textTheme.titleMedium,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        // Its repo, branch and ↑↓, as the drawer shows under it.
+                        if (workspace != null)
+                          if (gitTail(workspace, false, scheme) case final git?)
+                            DefaultTextStyle.merge(style: Theme.of(context).textTheme.bodySmall, child: git),
+                      ],
+                    ),
                   ),
-                  // Its repo, branch and ↑↓, as the drawer shows under it.
-                  if (workspace != null)
-                    if (gitTail(workspace, false, scheme) case final git?)
-                      DefaultTextStyle.merge(style: Theme.of(context).textTheme.bodySmall, child: git),
                 ],
               ),
             ),

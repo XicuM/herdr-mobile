@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_color_utilities/material_color_utilities.dart';
 import '../../models/session.dart';
 import '../../services/herdr_client.dart';
@@ -31,6 +32,80 @@ Color markOf(String? color, Brightness brightness) {
     final hue = Hct.fromInt(_mark[key]!.$1.value);
     return Color(TonalPalette.of(hue.hue, hue.chroma.clamp(36, 200).toDouble()).get(brightness == Brightness.dark ? 80 : 40));
   });
+}
+
+/// A GitLab-style rounded-square project avatar: the repo's discovered [icon], or a tinted monogram using
+/// the space's colour and the uppercased first character of [name].
+class ProjectIcon extends StatelessWidget {
+  final String name;
+  final String? spaceColor;
+  final ProjectIconData? icon;
+  final double size;
+
+  const ProjectIcon({
+    super.key,
+    required this.name,
+    this.spaceColor,
+    this.icon,
+    this.size = 28,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final brightness = Theme.of(context).brightness;
+    final dark = brightness == Brightness.dark;
+    final accent = markOf(spaceColor, brightness);
+    final radius = BorderRadius.circular((size * 0.25).clamp(4.0, 8.0));
+    final trimmed = name.trim();
+    final initial = trimmed.isEmpty ? '?' : String.fromCharCode(trimmed.runes.first).toUpperCase();
+
+    final monogram = Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: accent.withAlpha(dark ? 45 : 35),
+        borderRadius: radius,
+        border: Border.all(color: accent.withAlpha(dark ? 70 : 65), width: 1),
+      ),
+      child: Text(
+        initial,
+        style: TextStyle(
+          color: accent,
+          fontSize: size * 0.5,
+          fontWeight: FontWeight.w600,
+          height: 1,
+        ),
+      ),
+    );
+
+    if (icon case final data?) {
+      return ClipRRect(
+        borderRadius: radius,
+        child: SizedBox(
+          width: size,
+          height: size,
+          child: data.svg
+              ? SvgPicture.memory(
+                  data.bytes,
+                  width: size,
+                  height: size,
+                  fit: BoxFit.contain,
+                  placeholderBuilder: (_) => monogram,
+                )
+              : Image.memory(
+                  data.bytes,
+                  width: size,
+                  height: size,
+                  fit: BoxFit.cover,
+                  gaplessPlayback: true,
+                  errorBuilder: (_, __, ___) => monogram,
+                ),
+        ),
+      );
+    }
+    return monogram;
+  }
 }
 
 /// The home screen's drawer, modelled on Herdr's spaces sidebar in M3's navigation drawer: every machine under a

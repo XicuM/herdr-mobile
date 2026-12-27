@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ui' as ui;
 import 'dart:io';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:herdr_mobile/models/session.dart';
 import 'package:herdr_mobile/models/agent_status.dart';
@@ -677,8 +679,8 @@ void main() {
       expect(find.textContaining('+2', findRichText: true), findsOneWidget);
       expect(find.text('app.dart'), findsOneWidget);
       expect(find.text('lib'), findsOneWidget);
-      expect(find.text('A'), findsNWidgets(2));
-      expect(find.text('M'), findsOneWidget);
+      expect(find.descendant(of: find.byType(BottomSheet), matching: find.text('A')), findsNWidgets(2));
+      expect(find.descendant(of: find.byType(BottomSheet), matching: find.text('M')), findsOneWidget);
 
       // Tapped, its hunks, each line numbered where it is: a removed one in the old file, the rest the new.
       await tester.tap(find.text('app.dart'));
@@ -694,6 +696,96 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       expect(find.text('Binary file'), findsOneWidget);
+    });
+
+    testWidgets('Top bar shows a monogram when no project icon is set', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = HerdrClientService()
+        ..setMachines(['100.1.2.3:7788'], [])
+        ..setSnapshotForTesting(SessionSnapshot(workspaces: [
+          WorkspaceModel(id: 'w1', number: 1, label: 'herdr-mobile', agentStatus: 'idle'),
+        ], tabs: [
+          TabModel(id: 'w1:t0', workspaceId: 'w1', number: 1, label: 'sh', agentStatus: 'idle'),
+        ], panes: [
+          PaneModel(id: 'w1:p0', workspaceId: 'w1', tabId: 'w1:t0', focused: true, terminalTitle: '', agentStatus: 'idle'),
+        ], agents: []))
+        ..selectPane('w1:p0');
+      await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
+      final icon = find.byType(ProjectIcon);
+      expect(icon, findsOneWidget);
+      expect(find.descendant(of: icon, matching: find.text('H')), findsOneWidget);
+      expect(find.descendant(of: icon, matching: find.byType(Image)), findsNothing);
+    });
+
+    testWidgets('Top bar shows a PNG project icon instead of the monogram', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final png = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      );
+      final client = HerdrClientService()
+        ..setMachines(['100.1.2.3:7788'], [])
+        ..setSnapshotForTesting(SessionSnapshot(workspaces: [
+          WorkspaceModel(
+            id: 'w1',
+            number: 1,
+            label: 'herdr-mobile',
+            agentStatus: 'idle',
+            icon: (bytes: png, svg: false),
+          ),
+        ], tabs: [
+          TabModel(id: 'w1:t0', workspaceId: 'w1', number: 1, label: 'sh', agentStatus: 'idle'),
+        ], panes: [
+          PaneModel(id: 'w1:p0', workspaceId: 'w1', tabId: 'w1:t0', focused: true, terminalTitle: '', agentStatus: 'idle'),
+        ], agents: []))
+        ..selectPane('w1:p0');
+      await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
+      final icon = find.byType(ProjectIcon);
+      expect(icon, findsOneWidget);
+      expect(find.descendant(of: icon, matching: find.byType(Image)), findsOneWidget);
+      expect(find.descendant(of: icon, matching: find.text('H')), findsNothing);
+    });
+
+    testWidgets('Top bar shows an SVG project icon instead of the monogram', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final svg = Uint8List.fromList(utf8.encode(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="red"/></svg>',
+      ));
+      final client = HerdrClientService()
+        ..setMachines(['100.1.2.3:7788'], [])
+        ..setSnapshotForTesting(SessionSnapshot(workspaces: [
+          WorkspaceModel(
+            id: 'w1',
+            number: 1,
+            label: 'herdr-mobile',
+            agentStatus: 'idle',
+            icon: (bytes: svg, svg: true),
+          ),
+        ], tabs: [
+          TabModel(id: 'w1:t0', workspaceId: 'w1', number: 1, label: 'sh', agentStatus: 'idle'),
+        ], panes: [
+          PaneModel(id: 'w1:p0', workspaceId: 'w1', tabId: 'w1:t0', focused: true, terminalTitle: '', agentStatus: 'idle'),
+        ], agents: []))
+        ..selectPane('w1:p0');
+      await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
+      final icon = find.byType(ProjectIcon);
+      expect(icon, findsOneWidget);
+      expect(find.descendant(of: icon, matching: find.byType(SvgPicture)), findsOneWidget);
+    });
+
+    testWidgets('ProjectIcon handles empty and emoji names', (tester) async {
+      await tester.pumpWidget(const MaterialApp(
+        home: Scaffold(
+          body: Row(
+            children: [
+              ProjectIcon(name: '   '),
+              ProjectIcon(name: '🚀 launch'),
+            ],
+          ),
+        ),
+      ));
+      expect(tester.takeException(), isNull);
+      expect(find.text('?'), findsOneWidget);
+      expect(find.text('🚀'), findsOneWidget);
     });
 
     testWidgets('The drawer nests worktrees under their repo and shows only unusual git', (tester) async {

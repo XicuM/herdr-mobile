@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 class SessionSnapshot {
   final String? focusedPaneId;
   final List<WorkspaceModel> workspaces;
@@ -59,6 +61,9 @@ typedef GitInfo = ({
   int changed,
 });
 
+/// A project's icon discovered from its repository root (`logo.*` / `icon.*`).
+typedef ProjectIconData = ({Uint8List bytes, bool svg});
+
 class WorkspaceModel {
   final String id;
   final int number;
@@ -75,6 +80,9 @@ class WorkspaceModel {
   /// Its checkout, null outside git or before git has been asked.
   final GitInfo? git;
 
+  /// Its repository icon (`logo.*` / `icon.*`), null when none was found or before it has been asked.
+  final ProjectIconData? icon;
+
   WorkspaceModel({
     required this.id,
     required this.number,
@@ -84,6 +92,7 @@ class WorkspaceModel {
     required this.agentStatus,
     this.folder = '',
     this.git,
+    this.icon,
   });
 
   String get displayName => label.isNotEmpty ? label : 'workspace $number';
