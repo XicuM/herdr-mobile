@@ -102,6 +102,7 @@ class HerdrApp : Application() {
                 "askBattery" -> askBattery()
                 "openNotificationSettings" -> openNotificationSettings()
                 "isIgnoringBatteryOptimizations" -> return@setMethodCallHandler result.success(isIgnoringBatteryOptimizations())
+                "pickFile" -> return@setMethodCallHandler pickFile(result)
                 "scan" -> return@setMethodCallHandler scan(result)
                 // Material You's accent, from the wallpaper (Android 12+).
                 "sdk" -> return@setMethodCallHandler result.success(Build.VERSION.SDK_INT)
@@ -115,6 +116,29 @@ class HerdrApp : Application() {
         }
         engine.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault())
         FlutterEngineCache.getInstance().put(ENGINE, engine)
+    }
+
+    private var pick: MethodChannel.Result? = null
+
+    /** Opens the system's file picker; [MainActivity] reads what it picks and answers through [picked]. */
+    private fun pickFile(result: MethodChannel.Result) {
+        val activity = activity ?: return result.error("pick", "the app isn't on screen", null)
+        picked { it.success(null) }
+        pick = result
+        try {
+            @Suppress("DEPRECATION")
+            activity.startActivityForResult(
+                Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK_FILE)
+        } catch (e: ActivityNotFoundException) {
+            picked { it.error("pick", "no file picker on this phone", null) }
+        }
+    }
+
+    /** Answers the pick Dart waits for, if any, once. */
+    fun picked(answer: (MethodChannel.Result) -> Unit) {
+        val result = pick ?: return
+        pick = null
+        answer(result)
     }
 
     /** A QR code's text, read by Play services' own scanner (no camera permission here); null if cancelled. */
@@ -242,19 +266,19 @@ class HerdrApp : Application() {
         channel.invokeMethod("open", open)
     }
 
-    private var pendingShared: ByteArray? = null
+    private var pendingShared: (() -> Unit)? = null
 
-    /** Hands an image shared to the app to Dart, holding it until Dart has started listening. */
-    fun shared(bytes: ByteArray) {
-        pendingShared = bytes
+    /** Hands a file shared to the app (null: none to read) to Dart, holding it until Dart has started listening. */
+    fun shared(file: Map<String, Any>?) {
+        pendingShared = { channel.invokeMethod("shared", file) }
         flushShared()
     }
 
     private fun flushShared() {
-        val bytes = pendingShared ?: return
+        val send = pendingShared ?: return
         if (!dartReady) return
         pendingShared = null
-        channel.invokeMethod("shared", bytes)
+        send()
     }
 
     /** Asks for the notification permission, then (from MainActivity) for leave to run in the background. */
@@ -296,6 +320,7 @@ class HerdrApp : Application() {
     }
 
     companion object {
+        const val PICK_FILE = 0x4846 // a request code
         const val ENGINE = "main"
         const val STATUS_ID = 1
         const val STATUS = "status"

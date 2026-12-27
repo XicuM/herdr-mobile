@@ -2,10 +2,13 @@ package dev.herdr.herdr_mobile
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterEngineCache
+import kotlin.concurrent.thread
 
 /** Shows the engine [HerdrApp] owns, which outlives this activity. */
 class MainActivity : FlutterActivity() {
@@ -66,20 +69,42 @@ class MainActivity : FlutterActivity() {
         app.askBattery()
     }
 
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode != HerdrApp.PICK_FILE) return super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data
+        if (resultCode != RESULT_OK || uri == null) app.picked { it.success(null) }
+        else read(uri) { file ->
+            app.picked { if (file == null) it.error("pick", "it could not be read", null) else it.success(file) }
+        }
+    }
+
+    /**
+     * Reads [uri]'s name and bytes for Dart, off the main thread since it may have to be downloaded, and
+     * gives [done] null when it can't. Past 8 MB it reads one byte more, enough for Dart to refuse it.
+     */
+    private fun read(uri: Uri, done: (Map<String, Any>?) -> Unit) = thread {
+        val file = try {
+            val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+            contentResolver.openInputStream(uri)?.use {
+                mapOf("name" to (name ?: uri.lastPathSegment ?: "file"), "bytes" to it.readNBytesCompat(8 * 1024 * 1024 + 1))
+            }
+        } catch (e: Exception) { null }
+        runOnUiThread { done(file) }
+    }
+
     /**
      * A tapped alert carries the machine and pane to open, and its button a file an agent sent.
-     * An image shared from another app goes to Dart to attach; past 8 MB it reads one byte more,
-     * enough for Dart to refuse it as too big.
+     * A file shared from another app goes to Dart to attach, or null when it shared none (a link, text).
      */
     private fun open(intent: Intent) {
         if (intent.action == Intent.ACTION_SEND) {
             @Suppress("DEPRECATION")
-            val uri = intent.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM) ?: return
+            val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
             intent.action = null // a recreated activity doesn't attach it again
-            val bytes = try {
-                contentResolver.openInputStream(uri)?.use { it.readNBytesCompat(8 * 1024 * 1024 + 1) }
-            } catch (e: Exception) { null }
-            if (bytes != null) app.shared(bytes)
+            if (uri == null) app.shared(null) else read(uri) { app.shared(it) }
             return
         }
         val machine = intent.getStringExtra("machine") ?: return

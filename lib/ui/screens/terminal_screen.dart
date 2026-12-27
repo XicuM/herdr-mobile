@@ -78,7 +78,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     onContentInserted: (content) {
       final bytes = content.data;
       if (bytes == null || !widget.client.connected) return;
-      _uploadImage(bytes, failure: 'Could not paste that image');
+      _uploadImage(bytes);
     },
   );
   final _termFocus = FocusNode(); // the terminal's, to open the keyboard when a tap lifts ([_onTap])
@@ -175,7 +175,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     _lifecycle = AppLifecycleListener(onStateChange: (_) => _connectTerminal());
     _connectTerminal();
     if (widget.client.selectedPaneId case final paneId?) _swapDraft('${widget.client.machine}/$paneId');
-    _takeSharedImage();
+    _takeSharedFile();
     SharedPreferences.getInstance().then((p) {
       _prefs = p;
       _history = p.getStringList('message_history') ?? [];
@@ -670,53 +670,52 @@ class _TerminalScreenState extends State<TerminalScreen> {
     });
   }
 
-  /// Picks an image and uploads it as an `@`-reference for the box ([_uploadImage]).
-  Future<void> _attachImage() async {
-    if (_uploadingImage) return;
-    const images = XTypeGroup(label: 'images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp']);
-    late final XFile? file;
+  /// Picks a file of any kind and uploads it as an `@`-reference for the box ([_upload]).
+  Future<void> _attachFile() async {
+    if (_uploading) return;
+    late final AttachedFile? file;
     try {
-      file = await openFile(acceptedTypeGroups: [images]);
+      if (Platform.isAndroid) {
+        file = await widget.client.pickFile();
+      } else {
+        final picked = await openFile();
+        if (picked != null) AttachedImage.checkSize(await picked.length()); // before reading it all
+        file = picked == null ? null : (name: picked.name, bytes: await picked.readAsBytes());
+      }
     } catch (e) {
-      return _imageError('Could not open the file picker ($e).');
+      return _attachError('Could not attach that file (${e is PlatformException ? e.message : e}).');
     }
     if (file == null || !mounted) return; // picked nothing
-    late final Uint8List bytes;
-    try {
-      bytes = await file.readAsBytes();
-    } catch (e) {
-      return _imageError('Could not read that image ($e).');
-    }
-    await _uploadImage(bytes, failure: 'Could not attach that image');
+    await _upload(file, failure: 'Could not attach that file');
   }
 
-  /// An image shared to the app ([HerdrClientService.sharedImage]) attaches to this pane's box, once
+  /// A file shared to the app ([HerdrClientService.sharedFile]) attaches to this pane's box, once
   /// there is a pane on a connected machine to put it beside; the box comes back if the keys had it.
-  void _takeSharedImage() {
+  void _takeSharedFile() {
     final client = widget.client;
-    final bytes = client.sharedImage;
-    if (bytes == null || client.selectedPaneId == null || !client.connected) return;
-    client.sharedImage = null;
+    final file = client.sharedFile;
+    if (file == null || client.selectedPaneId == null || !client.connected) return;
+    client.sharedFile = null;
     if (client.keyBar) WidgetsBinding.instance.addPostFrameCallback((_) => client.setKeyBar(false));
-    _uploadImage(bytes, failure: 'Could not attach that image');
+    _upload(file, failure: 'Could not attach that file');
   }
 
-  void _imageError(String message) {
+  void _attachError(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
-  bool _uploadingImage = false; // an upload in flight: the attach button shows it, another waits
+  bool _uploading = false; // an upload in flight: the attach button shows it, another waits
 
-  /// Uploads [bytes] to the active machine's bridge ([HerdrClientService.uploadImage]) and puts the
+  /// Puts [file] beside the pane's terminal ([HerdrClientService.uploadFile]) and puts the
   /// reference it answers in the box, or types it into the pane's own prompt when [intoTerminal]:
   /// nothing binary ever reaches a pane, the agent opens the file. [failure] starts the error shown.
-  Future<void> _uploadImage(Uint8List bytes, {required String failure, bool intoTerminal = false}) async {
-    if (_uploadingImage) return;
-    setState(() => _uploadingImage = true);
+  Future<void> _upload(AttachedFile file, {required String failure, bool intoTerminal = false}) async {
+    if (_uploading) return;
+    setState(() => _uploading = true);
     try {
-      final (image, mime) = AttachedImage.uploadable(bytes);
-      final path = await widget.client.uploadImage(image, mime);
+      AttachedImage.checkSize(file.bytes.length);
+      final path = await widget.client.uploadFile(file);
       if (path == null || !mounted) return; // reported through onError
       final ref = AttachedImage.formatReference(_currentAgent()?.name, path);
       if (intoTerminal) {
@@ -727,10 +726,22 @@ class _TerminalScreenState extends State<TerminalScreen> {
       final next = cur.isEmpty ? ref : '${cur.endsWith(' ') ? cur : '$cur '}$ref';
       _message.value = TextEditingValue(text: next, selection: TextSelection.collapsed(offset: next.length));
     } catch (e) {
-      _imageError('$failure ($e).');
+      _attachError('$failure ($e).');
     } finally {
-      if (mounted) setState(() => _uploadingImage = false);
+      if (mounted) setState(() => _uploading = false);
     }
+  }
+
+  /// Uploads a pasted image, as [_upload] does a file.
+  Future<void> _uploadImage(Uint8List bytes, {bool intoTerminal = false}) async {
+    const failure = 'Could not paste that image';
+    late final AttachedFile file;
+    try {
+      file = AttachedImage.pasted(bytes);
+    } catch (e) {
+      return _attachError('$failure ($e).');
+    }
+    await _upload(file, failure: failure, intoTerminal: intoTerminal);
   }
 
   /// Pastes an image from the clipboard into the box as an `@`-reference ([_uploadImage]); text is
@@ -738,14 +749,14 @@ class _TerminalScreenState extends State<TerminalScreen> {
   /// read first, and [Clipboard.getData] is not asked at all: an image has no text to find, and that
   /// ask is a round trip through the desktop's clipboard to whoever owns it.
   void _pasteClipboardImage() {
-    if (_uploadingImage || !widget.client.connected) return;
+    if (_uploading || !widget.client.connected) return;
     () async {
       try {
         final bytes = await AttachedImage.readClipboardImage();
         if (bytes == null || !mounted) return; // text (or nothing): the field pastes it
-        await _uploadImage(bytes, failure: 'Could not paste that image');
+        await _uploadImage(bytes);
       } catch (e) {
-        _imageError('Could not paste that image ($e).');
+        _attachError('Could not paste that image ($e).');
       }
     }();
   }
@@ -759,10 +770,10 @@ class _TerminalScreenState extends State<TerminalScreen> {
       try {
         final bytes = await AttachedImage.readClipboardImage();
         if (!mounted) return;
-        if (bytes != null) return await _uploadImage(bytes, failure: 'Could not paste that image', intoTerminal: true);
+        if (bytes != null) return await _uploadImage(bytes, intoTerminal: true);
         _pasteFromClipboard((await Clipboard.getData(Clipboard.kTextPlain))?.text);
       } catch (e) {
-        _imageError('Could not paste that image ($e).');
+        _attachError('Could not paste that image ($e).');
       }
     }();
   }
@@ -1827,7 +1838,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     final key = paneId == null ? null : '${widget.client.machine}/$paneId';
     if (key != _draftKey) _swapDraft(key);
     if (key != _visiting) _visiting = null;
-    _takeSharedImage();
+    _takeSharedFile();
     // Switched off (e.g. from the notification, or its sheet) or removed: nothing to show, so back to the
     // agents, once, along with whatever is open over it.
     final client = widget.client;
@@ -2752,14 +2763,14 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                 suffixIcon: _showingHistory
                                     ? null
                                     : IconButton(
-                                        tooltip: _uploadingImage ? 'Uploading image…' : 'Attach image',
-                                        icon: _uploadingImage
+                                        tooltip: _uploading ? 'Uploading file…' : 'Attach file',
+                                        icon: _uploading
                                             ? const SizedBox.square(
                                                 dimension: 18,
                                                 child: CircularProgressIndicator(strokeWidth: 2),
                                               )
-                                            : const Icon(Icons.image_outlined),
-                                        onPressed: _uploadingImage ? null : _attachImage,
+                                            : const Icon(Icons.attach_file),
+                                        onPressed: _uploading ? null : _attachFile,
                                       ),
                               ),
                             ),

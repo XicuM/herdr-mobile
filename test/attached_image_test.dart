@@ -19,15 +19,26 @@ void main() {
     expect(AttachedImage.mimeOf(Uint8List(0)), isNull);
   });
 
-  test('uploadable sends an image as it came', () {
+  test('a pasted image is named after its type, and must be one', () {
     final png = Uint8List.fromList(pngMagic);
-    expect(AttachedImage.uploadable(png), (png, 'image/png'));
+    expect(AttachedImage.pasted(png), (name: 'image.png', bytes: png));
+    expect(AttachedImage.pasted(Uint8List.fromList(const [0xFF, 0xD8, 0xFF])).name, 'image.jpg');
+    expect(() => AttachedImage.pasted(Uint8List.fromList('hello'.codeUnits)), throwsA(isA<String>()));
   });
 
-  test('uploadable refuses what the bridge would', () {
-    final big = Uint8List(AttachedImage.maxBytes + 1)..setAll(0, pngMagic);
-    expect(() => AttachedImage.uploadable(big), throwsStateError);
-    expect(() => AttachedImage.uploadable(Uint8List.fromList('hello'.codeUnits)), throwsStateError);
+  test('checkSize refuses what herdr-core would', () {
+    AttachedImage.checkSize(AttachedImage.maxBytes);
+    expect(() => AttachedImage.checkSize(AttachedImage.maxBytes + 1), throwsA(isA<String>()));
+  });
+
+  test('safeName keeps a name whole in an @-reference', () {
+    expect(AttachedImage.safeName('my report (1).pdf'), 'my-report-1.pdf');
+    expect(AttachedImage.safeName('build_log-2.tar.gz'), 'build_log-2.tar.gz');
+    expect(AttachedImage.safeName('.env'), '.env');
+    expect(AttachedImage.safeName('informació.txt'), 'informació.txt');
+    expect(AttachedImage.safeName('../a/b.txt'), '..-a-b.txt');
+    expect(AttachedImage.safeName('..'), 'file');
+    expect(AttachedImage.safeName('???'), 'file');
   });
 
   test('pickClipboardType prefers images, then typeless bytes', () {

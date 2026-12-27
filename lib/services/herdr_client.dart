@@ -6,6 +6,7 @@ import 'package:material_color_utilities/material_color_utilities.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'attached_image.dart';
 import '../models/session.dart';
 import '../ui/widgets/agent_avatar.dart';
 import '../models/transcript.dart';
@@ -150,9 +151,9 @@ class HerdrClientService extends ChangeNotifier {
   void Function()? onOpenTerminal;
   bool openTerminalRequested = false;
 
-  /// An image shared to the app from another (Android's Share), waiting for an open terminal to
+  /// A file shared to the app from another (Android's Share), waiting for an open terminal to
   /// attach it to its message box (`TerminalScreen` takes it).
-  Uint8List? sharedImage;
+  AttachedFile? sharedFile;
 
   HerdrClientService() {
     _android.setMethodCallHandler((call) async {
@@ -164,9 +165,11 @@ class HerdrClientService extends ChangeNotifier {
         return notifyListeners();
       }
       if (call.method == 'shared') {
-        sharedImage = call.arguments as Uint8List;
+        final file = _attached(call.arguments);
+        if (file == null) return onError?.call('Could not read what was shared: only files can be attached.');
+        sharedFile = file;
         notifyListeners(); // an open terminal takes it here
-        if (sharedImage != null) onError?.call('Open an agent to attach the shared image.');
+        if (sharedFile != null) onError?.call('Open an agent to attach the shared file.');
         return;
       }
       if (call.method != 'open') return;
@@ -2314,16 +2317,24 @@ done''';
     if (t is String && m == machine) selectPane(t.substring(t.lastIndexOf('/') + 1));
   }
 
-  /// Puts image [bytes] beside the selected terminal, on its machine, for its agent to read. Returns the
+  /// A file as Android hands it over, or null when it had none to read.
+  static AttachedFile? _attached(Object? file) =>
+      file is Map ? (name: file['name'] as String, bytes: file['bytes'] as Uint8List) : null;
+
+  /// Android's file picker; null when nothing was picked. Not file_selector's, which reads the whole
+  /// file into memory whatever its size: this one stops a byte past what can be attached.
+  Future<AttachedFile?> pickFile() async => _attached(await _android.invokeMethod('pickFile'));
+
+  /// Puts [file] beside the selected terminal, on its machine, for its agent to read. Returns the
   /// path for `@`-references, or null (already reported to [onError]).
-  Future<String?> uploadImage(List<int> bytes, String mime) async {
+  Future<String?> uploadFile(AttachedFile file) async {
     final pane = selectedPaneId;
     if (pane == null) return null;
     final (_, prefix) = _route(machine);
-    final res = await _core('attach image', machine, 'terminal.put', {
+    final res = await _core('attach file', machine, 'terminal.put', {
       'terminal': '$prefix$pane',
-      'name': 'image.${mime.split('/').last.replaceAll('jpeg', 'jpg')}',
-      'data': base64Encode(bytes),
+      'name': AttachedImage.safeName(file.name),
+      'data': base64Encode(file.bytes),
     });
     return res is Map ? res['path'] as String? : null;
   }
