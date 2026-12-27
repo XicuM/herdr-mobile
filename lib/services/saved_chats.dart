@@ -11,7 +11,8 @@ typedef SavedChat = ({TranscriptFormat format, String session, int first, int la
 /// What the phone keeps to be read without a connection: each chat's latest part, and each machine's agents.
 ///
 /// A folder per machine in the app's private storage (never in a backup), with `agents.json` and a `.chat`
-/// per terminal: a line of JSON saying what it is, then the transcript's lines. Written one at a time, to a
+/// per terminal: a line of JSON saying what it is, then the transcript's lines. A terminal with messages not
+/// sent yet has them in a `.queue`. Written one at a time, to a
 /// file beside it that then takes its place, so one cut short leaves the one before.
 class SavedChats {
   SavedChats(this.dir);
@@ -51,6 +52,8 @@ class SavedChats {
 
   String _machineDir(String m) => '${dir.path}/${Uri.encodeComponent(m)}';
   String _chat(String m, String pane) => '${_machineDir(m)}/${Uri.encodeComponent(pane)}.chat';
+
+  String _queue(String m, String pane) => '${_machineDir(m)}/${Uri.encodeComponent(pane)}.queue';
 
   void _run(Future<void> Function() what) {
     _io = _io.then((_) => what()).catchError((Object e) => debugPrint('Keeping chats failed: $e'));
@@ -138,15 +141,45 @@ class SavedChats {
 
   void deleteChat(String m, String pane) => _delete(_chat(m, pane));
 
-  /// Lets go of [m]'s chats whose terminals aren't in [panes] any more.
+  /// Keeps the messages of [pane]'s chat that aren't sent yet, queued or not known to have arrived.
+  void savePending(String m, String pane, List<({String text, bool queued})> messages) {
+    final path = _queue(m, pane);
+    if (messages.isEmpty) return _delete(path);
+    _write(path, jsonEncode([for (final p in messages) {'text': p.text, 'queued': p.queued}]));
+  }
+
+  /// [m]'s messages not sent yet, by terminal.
+  Map<String, List<({String text, bool queued})>> pending(String m) {
+    final out = <String, List<({String text, bool queued})>>{};
+    try {
+      final d = Directory(_machineDir(m));
+      if (!d.existsSync()) return out;
+      for (final f in d.listSync()) {
+        if (!f.path.endsWith('.queue')) continue;
+        try {
+          final list = jsonDecode(_read(f.path) ?? '[]') as List;
+          final pane = Uri.decodeComponent(f.uri.pathSegments.last.replaceFirst(RegExp(r'\.queue$'), ''));
+          out[pane] = [for (final p in list) (text: p['text'] as String, queued: p['queued'] == true)];
+        } catch (e) {
+          debugPrint('Reading ${f.path} failed: $e');
+        }
+      }
+    } catch (e) {
+      debugPrint('Reading the messages of $m failed: $e');
+    }
+    return out;
+  }
+
+  /// Lets go of [m]'s chats, and messages, whose terminals aren't in [panes] any more.
   void keepOnly(String m, Set<String> panes) {
-    final keep = {for (final p in panes) _chat(m, p)};
-    _writing.removeWhere((path, _) => path.startsWith('${_machineDir(m)}/') && path.endsWith('.chat') && !keep.contains(path));
+    final keep = {for (final p in panes) ...[_chat(m, p), _queue(m, p)]};
+    bool gone(String path) => (path.endsWith('.chat') || path.endsWith('.queue')) && !keep.contains(path);
+    _writing.removeWhere((path, _) => path.startsWith('${_machineDir(m)}/') && gone(path));
     _run(() async {
       final d = Directory(_machineDir(m));
       if (!await d.exists()) return;
       await for (final f in d.list()) {
-        if (f.path.endsWith('.chat') && !keep.contains(f.path) && !_writing.containsKey(f.path)) await f.delete();
+        if (gone(f.path) && !_writing.containsKey(f.path)) await f.delete();
       }
     });
   }

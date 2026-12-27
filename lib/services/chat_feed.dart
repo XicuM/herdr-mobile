@@ -11,9 +11,12 @@ enum ChatState { loading, ready, empty, unavailable }
 /// A message sent from the chat, until the transcript shows the agent has it.
 class PendingMessage {
   PendingMessage(this.text, this._known, {this.queued = false}) : at = DateTime.now();
-  final String text;
+  String text;
   DateTime at;
   bool queued;
+
+  /// The agent's terminal took it: only its transcript is still to show it.
+  bool sent = false;
 
   /// The person's messages already there, which can't be this one.
   final Set<String> _known;
@@ -41,6 +44,7 @@ class ChatFeed extends ChangeNotifier {
     List<PendingMessage>? pending,
     SavedChat? saved,
     this.save,
+    this.onPending,
     this.onDispose,
   }) : pending = pending ?? [] {
     // One of another agent's, that ran in the same terminal before, isn't this one's.
@@ -62,6 +66,9 @@ class ChatFeed extends ChangeNotifier {
   final String? Function()? sessionHint;
   final String? Function()? cwd;
   final void Function(SavedChat? chat)? save;
+
+  /// Called when [pending] changes, to keep what isn't sent yet.
+  final VoidCallback? onPending;
   final VoidCallback? onDispose;
 
   /// While it changes, it's kept this often, and once more when it's left.
@@ -138,9 +145,14 @@ class ChatFeed extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  void clearPending() {
-    if (pending.isEmpty) return;
-    pending.clear();
+  /// Lets go of the messages the agent took, which a new conversation won't show; never of one it hasn't.
+  void clearSent() {
+    pending.removeWhere((p) => p.sent);
+    _pendingChanged();
+  }
+
+  void _pendingChanged() {
+    onPending?.call();
     if (!_disposed) notifyListeners();
   }
 
@@ -282,7 +294,7 @@ class ChatFeed extends ChangeNotifier {
   PendingMessage sending(String text) {
     final p = PendingMessage(text, {..._mine()});
     pending.add(p);
-    notifyListeners();
+    _pendingChanged();
     return p;
   }
 
@@ -290,7 +302,7 @@ class ChatFeed extends ChangeNotifier {
   PendingMessage queue(String text) {
     final p = PendingMessage(text, {..._mine()}, queued: true);
     pending.add(p);
-    notifyListeners();
+    _pendingChanged();
     return p;
   }
 
@@ -299,22 +311,28 @@ class ChatFeed extends ChangeNotifier {
     p.queued = false;
     p.at = DateTime.now();
     p._known.addAll(_mine());
-    if (!_disposed) notifyListeners();
+    _pendingChanged();
+  }
+
+  /// The agent's terminal took [p].
+  void accepted(PendingMessage p) {
+    p.sent = true;
+    _pendingChanged();
   }
 
   void failed(PendingMessage p, String why) {
     p.error = why;
-    if (!_disposed) notifyListeners();
+    _pendingChanged();
   }
 
   void discard(PendingMessage p) {
     pending.remove(p);
-    notifyListeners();
+    _pendingChanged();
   }
 
   /// Lets go of each pending message the transcript now has, one for one.
   void _settle() {
-    final taken = <String>{};
+    final taken = <String>{}, before = pending.length;
     pending.removeWhere((p) {
       if (p.error != null || p.queued) return false;
       final text = _words(p.text);
@@ -329,6 +347,7 @@ class ChatFeed extends ChangeNotifier {
       }
       return false;
     });
+    if (pending.length != before) onPending?.call();
   }
 
   List<String> _args(List<String> base) => format == TranscriptFormat.opencode

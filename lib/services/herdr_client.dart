@@ -670,6 +670,7 @@ class HerdrClientService extends ChangeNotifier {
                 saved!.saveChat(m, paneId, chat);
               }
             },
+      onPending: () => _keepPending(m, paneId),
       onDispose: () {
         final feeds = _feeds[key];
         feeds?.remove(feed);
@@ -685,6 +686,13 @@ class HerdrClientService extends ChangeNotifier {
 
   /// Shows [m]'s agents as they were when last connected, until it is.
   void _restore(String m) {
+    for (final e in (saved?.pending(m) ?? const {}).entries) {
+      _sending.putIfAbsent('$m/${e.key}', () => [
+            for (final p in e.value)
+              PendingMessage(p.text, {}, queued: p.queued)
+                ..error = p.queued ? null : 'Not confirmed before the app closed. Check the terminal before sending it again.'
+          ]);
+    }
     final kept = saved?.agents(m);
     final terminals = kept?['terminals'];
     if (terminals is! Map || _conns[m]?.connected == true) return;
@@ -727,7 +735,27 @@ class HerdrClientService extends ChangeNotifier {
   }
 
   /// Forgets every chat and agent kept on the phone.
-  Future<void> clearSaved() async => saved?.clear();
+  /// Messages not sent yet stay: they're the person's, and kept nowhere else.
+  Future<void> clearSaved() async {
+    final cleared = saved?.clear();
+    for (final key in _sending.keys) {
+      final slash = key.lastIndexOf('/');
+      _keepPending(key.substring(0, slash), key.substring(slash + 1));
+    }
+    await cleared;
+  }
+
+  /// Keeps on the phone what [paneId]'s agent hasn't taken yet, so closing the app doesn't lose it.
+  void _keepPending(String m, String paneId) => saved?.savePending(m, paneId, [
+        for (final p in _sending['$m/$paneId'] ?? const <PendingMessage>[])
+          if (!p.sent) (text: p.text, queued: p.queued)
+      ]);
+
+  /// Lets go of the messages of [m]'s terminals, but for those in [panes].
+  void _dropPending(String m, [Set<String> panes = const {}]) => _sending.removeWhere((key, _) {
+        final slash = key.lastIndexOf('/');
+        return key.substring(0, slash) == m && !panes.contains(key.substring(slash + 1));
+      });
 
   /// Messages sent from each chat that aren't in its transcript yet, by `machine/pane_id`.
   final _sending = <String, List<PendingMessage>>{};
@@ -746,6 +774,7 @@ class HerdrClientService extends ChangeNotifier {
     } else {
       p.queued = false;
       p.at = DateTime.now();
+      _keepPending(m, paneId);
     }
     _flushing[key] = (_flushing[key] ?? 0) + 1;
     notifyListeners();
@@ -769,17 +798,21 @@ class HerdrClientService extends ChangeNotifier {
         }
       } else {
         p.error = error;
+        _keepPending(m, paneId);
         onError?.call(error);
       }
-    } else if (openFeeds != null) {
-      for (final f in openFeeds) {
+    } else {
+      p.sent = true;
+      _keepPending(m, paneId);
+      for (final f in openFeeds ?? const <ChatFeed>[]) {
         f.poll();
       }
     }
     notifyListeners();
   }
 
-  /// Auto-sends the next queued message in FIFO order when its agent is no longer working or blocked.
+  /// Auto-sends the next queued message in FIFO order when its agent is no longer working or blocked. Never
+  /// where the agent is gone: the shell it leaves would run the message.
   void _drainQueues(String m, SessionSnapshot? before, SessionSnapshot now) {
     final prefix = '$m/';
     for (final entry in _sending.entries.toList()) {
@@ -790,7 +823,7 @@ class HerdrClientService extends ChangeNotifier {
       if (next == null) continue;
       final paneId = entry.key.substring(prefix.length);
       final pane = now.panes.where((p) => p.id == paneId).firstOrNull;
-      if (pane == null) continue;
+      if (pane == null || !canChat(m, paneId)) continue;
       final status = now.agents.where((a) => a.paneId == paneId).firstOrNull?.status ?? pane.agentStatus;
       if (status == 'working' || status == 'blocked') continue;
       final wasWorking = (before?.agents.where((a) => a.paneId == paneId).firstOrNull?.status ??
@@ -1209,7 +1242,9 @@ class HerdrClientService extends ChangeNotifier {
     for (final m in [root, ..._machines.where((x) => parentOf(x) == root)]) {
       // One its core can't reach just now has none in the list, but isn't without any.
       if (_conns[m]!.terminals.isEmpty && m != root) continue;
-      saved?.keepOnly(m, {for (final e in _conns[m]!.terminals.entries) if (e.value['state'] != 'finished') e.key});
+      final live = {for (final e in _conns[m]!.terminals.entries) if (e.value['state'] != 'finished') e.key};
+      _dropPending(m, live);
+      saved?.keepOnly(m, live);
     }
     for (final m in [root, ..._machines.where((x) => parentOf(x) == root)]) {
       _rebuild(m);
@@ -1238,6 +1273,8 @@ class HerdrClientService extends ChangeNotifier {
           case 'removed' || 'finished':
             c.terminals.remove(local);
             saved?.deleteChat(m, local);
+            _sending.remove('$m/$local');
+            _keepPending(m, local);
           case 'status' when t != null:
             // Updates that only change the title or records keep when the state last changed.
             if ((t['status'] as Map?)?['state'] != (data['status'] as Map?)?['state']) {
@@ -1821,6 +1858,7 @@ done''';
     for (final m in gone) {
       _close(m);
       _conns.remove(m);
+      _dropPending(m);
       saved?.deleteMachine(m);
     }
     _machines = _machines.where((x) => !gone.contains(x)).toList();

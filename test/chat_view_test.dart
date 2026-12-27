@@ -818,6 +818,45 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('/new waits for queued messages to be sent or dismissed', (tester) async {
+    await open(tester, status: 'working');
+    await tester.enterText(find.byType(TextField), 'Later');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump();
+    for (final cmd in ['/new', '/clear', '/new fix it']) {
+      await tester.enterText(find.byType(TextField), cmd);
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pump();
+      expect(sent, isEmpty);
+      expect(find.text('Later'), findsOneWidget);
+      expect(find.text('Send or dismiss the messages still waiting first'), findsWidgets);
+      expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, cmd); // left to send after
+    }
+    await tester.tap(find.text('Dismiss'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump();
+    expect(sent, ['/new fix it']);
+    await close(tester);
+  });
+
+  testWidgets('A failed /new <prompt> is sent again whole', (tester) async {
+    await open(tester);
+    client.chatSend = (_) async => throw HcError('blocked', 'blocked');
+    await tester.enterText(find.byType(TextField), '/new fix it');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump();
+    await tester.pump();
+    client.chatSend = (text) async => sent.add(text);
+    await tester.tap(find.text('Send again'));
+    await tester.pump();
+    expect(sent, ['/new fix it']);
+    await close(tester);
+  });
+
   testWidgets('If /new fails, resetting clears and onError is called', (tester) async {
     await open(tester);
     String? reported;

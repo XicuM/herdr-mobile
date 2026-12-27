@@ -220,6 +220,61 @@ void main() {
     await written(tester);
   });
 
+  Map<String, dynamic> event(String type, Map data) =>
+      {'method': 'event', 'params': {'terminal': 't1', 'type': type, 'data': data}};
+  Map<String, dynamic> status(String state) => event('status', {'status': {'app': 'claude-code', 'state': state}});
+
+  test('Messages not sent yet outlive the app, and go once the agent is ready', () async {
+    final before = await client();
+    before.setConnectedForTesting(m, true);
+    before.resetForTesting(m, [terminal('t1', state: 'working')], {'spaces': []});
+    final feed = before.chatFeed(m, 't1')..queue('First')..queue('Second');
+    feed.sending('Halfway');
+    final taken = feed.sending('Taken');
+    feed.accepted(taken);
+    feed.dispose();
+    await before.clearSaved(); // the chats, not these
+    await saved.done;
+    expect(reopened().pending(m)['t1'], [
+      (text: 'First', queued: true), (text: 'Second', queued: true), (text: 'Halfway', queued: false),
+    ]);
+
+    final after = await client(reopened());
+    final sent = <String>[];
+    after.chatSend = (text) async => sent.add(text);
+    final again = after.chatFeed(m, 't1');
+    expect([for (final p in again.pending) (p.text, p.queued, p.error != null)],
+        [('First', true, false), ('Second', true, false), ('Halfway', false, true)]);
+    again.discard(again.pending.last); // it may have arrived, so it's never sent again by itself
+    after.setConnectedForTesting(m, true);
+    after.resetForTesting(m, [terminal('t1', state: 'working')], {'spaces': []});
+    expect(sent, isEmpty);
+    after.handleNotificationForTesting(m, status('idle'));
+    await pumpEventQueue();
+    expect(sent, ['First']);
+    await after.saved!.done;
+    expect(reopened().pending(m)['t1'], [(text: 'Second', queued: true)]);
+    again.dispose();
+    after.handleNotificationForTesting(m, event('removed', {}));
+    await after.saved!.done;
+    expect(reopened().pending(m), isEmpty);
+  });
+
+  test("A queued message isn't typed into the shell an agent leaves", () async {
+    final c = await client();
+    final sent = <String>[];
+    c.chatSend = (text) async => sent.add(text);
+    c.setConnectedForTesting(m, true);
+    c.resetForTesting(m, [terminal('t1', state: 'working')], {'spaces': []});
+    c.chatFeed(m, 't1')..queue('rm everything')..dispose();
+    c.handleNotificationForTesting(m, event('status', {'status': null}));
+    await pumpEventQueue();
+    expect(c.canChat(m, 't1'), isFalse);
+    expect(sent, isEmpty);
+    await saved.done;
+    expect(reopened().pending(m)['t1'], hasLength(1));
+  });
+
   testWidgets('Settings clears what is kept', (tester) async {
     saved.saveChat(m, 't1', chat(['{}']));
     final c = await client();

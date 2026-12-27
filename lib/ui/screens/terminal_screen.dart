@@ -627,6 +627,12 @@ class _TerminalScreenState extends State<TerminalScreen> {
     if (_chat && typed.trim().startsWith('/') && !_isNewChatCommand(typed)) _setChat(false, visit: true);
     final chat = _chat;
     if (chat && (text.trim().isEmpty || _currentAgent()?.status == 'blocked')) return;
+    // A new conversation would take the messages meant for this one.
+    if (chat && _isNewChatCommand(text) && (_feed?.pending.any((p) => p.queued || p.error != null) ?? false)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Send or dismiss the messages still waiting first')));
+      return;
+    }
     if (!chat) _toLive();
     final channel = _ptyChannel;
     if (chat) {
@@ -1972,7 +1978,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
         feed.finishReset();
         client.onError?.call(error);
       } else {
-        feed.clearPending();
+        feed.clearSent();
         feed.poll();
         Future.delayed(const Duration(milliseconds: 500), () {
           if (_feed == feed) feed.poll();
@@ -1982,13 +1988,15 @@ class _TerminalScreenState extends State<TerminalScreen> {
     }
     if (trimmed.startsWith('/new ')) {
       final prompt = trimmed.substring(4).trim();
-      feed.clearPending();
       final p = feed.sending(prompt);
       final error = await client.sendChat(client.machine, pane, text);
       if (error != null) {
+        p.text = text; // sending it again starts the new conversation too
         feed.failed(p, error);
         if (_feed != feed) client.onError?.call(error);
       } else {
+        feed.clearSent();
+        feed.accepted(p);
         feed.poll();
         Future.delayed(const Duration(milliseconds: 500), () {
           if (_feed == feed) feed.poll();
