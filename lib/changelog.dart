@@ -3,6 +3,16 @@ import 'package:flutter/material.dart';
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
+    '2.5.2',
+    [
+      'Chats are kept on the phone: without a connection you can still open the list of agents and read the latest part of each chat. Settings, Chat clears them.',
+      'Antigravity agents open as a chat too.',
+      'Marks on the left of the chat jump between your messages: tap one, or slide along them to preview.',
+      'Attach any file up to 8 MB, not just images: with the clip button in the message box, or from another app with Share.',
+      'The Changes button shows how many lines were added and removed.',
+    ]
+  ),
+  (
     '2.5.1',
     [
       'Drag sideways on the terminal to scroll the wide tables and code blocks Claude Code cuts off at the right edge.',
