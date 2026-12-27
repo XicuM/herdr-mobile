@@ -61,9 +61,6 @@ typedef GitInfo = ({
   int changed,
 });
 
-/// A project's icon discovered from its repository root (`logo.*` / `icon.*`).
-typedef ProjectIconData = ({Uint8List bytes, bool svg});
-
 class WorkspaceModel {
   final String id;
   final int number;
@@ -80,8 +77,9 @@ class WorkspaceModel {
   /// Its checkout, null outside git or before git has been asked.
   final GitInfo? git;
 
-  /// Its repository icon (`logo.*` / `icon.*`), null when none was found or before it has been asked.
-  final ProjectIconData? icon;
+  /// Its project's logo, found as GitLab does (`logo.png`, `.jpg` or `.gif` in the root of its default branch); null
+  /// when there is none or before it has been asked.
+  final Uint8List? icon;
 
   WorkspaceModel({
     required this.id,

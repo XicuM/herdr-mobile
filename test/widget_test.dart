@@ -5,7 +5,6 @@ import 'dart:io';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:herdr_mobile/models/session.dart';
 import 'package:herdr_mobile/models/agent_status.dart';
@@ -732,7 +731,7 @@ void main() {
             number: 1,
             label: 'herdr-mobile',
             agentStatus: 'idle',
-            icon: (bytes: png, svg: false),
+            icon: png,
           ),
         ], tabs: [
           TabModel(id: 'w1:t0', workspaceId: 'w1', number: 1, label: 'sh', agentStatus: 'idle'),
@@ -747,21 +746,68 @@ void main() {
       expect(find.descendant(of: icon, matching: find.text('H')), findsNothing);
     });
 
-    testWidgets('Top bar shows an SVG project icon instead of the monogram', (tester) async {
+    test("A project's icon is its default branch's logo, as in GitLab", () async {
+      final tmp = await Directory.systemTemp.createTemp('icons');
+      addTearDown(() => tmp.delete(recursive: true));
+      Future<String> git(String repo, List<String> args) async {
+        final res = await Process.run('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args]);
+        expect(res.exitCode, 0, reason: '${res.stderr}');
+        return '${res.stdout}'.trim();
+      }
+
+      Future<String> repo(String name, Map<String, int> files) async {
+        final dir = '${tmp.path}/$name';
+        await Process.run('git', ['init', '-q', '-b', 'main', dir]);
+        for (final MapEntry(key: path, value: size) in files.entries) {
+          await (await File('$dir/$path').create(recursive: true)).writeAsString(path.padRight(size, '.'));
+        }
+        await git(dir, ['add', '-A']);
+        await git(dir, ['commit', '-q', '--allow-empty', '-m', 'x']);
+        return dir;
+      }
+
+      final logo = await repo('a logo', {'logo.png': 20, 'logo.svg': 20, 'icon.png': 20});
+      final branch = await repo('branch', {'logo.jpg': 20});
+      await git(branch, ['checkout', '-q', '-b', 'feature']);
+      await git(branch, ['rm', '-q', 'logo.jpg']);
+      await git(branch, ['commit', '-q', '-m', 'y']);
+      final others = await repo('others', {
+        'logo.svg': 20, 'logo.jpeg': 20, 'logo.webp': 20, 'Logo.png': 20, 'icon.png': 20, //
+        '.herdr/icon.png': 20, 'docs/logo.png': 20,
+      });
+      final uncommitted = await repo('uncommitted', {});
+      await File('$uncommitted/logo.png').writeAsString('x');
+      final largest = await repo('largest', {'logo.gif': 204800});
+      final large = await repo('large', {'logo.gif': 204801});
+      final several = await repo('several', {'logo.png': 20, 'logo.gif': 20});
+      final noGit = (await Directory('${tmp.path}/plain').create()).path;
+
+      final res = await Process.run('sh', [
+        '-c', HerdrClientService.findIconsScript, 'sh', //
+        logo, branch, others, uncommitted, largest, large, several, noGit,
+      ]);
+      expect('${res.stdout}'.split('\n'), [
+        await git(logo, ['rev-parse', 'main:logo.png']),
+        await git(branch, ['rev-parse', 'main:logo.jpg']),
+        '',
+        '',
+        await git(largest, ['rev-parse', 'main:logo.gif']),
+        '',
+        await git(several, ['rev-parse', 'main:logo.gif']),
+        '',
+        '',
+      ]);
+    });
+
+    testWidgets("A project without a logo has its repo's letter, whatever its space is called", (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
-      final svg = Uint8List.fromList(utf8.encode(
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="red"/></svg>',
-      ));
       final client = HerdrClientService()
         ..setMachines(['100.1.2.3:7788'], [])
         ..setSnapshotForTesting(SessionSnapshot(workspaces: [
-          WorkspaceModel(
-            id: 'w1',
-            number: 1,
-            label: 'herdr-mobile',
-            agentStatus: 'idle',
-            icon: (bytes: svg, svg: true),
-          ),
+          WorkspaceModel(id: 'w1', number: 1, label: 'My space', agentStatus: 'idle', git: (
+            top: '/src/tree', repo: '/src/poopbook/.git', name: 'poopbook', branch: 'x', //
+            ahead: 0, behind: 0, linked: true, changed: 0,
+          )),
         ], tabs: [
           TabModel(id: 'w1:t0', workspaceId: 'w1', number: 1, label: 'sh', agentStatus: 'idle'),
         ], panes: [
@@ -769,9 +815,7 @@ void main() {
         ], agents: []))
         ..selectPane('w1:p0');
       await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
-      final icon = find.byType(ProjectIcon);
-      expect(icon, findsOneWidget);
-      expect(find.descendant(of: icon, matching: find.byType(SvgPicture)), findsOneWidget);
+      expect(find.descendant(of: find.byType(ProjectIcon), matching: find.text('P')), findsOneWidget);
     });
 
     testWidgets('ProjectIcon handles empty and emoji names', (tester) async {

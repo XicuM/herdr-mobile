@@ -2,7 +2,6 @@ import 'dart:async';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_color_utilities/material_color_utilities.dart';
 import '../../models/session.dart';
 import '../../services/herdr_client.dart';
@@ -34,77 +33,57 @@ Color markOf(String? color, Brightness brightness) {
   });
 }
 
-/// A GitLab-style rounded-square project avatar: the repo's discovered [icon], or a tinted monogram using
-/// the space's colour and the uppercased first character of [name].
+/// GitLab's seven colours for a project without a logo, in its order (`gl-avatar-identicon-bg1`…`7`; purple is there
+/// twice, as in GitLab): the background, then the letter in light and in dark.
+const _identicon = [
+  (Color(0x3DFFAFB8), Color(0xFF891C2F), Color(0xFFFFAFB8)), // red
+  (Color(0x3DC9BEEF), Color(0xFF483698), Color(0xFFC9BEEF)), // purple
+  (Color(0x3DC9BEEF), Color(0xFF483698), Color(0xFFC9BEEF)),
+  (Color(0x3D9DC8F2), Color(0xFF254581), Color(0xFF9DC8F2)), // blue
+  (Color(0x3D84D4B6), Color(0xFF075048), Color(0xFF84D4B6)), // green
+  (Color(0x3DF7B951), Color(0xFF7D2D0E), Color(0xFFF7B951)), // orange
+  (Color(0x3DBFBFC3), Color(0xFF3A383D), Color(0xFFC1BFBE)), // neutral
+];
+
+/// A project's avatar as GitLab draws it: its logo ([icon]), or else the first letter of its [name] on one of
+/// GitLab's seven colours. GitLab picks the colour by the project's id, which a checkout doesn't know, so here it
+/// is picked by the name: the same for a project everywhere, though not always the one GitLab shows.
 class ProjectIcon extends StatelessWidget {
   final String name;
-  final String? spaceColor;
-  final ProjectIconData? icon;
+  final Uint8List? icon;
   final double size;
 
-  const ProjectIcon({
-    super.key,
-    required this.name,
-    this.spaceColor,
-    this.icon,
-    this.size = 28,
-  });
+  const ProjectIcon({super.key, required this.name, this.icon, this.size = 28});
 
   @override
   Widget build(BuildContext context) {
-    final brightness = Theme.of(context).brightness;
-    final dark = brightness == Brightness.dark;
-    final accent = markOf(spaceColor, brightness);
-    final radius = BorderRadius.circular((size * 0.25).clamp(4.0, 8.0));
+    final dark = Theme.of(context).brightness == Brightness.dark;
     final trimmed = name.trim();
-    final initial = trimmed.isEmpty ? '?' : String.fromCharCode(trimmed.runes.first).toUpperCase();
-
-    final monogram = Container(
-      width: size,
-      height: size,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: accent.withAlpha(dark ? 45 : 35),
-        borderRadius: radius,
-        border: Border.all(color: accent.withAlpha(dark ? 70 : 65), width: 1),
-      ),
-      child: Text(
-        initial,
-        style: TextStyle(
-          color: accent,
-          fontSize: size * 0.5,
-          fontWeight: FontWeight.w600,
-          height: 1,
+    final (background, light, onDark) = _identicon[trimmed.codeUnits.fold(0, (h, c) => (h * 31 + c) & 0xFFFFFF) % 7];
+    final monogram = ColoredBox(
+      color: background,
+      child: Center(
+        child: Text(
+          trimmed.isEmpty ? '?' : trimmed.characters.first.toUpperCase(),
+          textScaler: TextScaler.noScaling,
+          style: TextStyle(color: dark ? onDark : light, fontSize: size * 0.64, fontWeight: FontWeight.w400, height: 1),
         ),
       ),
     );
-
-    if (icon case final data?) {
-      return ClipRRect(
+    final radius = BorderRadius.circular(size < 48 ? 4 : 8);
+    return Container(
+      width: size,
+      height: size,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(borderRadius: radius),
+      foregroundDecoration: BoxDecoration(
         borderRadius: radius,
-        child: SizedBox(
-          width: size,
-          height: size,
-          child: data.svg
-              ? SvgPicture.memory(
-                  data.bytes,
-                  width: size,
-                  height: size,
-                  fit: BoxFit.contain,
-                  placeholderBuilder: (_) => monogram,
-                )
-              : Image.memory(
-                  data.bytes,
-                  width: size,
-                  height: size,
-                  fit: BoxFit.cover,
-                  gaplessPlayback: true,
-                  errorBuilder: (_, __, ___) => monogram,
-                ),
-        ),
-      );
-    }
-    return monogram;
+        border: Border.all(color: dark ? const Color(0x14FFFFFF) : const Color(0x14050506)),
+      ),
+      child: icon == null
+          ? monogram
+          : Image.memory(icon!, fit: BoxFit.contain, gaplessPlayback: true, errorBuilder: (_, __, ___) => monogram),
+    );
   }
 }
 

@@ -253,7 +253,7 @@ class _Conn {
   final asking = <String>{};
 
   /// Each space's project icon, by root folder (null: none found), and the folders being asked now.
-  final icons = <String, ProjectIconData?>{};
+  final icons = <String, Uint8List?>{};
   final askingIcons = <String>{};
 }
 
@@ -1959,7 +1959,7 @@ class HerdrClientService extends ChangeNotifier {
     // A space somewhere new: ask git there.
     final unknown = {for (final w in workspaces) if (!c.git.containsKey(w.folder)) w.folder};
     if (unknown.isNotEmpty && c.connected) _fetchGit(m, unknown);
-    // Once git has answered for a space, check its root folder for a project icon (skip $HOME).
+    // Once git has answered for a space, look for its project's logo (skip $HOME).
     final unknownIcons = {
       for (final w in workspaces)
         if (c.git.containsKey(w.folder))
@@ -1970,57 +1970,44 @@ class HerdrClientService extends ChangeNotifier {
     _keep(m);
   }
 
-  /// Checks each root folder for a readable regular icon file (at most 200 KB) in priority order,
-  /// printing the matching relative path or an empty line.
-  static const _findIconsScript = r'''
+  /// GitLab's rule for a project's own avatar: `logo.png`, `logo.jpg` or `logo.gif` (just so, in lower case) in the
+  /// root of the default branch, the first in the tree if several, up to 200 KiB. For each checkout given as an
+  /// argument, a line with that file's blob, empty when there is none. The default branch is the remote's, else
+  /// main or master, else what's checked out.
+  @visibleForTesting
+  static const findIconsScript = r'''
 for d; do
   found=""
-  for f in .herdr/icon.svg .herdr/icon.png .herdr/icon.webp \
-           logo.svg logo.png logo.jpg logo.jpeg logo.gif logo.webp \
-           icon.svg icon.png icon.jpg icon.jpeg icon.gif icon.webp; do
-    p="$d/$f"
-    if [ -f "$p" ] && [ -r "$p" ]; then
-      sz=$(wc -c < "$p" 2>/dev/null | tr -d ' ')
-      case "$sz" in ''|*[!0-9]*) continue ;; esac
-      if [ "$sz" -ge 1 ] && [ "$sz" -le 204800 ]; then
-        found="$f"
-        break
-      fi
+  for ref in refs/remotes/origin/HEAD refs/remotes/origin/main refs/remotes/origin/master \
+             refs/heads/main refs/heads/master HEAD; do
+    if git -C "$d" rev-parse -q --verify "$ref^{commit}" >/dev/null 2>&1; then
+      found=$(git -C "$d" ls-tree -l --full-tree "$ref" 2>/dev/null |
+        awk '$2 == "blob" && $5 ~ /^logo\.(png|jpg|gif)$/ && NF == 5 { if ($4 > 0 && $4 <= 204800) print $3; exit }')
+      break
     fi
   done
   printf '%s\n' "$found"
 done''';
 
-  /// Looks up and caches project icons for [roots] on [m].
+  /// Looks up and caches project icons for the checkouts [roots] on [m].
   Future<void> _fetchIcons(String m, Iterable<String> roots) async {
     final c = _conns[m];
     final ask = roots.where((r) => !(c?.askingIcons.contains(r) ?? true)).toList();
     if (c == null || ask.isEmpty || linkOf(m) == null) return;
     c.askingIcons.addAll(ask);
     try {
-      final lines = (await _exec(m, ['sh', '-c', _findIconsScript, 'sh', ...ask])).out.split('\n');
+      final lines = (await _exec(m, ['sh', '-c', findIconsScript, 'sh', ...ask])).out.split('\n');
       for (final (i, root) in ask.indexed) {
-        final rel = i < lines.length ? lines[i].trim() : '';
-        if (rel.isEmpty) {
-          c.icons[root] = null;
-          continue;
-        }
+        final blob = i < lines.length ? lines[i].trim() : '';
+        c.icons[root] = null;
+        if (blob.isEmpty) continue;
         try {
-          final res = await _exec(m, ['sh', '-c', r'base64 < "$1"', 'sh', '$root/$rel'], timeout: 15);
-          if (res.truncated || res.code != 0 || res.out.isEmpty) {
-            c.icons[root] = null;
-            continue;
-          }
-          final bytes = base64.decode(res.out.replaceAll(RegExp(r'\s+'), ''));
-          if (rel.endsWith('.svg')) {
-            final text = utf8.decode(bytes, allowMalformed: true).trimLeft();
-            c.icons[root] = text.startsWith('<') ? (bytes: bytes, svg: true) : null;
-          } else {
-            c.icons[root] = (bytes: bytes, svg: false);
-          }
+          final res = await _exec(
+              m, ['sh', '-c', r'git -C "$1" cat-file blob "$2" | base64', 'sh', root, blob], timeout: 15);
+          if (res.truncated || res.code != 0 || res.out.isEmpty) continue;
+          c.icons[root] = base64.decode(res.out.replaceAll(RegExp(r'\s+'), ''));
         } catch (e) {
-          debugPrint('icon read $root/$rel on $m failed: $e');
-          c.icons[root] = null;
+          debugPrint('icon read in $root on $m failed: $e');
         }
       }
     } catch (e) {

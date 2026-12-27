@@ -2282,8 +2282,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                 children: [
                   if (workspace != null) ...[
                     ProjectIcon(
-                      name: title,
-                      spaceColor: client.spaceColorOf(client.machine, workspace.id),
+                      name: workspace.git?.name ?? title,
                       icon: workspace.icon,
                       size: 28,
                     ),
