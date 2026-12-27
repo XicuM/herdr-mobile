@@ -243,6 +243,75 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('Thoughts and system messages collapse from both the header and the bottom button', (tester) async {
+    final agyLog = [
+      jsonEncode({
+        'step_index': 0,
+        'type': 'USER_INPUT',
+        'status': 'DONE',
+        'content': '<USER_REQUEST>\nCheck notes\n</USER_REQUEST>',
+      }),
+      jsonEncode({
+        'step_index': 1,
+        'type': 'PLANNER_RESPONSE',
+        'status': 'DONE',
+        'thinking': 'Considering the options carefully.',
+        'content': 'Done.',
+      }),
+      jsonEncode({
+        'step_index': 2,
+        'type': 'SYSTEM_MESSAGE',
+        'status': 'DONE',
+        'content': '<SYSTEM_MESSAGE>\nBackground update finished.\n</SYSTEM_MESSAGE>',
+      }),
+    ];
+    await open(tester, agent: 'antigravity');
+    client.chatExec = (argv) async => (
+          code: 0,
+          out: 'chat c1 1 ${agyLog.length} x reset\n${agyLog.map((l) => '$l\n').join()}',
+          err: '',
+          truncated: false,
+        );
+    await tester.tap(find.byTooltip('Show terminal'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Show as chat'));
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('Thought'), findsOneWidget);
+    expect(find.text('System message'), findsOneWidget);
+    expect(find.text('Considering the options carefully.'), findsNothing);
+    expect(find.text('Background update finished.'), findsNothing);
+    expect(find.text('Collapse'), findsNothing);
+
+    await tester.tap(find.text('Thought'));
+    await tester.pump();
+    expect(find.text('Considering the options carefully.'), findsOneWidget);
+    expect(find.text('Collapse'), findsOneWidget);
+    await tester.tap(find.text('Collapse'));
+    await tester.pump();
+    expect(find.text('Considering the options carefully.'), findsNothing);
+    expect(find.text('Collapse'), findsNothing);
+
+    await tester.tap(find.text('Thought'));
+    await tester.pump();
+    expect(find.text('Considering the options carefully.'), findsOneWidget);
+    await tester.tap(find.text('Thought'));
+    await tester.pump();
+    expect(find.text('Considering the options carefully.'), findsNothing);
+
+    await tester.tap(find.text('System message'));
+    await tester.pump();
+    expect(find.text('Background update finished.'), findsOneWidget);
+    expect(find.text('Collapse'), findsOneWidget);
+    await tester.tap(find.text('Collapse'));
+    await tester.pump();
+    expect(find.text('Background update finished.'), findsNothing);
+    expect(find.text('Collapse'), findsNothing);
+
+    await close(tester);
+  });
+
   testWidgets('A sent message is on its way until the transcript has it', (tester) async {
     await open(tester);
     await tester.enterText(find.byType(TextField), 'Now lint');
@@ -1433,6 +1502,242 @@ void main() {
       expect(find.text('/models'), findsOneWidget);
       expect(find.text('/compact'), findsOneWidget);
       expect(find.text('Recent messages'), findsNothing);
+      await close(tester);
+    });
+  });
+
+  group('Task checklist cards', () {
+    testWidgets('Antigravity update_steps renders as a task card instead of raw JSON', (tester) async {
+      final agyLog = [
+        jsonEncode({
+          'step_index': 0,
+          'type': 'USER_INPUT',
+          'status': 'DONE',
+          'content': '<USER_REQUEST>\nDo it\n</USER_REQUEST>',
+        }),
+        jsonEncode({
+          'step_index': 1,
+          'type': 'PLANNER_RESPONSE',
+          'status': 'DONE',
+          'tool_calls': [
+            {
+              'name': 'update_steps',
+              'args': {
+                'steps': [
+                  {'status': 'done', 'title': 'Add attachment model'},
+                  {'status': 'done', 'title': 'Add tests and verify'},
+                ],
+              },
+            },
+          ],
+        }),
+        jsonEncode({
+          'step_index': 2,
+          'type': 'GENERIC',
+          'status': 'DONE',
+          'content': 'OK',
+        }),
+      ];
+      await open(tester, agent: 'antigravity');
+      client.chatExec = (argv) async => (
+            code: 0,
+            out: 'chat c1 1 ${agyLog.length} x reset\n${agyLog.map((l) => '$l\n').join()}',
+            err: '',
+            truncated: false,
+          );
+      await tester.tap(find.byTooltip('Show terminal'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('Show as chat'));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('Tasks'), findsOneWidget);
+      expect(find.text('2/2'), findsOneWidget);
+      expect(find.text('Add attachment model'), findsOneWidget);
+      expect(find.text('Add tests and verify'), findsOneWidget);
+      expect(find.textContaining('{"steps"'), findsNothing);
+      await close(tester);
+    });
+
+    testWidgets('Multiple update_steps collapse earlier cards and expand the latest', (tester) async {
+      final agyLog = [
+        jsonEncode({
+          'step_index': 0,
+          'type': 'USER_INPUT',
+          'status': 'DONE',
+          'content': '<USER_REQUEST>\nRun plan\n</USER_REQUEST>',
+        }),
+        jsonEncode({
+          'step_index': 1,
+          'type': 'PLANNER_RESPONSE',
+          'status': 'DONE',
+          'tool_calls': [
+            {
+              'name': 'update_steps',
+              'args': {
+                'steps': [
+                  {'status': 'done', 'title': 'Step one'},
+                  {'status': 'in_progress', 'title': 'Step two'},
+                ],
+              },
+            },
+          ],
+        }),
+        jsonEncode({'step_index': 2, 'type': 'GENERIC', 'status': 'DONE', 'content': 'OK'}),
+        jsonEncode({
+          'step_index': 3,
+          'type': 'PLANNER_RESPONSE',
+          'status': 'DONE',
+          'tool_calls': [
+            {
+              'name': 'update_steps',
+              'args': {
+                'steps': [
+                  {'status': 'done', 'title': 'Step one'},
+                  {'status': 'done', 'title': 'Step two'},
+                ],
+              },
+            },
+          ],
+        }),
+        jsonEncode({'step_index': 4, 'type': 'GENERIC', 'status': 'DONE', 'content': 'OK'}),
+      ];
+      await open(tester, agent: 'antigravity');
+      client.chatExec = (argv) async => (
+            code: 0,
+            out: 'chat c2 1 ${agyLog.length} x reset\n${agyLog.map((l) => '$l\n').join()}',
+            err: '',
+            truncated: false,
+          );
+      await tester.tap(find.byTooltip('Show terminal'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('Show as chat'));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('Tasks'), findsNWidgets(2));
+      expect(find.text('1/2'), findsOneWidget);
+      expect(find.text('2/2'), findsOneWidget);
+      // Earlier card is collapsed: shows its in_progress subtitle, hides its done row.
+      expect(find.text('Step one'), findsOneWidget);
+      expect(find.text('Step two'), findsNWidgets(2));
+
+      // Tapping the earlier card expands it.
+      await tester.tap(find.text('1/2'));
+      await tester.pump();
+      expect(find.text('Step one'), findsNWidgets(2));
+      await close(tester);
+    });
+
+    testWidgets('Claude TodoWrite shows activeForm and spinner only while working', (tester) async {
+      final todoLog = [
+        user('u1', 'Ship it'),
+        jsonEncode({
+          'type': 'assistant',
+          'uuid': 'a1',
+          'message': {
+            'id': 'a1',
+            'content': [
+              {
+                'type': 'tool_use',
+                'id': 't1',
+                'name': 'TodoWrite',
+                'input': {
+                  'todos': [
+                    {'content': 'Inspect', 'status': 'completed', 'activeForm': 'Inspecting'},
+                    {'content': 'Build', 'status': 'in_progress', 'activeForm': 'Building feature'},
+                  ],
+                },
+              },
+            ],
+          },
+        }),
+        jsonEncode({
+          'type': 'user',
+          'uuid': 'r1',
+          'message': {
+            'content': [
+              {'type': 'tool_result', 'tool_use_id': 't1', 'content': 'Updated'},
+            ],
+          },
+        }),
+      ];
+      await open(tester, agent: 'claude', status: 'working');
+      client.chatExec = (argv) async => (
+            code: 0,
+            out: 'chat s2 1 ${todoLog.length} x reset\n${todoLog.map((l) => '$l\n').join()}',
+            err: '',
+            truncated: false,
+          );
+      await tester.tap(find.byTooltip('Show terminal'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('Show as chat'));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('Building feature'), findsOneWidget);
+      expect(find.text('Inspect'), findsOneWidget);
+      // One StatusGlyph in the task card + one in the "Working…" footer.
+      expect(find.byType(StatusGlyph), findsNWidgets(2));
+
+      client.setSnapshotForTesting(snap(agent: 'claude', status: 'idle'));
+      client.notifyListeners();
+      await tester.pump();
+      expect(find.byType(StatusGlyph), findsNothing);
+      await close(tester);
+    });
+
+    testWidgets('Codex update_plan shows explanation and steps', (tester) async {
+      final codexLog = [
+        jsonEncode({
+          'type': 'response_item',
+          'payload': {
+            'type': 'message',
+            'role': 'user',
+            'content': [{'type': 'input_text', 'text': 'Fix bug'}],
+          },
+        }),
+        jsonEncode({
+          'type': 'response_item',
+          'payload': {
+            'type': 'function_call',
+            'call_id': 'call_1',
+            'name': 'update_plan',
+            'arguments': jsonEncode({
+              'explanation': 'Minimal fix plan',
+              'plan': [
+                {'step': 'Reproduce bug', 'status': 'completed'},
+                {'step': 'Patch handler', 'status': 'pending'},
+              ],
+            }),
+          },
+        }),
+        jsonEncode({
+          'type': 'response_item',
+          'payload': {
+            'type': 'function_call_output',
+            'call_id': 'call_1',
+            'output': 'Plan updated',
+          },
+        }),
+      ];
+      await open(tester, agent: 'codex');
+      client.chatExec = (argv) async => (
+            code: 0,
+            out: 'chat x1 1 ${codexLog.length} x reset\n${codexLog.map((l) => '$l\n').join()}',
+            err: '',
+            truncated: false,
+          );
+      await tester.tap(find.byTooltip('Show terminal'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('Show as chat'));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('Tasks'), findsOneWidget);
+      expect(find.text('Minimal fix plan'), findsOneWidget);
+      expect(find.text('Reproduce bug'), findsOneWidget);
+      expect(find.text('Patch handler'), findsOneWidget);
       await close(tester);
     });
   });

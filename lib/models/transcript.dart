@@ -176,6 +176,7 @@ class ChatCommand extends ChatItem {
       'Url',
       'skill',
       'description',
+      'subject',
       'toolSummary',
       'path',
       'Role',
@@ -213,7 +214,7 @@ class ChatOptions {
 
     for (final i in items) {
       if (i is ChatNote && ((!thinking && i.kind == NoteKind.thinking) || (!events && i.kind == NoteKind.event))) continue;
-      if (i is ChatCommand && isQuestionCommand(i)) {
+      if (i is ChatCommand && (isQuestionCommand(i) || isTaskCommand(i))) {
         flush();
         out.add(i);
       } else if (i is ChatCommand) {
@@ -1369,6 +1370,71 @@ String _formatAnswerValue(Object? v) {
     return jsonEncode(v);
   }
   return v == null ? '' : '$v';
+}
+
+enum TaskStatus { pending, inProgress, done, skipped, failed }
+
+/// One step inside a [TaskList].
+class TaskEntry {
+  const TaskEntry({required this.title, required this.status, this.activeTitle = ''});
+  final String title;
+  final TaskStatus status;
+  final String activeTitle;
+}
+
+/// A structured task checklist tool call from Antigravity (`update_steps`), Claude Code (`TodoWrite`),
+/// OpenCode (`todowrite`), or Codex (`update_plan`).
+class TaskList {
+  const TaskList({required this.command, required this.tasks, this.explanation = ''});
+  final ChatCommand command;
+  final List<TaskEntry> tasks;
+  final String explanation;
+
+  int get completedCount => tasks.where((t) => t.status == TaskStatus.done).length;
+  bool get allDone => tasks.isNotEmpty && tasks.every((t) => t.status == TaskStatus.done || t.status == TaskStatus.skipped);
+  TaskEntry? get current => tasks.where((t) => t.status == TaskStatus.inProgress).firstOrNull;
+}
+
+const _taskToolNames = {'update_steps', 'TodoWrite', 'todowrite', 'update_plan'};
+
+/// Whether [c] is a structured task checklist tool call with at least one parseable task.
+bool isTaskCommand(ChatCommand c) => parseTaskList(c) != null;
+
+/// Parses a task checklist tool call into a [TaskList], or returns null if [c] is not a supported task list.
+TaskList? parseTaskList(ChatCommand c) {
+  if (!_taskToolNames.contains(c.name)) return null;
+  Object? rawList = c.input['steps'] ?? c.input['todos'] ?? c.input['plan'];
+  if (rawList is String) {
+    try {
+      rawList = jsonDecode(rawList);
+    } on FormatException {
+      return null;
+    }
+  }
+  if (rawList is! List || rawList.isEmpty) return null;
+  final tasks = <TaskEntry>[];
+  for (final raw in rawList) {
+    if (raw is! Map) continue;
+    final title = '${raw['title'] ?? raw['content'] ?? raw['step'] ?? ''}'.trim();
+    if (title.isEmpty) continue;
+    final activeTitle = '${raw['activeForm'] ?? raw['active_form'] ?? ''}'.trim();
+    final status = _parseTaskStatus(raw['status']);
+    tasks.add(TaskEntry(title: title, status: status, activeTitle: activeTitle));
+  }
+  if (tasks.isEmpty) return null;
+  final explanation = '${c.input['explanation'] ?? ''}'.trim();
+  return TaskList(command: c, tasks: tasks, explanation: explanation);
+}
+
+TaskStatus _parseTaskStatus(Object? raw) {
+  final normalized = '${raw ?? ''}'.trim().toLowerCase().replaceAll(RegExp(r'[-\s]+'), '_');
+  return switch (normalized) {
+    'done' || 'completed' || 'complete' => TaskStatus.done,
+    'in_progress' || 'inprogress' || 'active' || 'running' => TaskStatus.inProgress,
+    'skipped' || 'cancelled' || 'canceled' => TaskStatus.skipped,
+    'failed' || 'error' => TaskStatus.failed,
+    _ => TaskStatus.pending,
+  };
 }
 
 const _codexContextPrefixes = [

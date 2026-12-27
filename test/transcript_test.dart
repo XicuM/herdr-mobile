@@ -1245,4 +1245,103 @@ void main() {
     expect(feed.pending, isEmpty);
     feed.dispose();
   });
+
+  group('Task checklist parsing', () {
+    test('parseTaskList parses Antigravity update_steps with all 5 statuses', () {
+      final cmd = ChatCommand('c1', null, 'update_steps', {
+        'steps': [
+          {'status': 'done', 'title': 'Read files'},
+          {'status': 'in_progress', 'title': 'Edit code'},
+          {'status': 'pending', 'title': 'Add tests'},
+          {'status': 'skipped', 'title': 'Skip old step'},
+          {'status': 'failed', 'title': 'Broken step'},
+        ],
+      });
+      final list = parseTaskList(cmd)!;
+      expect(list.tasks, hasLength(5));
+      expect(list.tasks.map((t) => t.status), [
+        TaskStatus.done,
+        TaskStatus.inProgress,
+        TaskStatus.pending,
+        TaskStatus.skipped,
+        TaskStatus.failed,
+      ]);
+      expect(list.completedCount, 1);
+      expect(list.allDone, isFalse);
+      expect(list.current?.title, 'Edit code');
+    });
+
+    test('parseTaskList parses Claude Code TodoWrite with activeForm', () {
+      final cmd = ChatCommand('c2', null, 'TodoWrite', {
+        'todos': [
+          {'content': 'Inspect repo', 'status': 'completed', 'activeForm': 'Inspecting repo'},
+          {'content': 'Implement feature', 'status': 'in_progress', 'activeForm': 'Implementing feature'},
+        ],
+      });
+      final list = parseTaskList(cmd)!;
+      expect(list.completedCount, 1);
+      expect(list.tasks[0].status, TaskStatus.done);
+      expect(list.tasks[1].status, TaskStatus.inProgress);
+      expect(list.tasks[1].activeTitle, 'Implementing feature');
+      expect(list.current?.activeTitle, 'Implementing feature');
+    });
+
+    test('parseTaskList parses OpenCode todowrite with cancelled as skipped', () {
+      final cmd = ChatCommand('c3', null, 'todowrite', {
+        'todos': [
+          {'content': 'Done task', 'status': 'completed'},
+          {'content': 'Cancelled task', 'status': 'cancelled'},
+        ],
+      });
+      final list = parseTaskList(cmd)!;
+      expect(list.tasks[0].status, TaskStatus.done);
+      expect(list.tasks[1].status, TaskStatus.skipped);
+      expect(list.completedCount, 1);
+      expect(list.allDone, isTrue);
+    });
+
+    test('parseTaskList parses Codex update_plan with explanation and JSON string plan', () {
+      final cmd = ChatCommand('c4', null, 'update_plan', {
+        'explanation': 'Plan after reading tests',
+        'plan': jsonEncode([
+          {'step': 'Update parser', 'status': 'completed'},
+          {'step': 'Run tests', 'status': 'pending'},
+        ]),
+      });
+      final list = parseTaskList(cmd)!;
+      expect(list.explanation, 'Plan after reading tests');
+      expect(list.tasks.map((t) => t.title), ['Update parser', 'Run tests']);
+      expect(list.completedCount, 1);
+    });
+
+    test('parseTaskList returns null for non-task, empty, or malformed calls', () {
+      expect(parseTaskList(ChatCommand('a', null, 'Bash', {'command': 'ls'})), isNull);
+      expect(parseTaskList(ChatCommand('b', null, 'update_steps', {'steps': []})), isNull);
+      expect(parseTaskList(ChatCommand('c', null, 'update_steps', {'steps': 'not json'})), isNull);
+      expect(parseTaskList(ChatCommand('d', null, 'TodoWrite', {'todos': [{'status': 'done'}]})), isNull);
+    });
+
+    test('ChatOptions.apply keeps task commands standalone between folded commands', () {
+      final c1 = ChatCommand('c1', null, 'Read', {'file_path': 'a.dart'});
+      final c2 = ChatCommand('c2', null, 'Grep', {'pattern': 'foo'});
+      final task = ChatCommand('t1', null, 'update_steps', {
+        'steps': [
+          {'status': 'done', 'title': 'First step'},
+        ],
+      });
+      final c3 = ChatCommand('c3', null, 'Edit', {'file_path': 'a.dart'});
+      final c4 = ChatCommand('c4', null, 'Bash', {'command': 'flutter test'});
+
+      final applied = const ChatOptions().apply([c1, c2, task, c3, c4]);
+      expect(applied, hasLength(3));
+      expect(applied[0], isA<ChatCommands>());
+      expect(applied[1], same(task));
+      expect(applied[2], isA<ChatCommands>());
+    });
+
+    test('ChatCommand.summary includes subject', () {
+      final c = ChatCommand('tc', null, 'TaskCreate', {'subject': 'Write unit tests'});
+      expect(c.summary, 'Write unit tests');
+    });
+  });
 }
