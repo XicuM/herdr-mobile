@@ -69,6 +69,20 @@ class HcLink {
   /// Completes when the link drops, with why when known.
   Future<String?> get done => _done.future;
 
+  /// dartssh2's ciphers, the quickest in its plain Dart first: its own order starts with AES-GCM, some 15
+  /// times slower than ChaCha20 (0.6 MB/s on a Raspberry Pi 5), and all of it runs on the app's main thread.
+  static const _algorithms = SSHAlgorithms(cipher: [
+    SSHCipherType.chacha20poly1305,
+    SSHCipherType.aes128ctr,
+    SSHCipherType.aes256ctr,
+    SSHCipherType.aes128gcm,
+    SSHCipherType.aes256gcm,
+  ]);
+
+  /// Reads asked for at once in a download, 64 KB each. They arrive together and are decrypted in one go,
+  /// so dartssh2's 128 (8 MB) froze the app for seconds at a time, which Android takes for a hang.
+  static const _reads = 8;
+
   /// Dials [target] (`user@host` or `user@host:port`), checks its host key with [verifyHostKey] (a
   /// hex fingerprint), logs in with [key] (or none, as Tailscale SSH takes), and says hello. [onBanner] gets
   /// what the server says while logging in: Tailscale SSH's check mode holds the login there until the
@@ -86,6 +100,7 @@ class HcLink {
       username: at > 0 ? target.substring(0, at) : '',
       identities: key == null ? null : [key.pair],
       onVerifyHostKey: (_, fp) => verifyHostKey(fp.map((b) => b.toRadixString(16).padLeft(2, '0')).join(':')),
+      algorithms: _algorithms,
       keepAliveInterval: null, // each link's own: [_keepAlive], or [QuietLink]'s much rarer one
       onUserauthBanner: onBanner,
     );
@@ -355,6 +370,7 @@ class HcLink {
         await file.downloadTo(
           destination,
           length: total,
+          maxPendingRequests: _reads,
           onProgress: onProgress == null ? null : (n) => onProgress(n, total),
         );
       } finally {
