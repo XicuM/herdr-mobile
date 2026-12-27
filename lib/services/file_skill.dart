@@ -4,7 +4,7 @@
 /// It lives in each agent's own skills folder, so whether it's on is what the computer says, not a pref.
 abstract final class FileSkill {
   /// Raise it with every change to [text]: connecting then updates the older copies out there.
-  static const version = 1;
+  static const version = 2;
 
   static const _mark = '<!-- herdr-mobile skill v';
 
@@ -26,8 +26,8 @@ hc label "\$HC_TERMINAL_ID" "herdr-mobile.deliver.\$(date +%s)-1=/absolute/path/
 - If `hc` isn't found, it is at `~/.local/bin/hc`. If `HC_TERMINAL_ID` is empty, you aren't in a Herdr
   terminal and can't send files.
 - For several files, run it once for each, with another number in place of the `1`.
-- The app offers the file in this terminal's chat, with an alert if the user has them on. It is downloaded only
-  when they open it, so leave it where it is, outside any temporary folder you clean up.
+- The app offers the file in this terminal's chat, with an alert if the user has them on. It is downloaded later
+  (a picture when they see the chat, anything else when they open it), so leave it where it is, outside any temporary folder you clean up.
 - The command succeeding means the file is offered, not that it has arrived: say so, with its name and size.
 - Send only what the user asked for, and never keys, passwords or other secrets unless they asked for that file.
 

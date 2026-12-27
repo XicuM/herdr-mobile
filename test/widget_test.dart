@@ -3539,7 +3539,7 @@ void main() {
       expect(Delivery.isBinaryName('lib/main.dart'), isFalse);
     });
 
-    test('labels event adds multiple deliveries and dismissDelivery clears the label', () async {
+    test('labels event adds multiple deliveries, and a dismissed one is seen but keeps its label', () async {
       SharedPreferences.setMockInitialValues({});
       const root = 'me@box';
       final calls = <Map<String, dynamic>>[];
@@ -3579,12 +3579,9 @@ void main() {
 
       final first = items.firstWhere((d) => d.id == 'd1');
       client.dismissDelivery(first);
-      expect(client.deliveriesOf(root, 't1').map((d) => d.id), ['d2']);
-      final labelCall = calls.firstWhere((c) => c['method'] == 'terminal.label');
-      expect(labelCall['params'], {
-        'terminal': 't1',
-        'labels': {'${HerdrClientService.deliverLabel}.d1': ''},
-      });
+      expect([for (final d in items) if (!client.isFileSeen(d)) d.id], ['d2']);
+      expect(client.deliveriesOf(root, 't1'), hasLength(2), reason: 'its chat still has it');
+      expect(calls.where((c) => c['method'] == 'terminal.label'), isEmpty, reason: 'other phones too');
     });
 
     test('openDelivery downloads via hook and resets progress', () async {

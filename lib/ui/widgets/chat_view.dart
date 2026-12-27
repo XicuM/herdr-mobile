@@ -11,6 +11,7 @@ import '../../services/attached_image.dart';
 import '../../services/chat_feed.dart';
 import '../../services/question_answer.dart';
 import 'agent_avatar.dart';
+import 'file_card.dart';
 
 const _mono = 'MesloLGS Nerd Font Mono';
 
@@ -36,6 +37,9 @@ class ChatView extends StatefulWidget {
   final Future<Uint8List?> Function(String path)? loadAttachment;
   final void Function(ChatAttachment attachment, Uint8List? bytes)? onOpenAttachment;
 
+  /// What the agent sent, shown where it did.
+  final ChatFiles? files;
+
   const ChatView({
     super.key,
     required this.feed,
@@ -52,6 +56,7 @@ class ChatView extends StatefulWidget {
     this.cachedAttachment,
     this.loadAttachment,
     this.onOpenAttachment,
+    this.files,
   });
 
   @override
@@ -113,8 +118,9 @@ class _ChatViewState extends State<ChatView> {
     if (_scroll.position.extentAfter < 400 && widget.offline == null) widget.feed.loadEarlier();
   }
 
-  /// What the options leave of the conversation.
-  List<ChatItem> get _items => widget.options.apply(widget.feed.items);
+  /// What the options leave of the conversation, and the files sent in it.
+  List<ChatItem> get _items =>
+      placeFiles(widget.options.apply(widget.feed.items), widget.files?.list ?? const []).items;
 
   /// Laid out from elsewhere in this frame: until it's done, the position is measured by the old layout.
   bool _moving = false;
@@ -250,11 +256,12 @@ class _ChatViewState extends State<ChatView> {
     var items = activeQuestion == null
         ? _items
         : [for (final i in _items) if (i.id != activeQuestion.command.id) i];
-    var waiting = 0;
+    var waiting = 0, newFile = false;
     if (_heldAt case final id?) {
       final i = items.lastIndexWhere((x) => x.id == id);
       if (i >= 0) {
         waiting = items.length - i - 1;
+        newFile = items.skip(i + 1).any((x) => x is ChatFile);
         items = items.sublist(0, i + 1);
       }
     }
@@ -316,7 +323,7 @@ class _ChatViewState extends State<ChatView> {
                   child: Center(
                     child: waiting > 0
                         ? FloatingActionButton.extended(
-                            onPressed: _toLatest, icon: const Icon(Icons.arrow_downward), label: Text('$waiting new'))
+                            onPressed: _toLatest, icon: const Icon(Icons.arrow_downward), label: Text(newFile ? 'New file' : '$waiting new'))
                         : FloatingActionButton.small(
                             tooltip: 'To the latest', onPressed: _toLatest, child: const Icon(Icons.arrow_downward)),
                   ),
@@ -361,6 +368,7 @@ class _ChatViewState extends State<ChatView> {
           offline: widget.offline != null,
           isLatestTask: item.id == latestTaskId,
           agentWorking: agentWorking,
+          files: widget.files,
         ),
       );
     }
@@ -1048,6 +1056,7 @@ class _Item extends StatelessWidget {
     this.offline = false,
     this.isLatestTask = false,
     this.agentWorking = false,
+    this.files,
   });
   final ChatItem item;
   final String agentName;
@@ -1061,6 +1070,7 @@ class _Item extends StatelessWidget {
   final bool offline;
   final bool isLatestTask;
   final bool agentWorking;
+  final ChatFiles? files;
 
   @override
   Widget build(BuildContext context) {
@@ -1098,6 +1108,8 @@ class _Item extends StatelessWidget {
         return _Command(command, follows: follows, followed: followed);
       case final ChatCommands group:
         return _Group(group);
+      case ChatFile(:final file):
+        return ChatFileCard(file, files: files!, offline: offline);
       case final ChatNote note:
         return _Note(note, agentName: agentName, onOpenUrl: onOpenUrl);
     }

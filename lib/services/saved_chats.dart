@@ -57,10 +57,10 @@ class SavedChats {
 
   String _queue(String m, String pane) => '${_machineDir(m)}/${Uri.encodeComponent(pane)}.queue';
 
-  String _attachmentPath(String m, String remotePath) => '${_machineDir(m)}/files/${_hash(remotePath)}';
+  String _attachmentPath(String m, String remotePath) => '${_machineDir(m)}/files/${hash(remotePath)}';
 
   /// 64-bit FNV-1a hex hash mapping any remote path to a safe filename.
-  static String _hash(String s) {
+  static String hash(String s) {
     var h = 0xcbf29ce484222325;
     for (final b in utf8.encode(s)) {
       h ^= b;

@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'attached_image.dart';
+import '../models/delivery.dart';
 import '../models/session.dart';
 import '../ui/widgets/agent_avatar.dart';
 import '../models/transcript.dart';
@@ -15,6 +16,8 @@ import 'chat_feed.dart';
 import 'file_skill.dart';
 import 'harness_models.dart';
 import 'hc.dart';
+
+export '../models/delivery.dart';
 import 'saved_chats.dart';
 
 /// What the volume keys do on the terminal screen; [volume] leaves them to the system.
@@ -35,159 +38,6 @@ enum SwipeAction {
 /// What Enter does in the message box; [newline] inserts a new line (Ctrl+Enter sends),
 /// [send] sends the message (Shift+Enter inserts a new line).
 enum EnterBehavior { newline, send }
-
-/// A file an agent sent the user (via `herdr-mobile.deliver` label or `tools/herdr-send`),
-/// or a binary file tapped in the terminal, offered until opened or dismissed.
-class Delivery {
-  Delivery({
-    required this.machine,
-    required this.id,
-    this.labelKey = '',
-    required this.remotePath,
-    required this.name,
-    required this.mime,
-    this.size = 0,
-    this.title,
-    this.paneId,
-  });
-
-  final String machine;
-  final String id;
-
-  /// The terminal label key holding this delivery (`herdr-mobile.deliver.<id>`), or empty for ad-hoc taps.
-  final String labelKey;
-  final String remotePath;
-  final String name;
-  final String mime;
-  final int size;
-  final String? title;
-
-  /// The sending agent's pane; null if offered on every pane.
-  final String? paneId;
-
-  /// How much has arrived (0–1) while downloading, else null.
-  final progress = ValueNotifier<double?>(null);
-
-  /// Where it was saved locally, so opening it again doesn't fetch it again.
-  String? path;
-
-  bool get isApk => mime == 'application/vnd.android.package-archive';
-
-  String get sizeLabel {
-    if (size <= 0) return '';
-    if (size >= 1 << 30) return '${(size / (1 << 30)).toStringAsFixed(1)} GB';
-    if (size >= 1 << 20) return '${(size / (1 << 20)).toStringAsFixed(1)} MB';
-    if (size >= 1 << 10) return '${(size / (1 << 10)).round()} KB';
-    return '$size B';
-  }
-
-  /// The title, then its size: what the alert and the card say under its name.
-  String get detail => [if (title?.isNotEmpty == true) title!, if (sizeLabel.isNotEmpty) sizeLabel].join(' · ');
-
-  static String mimeForName(String name) {
-    final dot = name.lastIndexOf('.');
-    final ext = dot >= 0 ? name.substring(dot).toLowerCase() : '';
-    return switch (ext) {
-      '.apk' => 'application/vnd.android.package-archive',
-      '.pdf' => 'application/pdf',
-      '.png' => 'image/png',
-      '.jpg' || '.jpeg' => 'image/jpeg',
-      '.webp' => 'image/webp',
-      '.gif' => 'image/gif',
-      '.svg' => 'image/svg+xml',
-      '.mp4' => 'video/mp4',
-      '.mov' => 'video/quicktime',
-      '.webm' => 'video/webm',
-      '.mp3' => 'audio/mpeg',
-      '.wav' => 'audio/wav',
-      '.ogg' => 'audio/ogg',
-      '.zip' => 'application/zip',
-      '.tar' => 'application/x-tar',
-      '.gz' || '.tgz' => 'application/gzip',
-      '.json' => 'application/json',
-      '.csv' => 'text/csv',
-      '.md' || '.txt' || '.log' => 'text/plain',
-      '.html' || '.htm' => 'text/html',
-      '.xml' => 'application/xml',
-      '.doc' => 'application/msword',
-      '.docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      '.xls' => 'application/vnd.ms-excel',
-      '.xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      '.ppt' => 'application/vnd.ms-powerpoint',
-      '.pptx' => 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-      _ => 'application/octet-stream',
-    };
-  }
-
-  static bool isBinaryName(String name) {
-    final lower = name.toLowerCase();
-    const exts = [
-      '.apk', '.pdf', '.png', '.jpg', '.jpeg', '.webp', '.gif',
-      '.mp4', '.mov', '.webm', '.mp3', '.wav', '.ogg',
-      '.zip', '.tar', '.gz', '.tgz',
-      '.docx', '.xlsx', '.pptx', '.dmg', '.deb', '.appimage',
-    ];
-    return exts.any(lower.endsWith);
-  }
-
-  static String _basename(String path) {
-    final slash = path.lastIndexOf('/');
-    return slash >= 0 ? path.substring(slash + 1) : path;
-  }
-
-  /// Parses a delivery from a terminal's label (`key` is `herdr-mobile.deliver` or `herdr-mobile.deliver.<id>`).
-  /// Accepts either a JSON object (`{id, path, name, size, mime, title}`) or a plain file path.
-  static Delivery? fromLabel(String machine, String paneId, String labelKey, String raw) {
-    final trimmed = raw.trim();
-    if (trimmed.isEmpty) return null;
-    const prefix = '${HerdrClientService.deliverLabel}.';
-    final fallbackId = labelKey.startsWith(prefix) ? labelKey.substring(prefix.length) : '';
-    if (trimmed.startsWith('{')) {
-      try {
-        final decoded = jsonDecode(trimmed);
-        if (decoded is! Map) return null;
-        final path = decoded['path'];
-        if (path is! String || path.trim().isEmpty) return null;
-        final remotePath = path.trim();
-        final rawName = decoded['name'];
-        final name = rawName is String && rawName.trim().isNotEmpty ? rawName.trim() : _basename(remotePath);
-        final rawId = decoded['id'];
-        final id = rawId is String && rawId.trim().isNotEmpty
-            ? rawId.trim()
-            : (fallbackId.isNotEmpty ? fallbackId : remotePath);
-        final rawSize = decoded['size'];
-        final size = rawSize is num ? rawSize.toInt() : 0;
-        final rawMime = decoded['mime'];
-        final mime = rawMime is String && rawMime.trim().isNotEmpty ? rawMime.trim() : mimeForName(name);
-        final rawTitle = decoded['title'];
-        final title = rawTitle is String && rawTitle.trim().isNotEmpty ? rawTitle.trim() : null;
-        return Delivery(
-          machine: machine,
-          id: id,
-          labelKey: labelKey,
-          remotePath: remotePath,
-          name: name,
-          mime: mime,
-          size: size,
-          title: title,
-          paneId: paneId,
-        );
-      } catch (_) {
-        return null;
-      }
-    }
-    final name = _basename(trimmed);
-    return Delivery(
-      machine: machine,
-      id: fallbackId.isNotEmpty ? fallbackId : trimmed,
-      labelKey: labelKey,
-      remotePath: trimmed,
-      name: name,
-      mime: mimeForName(name),
-      paneId: paneId,
-    );
-  }
-}
 
 /// One machine's state: for a machine the phone dials ([HerdrClientService.parentOf] null), its herdr-core
 /// link; for one that core reaches, the root's link carries it. Its terminals and layout make [raw].
@@ -974,6 +824,7 @@ class HerdrClientService extends ChangeNotifier {
     try {
       c.terminals.addAll({for (final e in terminals.entries) '${e.key}': e.value as Map});
       c.layout = kept!['layout'] as Map?;
+      _syncDeliveries(m, notifyNew: false);
       _rebuild(m);
     } catch (e) {
       debugPrint('The kept agents of $m could not be read: $e');
@@ -1092,6 +943,33 @@ class HerdrClientService extends ChangeNotifier {
         _attachmentLoading.remove(key);
       }
     });
+  }
+
+  /// Asks how large [d] is, when its label didn't say, on a machine the phone dials.
+  Future<void> measure(Delivery d) async {
+    if (d.size > 0 || parentOf(d.machine) != null || !isConnected(d.machine)) return;
+    final size = await linkOf(d.machine)?.statSftp(_resolveRemotePath(d.machine, d.paneId, d.remotePath, forSftp: true));
+    if (size != null) d.size = size;
+  }
+
+  /// Where [d]'s picture is kept: by file sent and not only by path, as the next one may take its path.
+  static String _previewPath(Delivery d) => '${d.remotePath}#${d.id}';
+
+  /// The picture [d] is, if it's here already.
+  Uint8List? cachedPreview(Delivery d) => cachedAttachment(d.machine, _previewPath(d));
+
+  /// The picture [d] is, fetched unless it's too large to show.
+  Future<Uint8List?> loadPreview(Delivery d) async {
+    if (cachedPreview(d) case final hit?) return hit;
+    if (d.size > AttachedImage.maxBytes || !isConnected(d.machine)) return null;
+    try {
+      final bytes = await _fetchAttachmentBytes(d.machine, d.paneId ?? '', d.remotePath);
+      if (bytes != null) cacheAttachment(d.machine, _previewPath(d), bytes);
+      return bytes;
+    } catch (e) {
+      debugPrint('No preview of ${d.name}: $e');
+      return null;
+    }
   }
 
   Future<Uint8List?> _fetchAttachmentBytes(String m, String paneId, String remotePath) async {
@@ -1844,7 +1722,7 @@ class HerdrClientService extends ChangeNotifier {
   static const spaceLabel = 'herdr-mobile.space',
       spaceNameLabel = 'herdr-mobile.space_name',
       tabNameLabel = 'herdr-mobile.tab_name',
-      deliverLabel = 'herdr-mobile.deliver';
+      deliverLabel = Delivery.label;
 
   /// The prefixes of the id of a space of terminals in no tab nor space (`loose:` and the folder they started
   /// in), of a space the phone made without the Herdr app, and of a tab that is one terminal outside the app's
@@ -2416,6 +2294,8 @@ done''';
       _conns.remove(m);
       _dropPending(m);
       _fileSkill.remove(m);
+      _deliveries.removeWhere((d) => d.machine == m);
+      _dropFiles(m, const {});
       saved?.deleteMachine(m);
     }
     _machines = _machines.where((x) => !gone.contains(x)).toList();
@@ -3300,15 +3180,48 @@ done''';
       final next = found[(d.paneId, d.labelKey)];
       return next == null || next.id != d.id || next.remotePath != d.remotePath;
     });
+    // What the phone kept may lack the latest ones.
+    // Nor does one with no terminals, which may only be out of its core's reach.
+    if (!_conns[m]!.restored && terminals.isNotEmpty) _dropFiles(m, {for (final d in found.values) _fileKey(d)});
     for (final d in found.values) {
       final exists = _deliveries.any((e) => e.machine == m && e.paneId == d.paneId && e.labelKey == d.labelKey);
       if (exists) continue;
+      if (d.sentAt == null) {
+        final ms = _fileTimes[_fileKey(d)] ??= DateTime.now().millisecondsSinceEpoch;
+        d.sentAt = DateTime.fromMillisecondsSinceEpoch(ms);
+        _saveFiles();
+      }
       _deliveries.add(d);
       final seenKey = '$m/${d.paneId}/${d.id}';
       final isNew = _seenDeliveries.add(seenKey);
       if (notifyNew && isNew) _alertDelivery(d);
     }
   }
+
+  /// The files seen on this phone, and when those whose id doesn't say when they were sent first showed.
+  late final Set<String> _filesSeen = {...?_prefs?.getStringList('files_seen')};
+  late final Map<String, int> _fileTimes = {
+    for (final e in _prefs?.getStringList('file_times') ?? const <String>[])
+      e.substring(e.indexOf(' ') + 1): int.parse(e.substring(0, e.indexOf(' '))),
+  };
+
+  static String _fileKey(Delivery d) => '${d.machine}\u0000${d.paneId}\u0000${d.id}';
+
+  void _saveFiles() {
+    _prefs?.setStringList('files_seen', _filesSeen.toList());
+    _prefs?.setStringList('file_times', [for (final e in _fileTimes.entries) '${e.value} ${e.key}']);
+  }
+
+  /// Forgets [m]'s files but those in [keep].
+  void _dropFiles(String m, Set<String> keep) {
+    bool gone(String key) => key.startsWith('$m\u0000') && !keep.contains(key);
+    if (!_filesSeen.any(gone) && !_fileTimes.keys.any(gone)) return;
+    _filesSeen.removeWhere(gone);
+    _fileTimes.removeWhere((key, _) => gone(key));
+    _saveFiles();
+  }
+
+  bool isFileSeen(Delivery d) => _filesSeen.contains(_fileKey(d));
 
   void _alertDelivery(Delivery d) {
     final m = d.machine;
@@ -3346,21 +3259,16 @@ done''';
     }
   }
 
-  /// Removes [d] from the offered list, cancels its notification, and clears its terminal label if any.
+  /// [d] was seen in the chat, or put away: it's no news any more, here. Its label stays, which is what keeps it
+  /// in the chat, on every phone, for as long as its terminal is there. One tapped in the terminal just goes.
   void dismissDelivery(Delivery d) {
-    _deliveries.remove(d);
-    _native('cancel', {'key': '${d.machine}/delivery/${d.id}'});
-    if (d.labelKey.isNotEmpty && d.paneId != null) {
-      final t = _conns[d.machine]?.terminals[d.paneId!];
-      final labels = t?['labels'];
-      if (labels is Map) {
-        t!['labels'] = Map.of(labels)..remove(d.labelKey);
-      }
-      linkOf(d.machine)?.call('terminal.label', {
-        'terminal': addressOf(d.machine, d.paneId!),
-        'labels': {d.labelKey: ''},
-      }).catchError((_) {});
+    if (d.labelKey.isEmpty) {
+      _deliveries.remove(d);
+    } else {
+      if (!_filesSeen.add(_fileKey(d))) return;
+      _saveFiles();
     }
+    _native('cancel', {'key': '${d.machine}/delivery/${d.id}'});
     notifyListeners();
   }
 
@@ -3385,6 +3293,7 @@ done''';
       var path = d.path;
       if (path == null || !File(path).existsSync()) {
         d.progress.value = 0;
+        d.gone.value = false;
         path = d.path = await _downloadDelivery(d);
       }
       if (Platform.isAndroid) {
@@ -3393,20 +3302,30 @@ done''';
         await Process.run('xdg-open', [path]);
       }
     } catch (e) {
+      if (RegExp('no such file|file not found', caseSensitive: false).hasMatch('$e')) {
+        d.gone.value = true;
+        return onError?.call('${d.name} is no longer on ${nameOf(d.machine)}.');
+      }
       onError?.call('Could not open ${d.name}: ${e is PlatformException ? e.message : _parseError(e)}');
     } finally {
       d.progress.value = null;
     }
   }
 
+  static String _deliveryDir(String all, Delivery d) =>
+      '$all/${SavedChats.hash(_fileKey(d))}';
+
   Future<String> _downloadDelivery(Delivery d) async {
     final String dir;
     if (Platform.isAndroid) {
-      dir = (await _android.invokeMethod<String>('deliveriesDir'))!;
-      final kept = {for (final o in _deliveries) o.path};
-      for (final f in Directory(dir).listSync()) {
-        if (!kept.contains(f.path)) f.deleteSync();
+      final all = (await _android.invokeMethod<String>('deliveriesDir'))!;
+      // A folder each, since two may have the same name.
+      final kept = {for (final o in _deliveries) if (o.path != null || o.progress.value != null) _deliveryDir(all, o)};
+      for (final f in Directory(all).listSync()) {
+        if (!kept.contains(f.path)) f.deleteSync(recursive: true);
       }
+      dir = _deliveryDir(all, d);
+      Directory(dir).createSync();
     } else if (onDownload == null && d.machine == 'local') {
       final localPath = _resolveRemotePath(d.machine, d.paneId, d.remotePath, forSftp: false);
       if (File(localPath).existsSync()) return localPath;
@@ -3477,8 +3396,8 @@ done''';
     }) as Map;
     final sizeCode = sizeRes['code'] as int? ?? -1;
     final sizeOut = utf8.decode(base64.decode('${sizeRes['stdout'] ?? ''}'), allowMalformed: true).trim();
-    final total = sizeCode == 0 ? (int.tryParse(sizeOut) ?? d.size) : d.size;
-    if (sizeCode != 0 && total <= 0) throw 'File not found: $rawPath';
+    final total = int.tryParse(sizeOut) ?? d.size;
+    if (sizeCode != 0) throw 'File not found: $rawPath';
     const chunkBytes = 512 * 1024;
     var got = 0;
     for (var i = 0; ; i++) {

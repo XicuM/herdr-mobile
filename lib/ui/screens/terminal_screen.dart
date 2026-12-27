@@ -23,6 +23,7 @@ import 'agents_home_screen.dart';
 import '../widgets/agent_avatar.dart';
 import '../widgets/attachment_preview.dart';
 import '../widgets/chat_view.dart';
+import '../widgets/file_card.dart';
 import '../widgets/keyboard_accessory_bar.dart';
 import '../widgets/model_selector.dart';
 import '../widgets/workspaces.dart';
@@ -1726,6 +1727,32 @@ class _TerminalScreenState extends State<TerminalScreen> {
     ));
   }
 
+  /// What the agent in [paneId] sent, oldest first; not what was tapped in its terminal.
+  List<Delivery> _sentFiles(String paneId) => [
+        for (final d in widget.client.deliveriesOf(widget.client.machine, paneId))
+          if (d.labelKey.isNotEmpty) d
+      ]..sort((a, b) => a.sentAt!.compareTo(b.sentAt!));
+
+  /// The files to offer above the box: over the terminal, those not seen yet; over a chat ([feed]), only those
+  /// of them it has no place for. And always one tapped in the terminal, while it downloads.
+  List<Delivery> _bannerFiles(String? paneId, ChatFeed? feed) {
+    final client = widget.client;
+    final all = client.deliveriesOf(client.machine, paneId);
+    final sent = feed == null || paneId == null
+        ? all
+        : switch (feed.state) {
+            // A moment, unless it can't connect: then they stay above the box.
+            ChatState.loading when client.connected => const <Delivery>[],
+            ChatState.loading => all,
+            ChatState.unavailable => all,
+            _ => placeFiles(client.chatOptions.apply(feed.items), _sentFiles(paneId)).out,
+          };
+    return [
+      for (final d in all)
+        if (d.labelKey.isEmpty || (sent.contains(d) && !client.isFileSeen(d))) d
+    ];
+  }
+
   /// A file the agent sent: its name and what it is, and Install (an APK, on Android) or Open, which
   /// downloads it first, showing how far.
   Widget _deliveryCard(Delivery d, ColorScheme scheme) {
@@ -1751,29 +1778,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
             ),
           ),
           const SizedBox(width: 8),
-          ValueListenableBuilder<double?>(
-            valueListenable: d.progress,
-            builder: (context, progress, _) => progress != null
-                ? SizedBox(
-                    width: 72,
-                    child: LinearProgressIndicator(value: progress > 0 ? progress : null),
-                  )
-                : Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      FilledButton.tonal(
-                        onPressed: () => widget.client.openDelivery(d),
-                        child: Text(d.isApk && Platform.isAndroid ? 'Install' : 'Open'),
-                      ),
-                      if (Platform.isAndroid)
-                        IconButton(
-                          tooltip: 'Share',
-                          icon: const Icon(Icons.share_outlined, size: 20),
-                          onPressed: () => widget.client.openDelivery(d, share: true),
-                        ),
-                    ],
-                  ),
-          ),
+          FileActions(d, open: widget.client.openDelivery),
           IconButton(
             tooltip: 'Dismiss',
             icon: const Icon(Icons.close, size: 20),
@@ -2820,30 +2825,45 @@ class _TerminalScreenState extends State<TerminalScreen> {
                           cachedAttachment: (path) => client.cachedAttachment(client.machine, path),
                           loadAttachment: (path) => client.loadAttachment(client.machine, pane.id, path),
                           onOpenAttachment: _openChatAttachment,
+                          files: ChatFiles(
+                            _sentFiles(pane.id),
+                            open: client.openDelivery,
+                            seen: client.dismissDelivery,
+                            cached: client.cachedPreview,
+                            load: client.loadPreview,
+                            measure: client.measure,
+                            view: (d, bytes) => _openChatAttachment(ChatAttachment(name: d.name), bytes),
+                          ),
                         ),
                       ),
                 ],
               ),
             ),
-            // Files the agent sent (herdr-mobile.deliver labels or tapped binary files), above the box
-            // until opened or dismissed: the newest, and the others behind "N more".
-            ...() {
-              final files = client.deliveriesOf(client.machine, pane?.id).reversed.toList();
-              return [
-                for (final d in _allFiles ? files : files.take(1)) _deliveryCard(d, scheme),
-                if (files.length > 1)
-                  Container(
-                    color: scheme.surfaceContainerHigh,
-                    alignment: Alignment.centerLeft,
-                    padding: const EdgeInsets.only(left: 4),
-                    child: TextButton.icon(
-                      onPressed: () => setState(() => _allFiles = !_allFiles),
-                      icon: Icon(_allFiles ? Icons.expand_less : Icons.expand_more, size: 18),
-                      label: Text(_allFiles ? 'Show fewer' : '${files.length - 1} more'),
-                    ),
-                  ),
-              ];
-            }(),
+            // Files with no place in a chat, above the box until dismissed: the newest, and the others
+            // behind "N more".
+            ListenableBuilder(
+              listenable: Listenable.merge([if (chat) _feed]),
+              builder: (context, _) {
+                final files = _bannerFiles(pane?.id, chat ? _feed : null).reversed.toList();
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final d in _allFiles ? files : files.take(1)) _deliveryCard(d, scheme),
+                    if (files.length > 1)
+                      Container(
+                        color: scheme.surfaceContainerHigh,
+                        alignment: Alignment.centerLeft,
+                        padding: const EdgeInsets.only(left: 4),
+                        child: TextButton.icon(
+                          onPressed: () => setState(() => _allFiles = !_allFiles),
+                          icon: Icon(_allFiles ? Icons.expand_less : Icons.expand_more, size: 18),
+                          label: Text(_allFiles ? 'Show fewer' : '${files.length - 1} more'),
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
             // Two places to type: the message box, or the terminal itself with the control keys in the
             // box's place. On a chat-capable pane with chat as the default, the left button switches
             // between chat and the terminal's control keys. Otherwise it swaps between the message box

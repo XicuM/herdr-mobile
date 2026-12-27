@@ -933,8 +933,8 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     // As a chat: where it is in the name's place, and the summary its terminal shows as the last message.
     final place = pane != null ? snapshot.placeOf(pane) : '';
     final summary = pane?.terminalTitle ?? '';
-    // A file it sent leads the second line until opened or dismissed.
-    final file = client.deliveriesOf(machine, agent.paneId).where((d) => d.paneId == agent.paneId).lastOrNull;
+    // A file it sent leads the second line until it's seen in the chat or dismissed.
+    final file = client.deliveriesOf(machine, agent.paneId).where((d) => d.paneId == agent.paneId && !client.isFileSeen(d)).lastOrNull;
     final dim = TextStyle(color: scheme.outline);
     final current = _isWide(context) && client.machine == machine && client.selectedPaneId == agent.paneId;
     final tileColor = selected ? scheme.secondaryContainer : scheme.surface;

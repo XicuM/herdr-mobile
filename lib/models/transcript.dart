@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'delivery.dart';
 
 /// The transcript format an agent writes on its computer.
 enum TranscriptFormat {
@@ -196,6 +197,32 @@ class ChatCommands extends ChatItem {
 
   /// Only files read, by the name each agent gives that, so they can say which.
   bool get reads => commands.every((c) => const {'Read', 'read', 'read_file', 'view_file'}.contains(c.name));
+}
+
+/// A file the agent sent, which no transcript has: [placeFiles] puts it among what does.
+class ChatFile extends ChatItem {
+  ChatFile(this.file) : super('file:${file.id}', file.sentAt);
+  final Delivery file;
+}
+
+/// [files] (oldest first) in [items] by when they were sent, each after the last thing begun by then: after all
+/// of a run of commands, which is folded into one. Left out are those sent before the first item, by an earlier
+/// conversation in the same terminal or further back than what's loaded; with no times to go by, none can be.
+({List<ChatItem> items, List<Delivery> out}) placeFiles(List<ChatItem> items, List<Delivery> files) {
+  if (files.isEmpty) return (items: items, out: const []);
+  final timed = items.any((i) => i.time != null);
+  final after = <int, List<Delivery>>{};
+  final out = <Delivery>[];
+  for (final f in files) {
+    final at = !timed ? items.length - 1 : items.lastIndexWhere((i) => i.time != null && !i.time!.isAfter(f.sentAt!));
+    at < 0 ? out.add(f) : (after[at] ??= []).add(f);
+  }
+  return (
+    items: [
+      for (final (i, item) in items.indexed) ...[item, for (final f in after[i] ?? const <Delivery>[]) ChatFile(f)]
+    ],
+    out: out,
+  );
 }
 
 /// What of the agent's work its chat shows. Commands in a row are always folded into [ChatCommands].

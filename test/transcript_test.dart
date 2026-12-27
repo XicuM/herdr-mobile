@@ -44,6 +44,7 @@ List<String> say(List<ChatItem> items) => [
           ChatCommands() => '${i.commands.length} commands',
           ChatNote(kind: NoteKind.rewound) => 'rewound: ${say(i.items)}',
           ChatNote() => '${i.kind.name}: ${i.title}',
+          ChatFile() => 'file: ${i.file.name}',
         }
     ];
 
