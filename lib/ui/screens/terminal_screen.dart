@@ -2264,6 +2264,14 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                                             child: CircularProgressIndicator(
                                                                 strokeWidth: 2, color: status.on(context)),
                                                           ),
+                                                        // Its turn is over but a background shell runs on: the spinner's ring, still.
+                                                        if (status == AgentStatus.monitoring)
+                                                          DecoratedBox(
+                                                            key: const ValueKey('monitoring-ring'),
+                                                            decoration: BoxDecoration(
+                                                                shape: BoxShape.circle, border: Border.all(color: status.on(context), width: 2)),
+                                                            child: const SizedBox.square(dimension: 24),
+                                                          ),
                                                         if (status == AgentStatus.done || status == AgentStatus.blocked)
                                                           Positioned(
                                                             right: 0,

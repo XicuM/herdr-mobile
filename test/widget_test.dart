@@ -235,6 +235,34 @@ void main() {
       expect(client.selectedPane?.tabId, 'w1:t11');
     });
 
+    testWidgets('Only the tab of a monitoring agent has the still ring', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      const statuses = ['monitoring', 'idle', 'working', 'done'];
+      final client = HerdrClientService()
+        ..setMachines(['100.1.2.3:7788'], [])
+        ..setSnapshotForTesting(SessionSnapshot.fromJson({
+          'workspaces': [
+            {'workspace_id': 'w1', 'label': 'backend', 'active_tab_id': 'w1:idle'}
+          ],
+          'tabs': [
+            for (final s in statuses) {'tab_id': 'w1:$s', 'workspace_id': 'w1', 'label': s}
+          ],
+          'panes': [
+            for (final s in statuses)
+              {'pane_id': 'p:$s', 'workspace_id': 'w1', 'tab_id': 'w1:$s', 'agent_status': s, 'focused': s == 'idle'}
+          ],
+        }))
+        ..selectPane('p:idle');
+      await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
+      await tester.pump(const Duration(seconds: 1));
+
+      final ring = find.byKey(const ValueKey('monitoring-ring'));
+      expect(ring, findsOneWidget);
+      expect(tester.getSize(ring), const Size.square(24));
+      final chip = find.ancestor(of: find.text('monitoring'), matching: find.byType(InkWell)).first;
+      expect(find.descendant(of: chip, matching: ring), findsOneWidget);
+    });
+
     testWidgets('A tap on the terminal never shows the control keys nor the keyboard', (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
       final client = HerdrClientService()
