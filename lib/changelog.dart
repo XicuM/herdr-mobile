@@ -3,6 +3,12 @@ import 'package:flutter/material.dart';
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
+    '2.4.11',
+    [
+      'Restored edge-to-edge layout on Android so the status bar matches the top bar again instead of showing a solid black bar.',
+    ]
+  ),
+  (
     '2.4.10',
     [
       'Upgraded Android builds to Flutter 3.47.6 to pick up upstream text-field cursor and selection fixes.',
