@@ -129,6 +129,9 @@ class HcLink {
     });
   }
 
+  /// Asks whether the connection still stands, and lets go of it if not. A full link's own pings do.
+  Future<void> check() async {}
+
   /// Whether this is a [QuietLink].
   bool get quiet => false;
 
@@ -464,14 +467,17 @@ class QuietLink extends HcLink {
   void _heard() {
     _check?.cancel();
     if (_done.isCompleted) return;
-    _check = Timer(const Duration(minutes: 9), () async {
-      try {
-        await _ssh?.ping().timeout(const Duration(seconds: 30));
-        _heard();
-      } catch (_) {
-        dispose();
-      }
-    });
+    _check = Timer(const Duration(minutes: 9), check);
+  }
+
+  @override
+  Future<void> check() async {
+    try {
+      await _ssh?.ping().timeout(const Duration(seconds: 30));
+      _heard();
+    } catch (_) {
+      dispose();
+    }
   }
 
   @override

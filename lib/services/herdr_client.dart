@@ -341,9 +341,13 @@ class HerdrClientService extends ChangeNotifier {
   /// attach it to its message box (`TerminalScreen` takes it).
   AttachedFile? sharedFile;
 
+  late final AppLifecycleListener _lifecycle;
+
   HerdrClientService() {
     _android.setMethodCallHandler((call) async {
       // The ongoing notification's Disconnect: every machine goes off, which also stops the service.
+      if (call.method == 'network') return networkBack();
+      if (call.method == 'retry') return _retryWaiting(tries: 1);
       if (call.method == 'disconnect') {
         _off = {..._machines};
         _machines.forEach(_close);
@@ -381,7 +385,7 @@ class HerdrClientService extends ChangeNotifier {
     _android.invokeMethod<int>('sdk').then((v) => _sdk = v).ignore();
     // Back from sleep, a connect attempt made while the network was down may still be pending, or the
     // retry timer frozen or backed off; try again right away instead of waiting on either.
-    AppLifecycleListener(
+    _lifecycle = AppLifecycleListener(
       onResume: () {
         // A new activity on the engine this app keeps (HerdrApp's) starts with Flutter's dark status-bar
         // scrim, and SystemChrome never resends the style it sent last: send an empty one (Android skips
@@ -1567,7 +1571,9 @@ class HerdrClientService extends ChangeNotifier {
     try {
       // Without a timeout, an attempt made while the network is down can hang and never retry; one that
       // answers after it is closed.
-      final opening = m == 'local'
+      final opening = dial != null
+          ? dial!(m)
+          : m == 'local'
           ? HcLink.local()
           : HcLink.open(m, _key ??= _loadKey(), (fp) => _trust(m, fp), onBanner: (text) {
               final url = RegExp(r'https://\S+').firstMatch(text)?[0];
@@ -1637,7 +1643,8 @@ class HerdrClientService extends ChangeNotifier {
 
   /// Retries in 3 s, doubling with each failure in a row up to about 3 min, so a machine that's asleep or
   /// off the network doesn't keep the phone awake; unless [m] was closed or reopened meanwhile. Out of sight
-  /// (alerts on), one that has failed three times in a row waits for the app to be back instead.
+  /// (alerts on), one that has failed three times in a row waits instead for a network ([networkBack]), for a
+  /// try every 15 min, or for the app to be back.
   void _dropped(String m, _Conn c, HcLink? link, String? why) {
     if (c.link != link || _disposed) return;
     if (why != null && c.connected) c.failure = _words(m, why);
@@ -1651,13 +1658,53 @@ class HerdrClientService extends ChangeNotifier {
     }
     c.retry = Timer(Duration(seconds: 3 << c.fails.clamp(0, 6)), () {
       c.fails++;
-      // Left set, so [_sync] passes it by until resuming closes it and dials again.
-      if (c.fails >= 3 && WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+      // Left set, so [_sync] passes it by until something closes it and dials again.
+      if (c.fails >= 3 && WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return _retryLater();
       c.retry = null;
       _sync();
     });
     notifyListeners();
   }
+
+  Timer? _later;
+
+  /// For what no network says: a computer that woke up, a signal that came back to a network never lost. The
+  /// timer stands still while the phone sleeps, so Android is asked for an alarm too.
+  void _retryLater() {
+    const wait = Duration(minutes: 15);
+    _native('retryIn', {'ms': wait.inMilliseconds});
+    _later?.cancel();
+    _later = Timer(wait, () => _retryWaiting(tries: 1));
+  }
+
+  /// The phone has a network it didn't: whatever waits to be dialed is dialed now, and a quiet link, which
+  /// could take minutes to notice, is asked whether it's still there.
+  @visibleForTesting
+  void networkBack() {
+    for (final m in _machines) {
+      if (_conns[m]?.link case final link? when parentOf(m) == null && link.quiet) link.check().ignore();
+    }
+    _retryWaiting(tries: 3);
+  }
+
+  /// Dials the machines waiting for a retry, [tries] times each before they wait again out of sight.
+  void _retryWaiting({required int tries}) {
+    _later?.cancel();
+    if (_asleep || _disposed) return;
+    var any = false;
+    for (final m in _machines) {
+      final c = _conns[m];
+      if (c == null || c.retry == null || c.dialing || c.link != null || parentOf(m) != null || _off.contains(m)) continue;
+      _close(m);
+      c.fails = 3 - tries;
+      any = true;
+    }
+    if (any) notifyListeners();
+  }
+
+  /// In place of dialing a machine.
+  @visibleForTesting
+  Future<HcLink> Function(String m)? dial;
 
   /// Closes [m]'s connection; [_sync] reopens it unless [m] is off.
   void _close(String m) {
@@ -3714,6 +3761,9 @@ tr '\0' '\n' | head -n 50 | tr '\n' '\0' | xargs -0 -r -n1 sh -c 'git diff --no-
   void dispose() {
     _disposed = true;
     _stopDiscoveryTimer();
+    _later?.cancel();
+    _sleep?.cancel();
+    _lifecycle.dispose();
     _themeSub?.cancel();
     _conns.keys.toList().forEach(_close);
     super.dispose();

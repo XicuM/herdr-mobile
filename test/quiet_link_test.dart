@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:herdr_mobile/services/hc.dart';
 import 'package:herdr_mobile/services/herdr_client.dart';
@@ -44,6 +45,9 @@ class _Fake extends HcLink {
   final FutureOr<HcLink?> Function()? next;
   final calls = <String>[];
   bool retired = false;
+  int checks = 0;
+  @override
+  Future<void> check() async => checks++;
   late void Function(Map) say;
 
   @override
@@ -185,6 +189,108 @@ void main() {
     });
   });
 
+  group('no signal out of sight', () {
+    const m = 'me@box';
+    late List<String> native;
+    late HerdrClientService client;
+    var dials = 0;
+    bool reachable = false;
+
+    Future<void> begin(WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues({'hc_machines': [m], 'background_alerts': true});
+      native = [];
+      dials = 0;
+      reachable = false;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('herdr/android'), (call) async {
+        native.add(call.method);
+        return null;
+      });
+      client = HerdrClientService()..quietOutOfSight = true;
+      client.dial = (_) async {
+        dials++;
+        if (!reachable) throw const SocketException('Network is unreachable');
+        return _Fake(terminals: [terminal('idle', 0)], next: () => _Fake(quiet: true, terminals: [terminal('idle', 0)])) as HcLink;
+      };
+      for (final s in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
+        tester.binding.handleAppLifecycleStateChanged(s);
+      }
+      client
+        ..setMachines([m], [])
+        ..setAlerts(true);
+      client.start();
+      // Three tries, 3, 6 and 12 s apart, then none for a while.
+      for (var i = 0; i < 60; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      expect(dials, 3);
+      expect(native, contains('retryIn'));
+    }
+
+    Future<void> end(WidgetTester tester) async {
+      client.dispose();
+      expect(tester.takeException(), isNull);
+      for (final s in [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+        tester.binding.handleAppLifecycleStateChanged(s);
+      }
+      await tester.pump(const Duration(minutes: 1));
+    }
+
+    Future<void> say(WidgetTester tester, String method) => tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'herdr/android', const StandardMethodCodec().encodeMethodCall(MethodCall(method)), (_) {});
+
+    testWidgets('a network coming back connects at once, and quietly', (tester) async {
+      await begin(tester);
+      reachable = true;
+      await say(tester, 'network');
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(dials, 4);
+      expect(client.isConnected(m), isTrue);
+      expect(client.linkOf(m)!.quiet, isTrue);
+      // Another one only has the link asked whether it stands.
+      await say(tester, 'network');
+      await tester.pump();
+      expect((client.linkOf(m)! as _Fake).checks, 1);
+      expect(dials, 4);
+      await end(tester);
+    });
+
+    testWidgets('a network without the computer gets three tries again, then waits', (tester) async {
+      await begin(tester);
+      await say(tester, 'network');
+      for (var i = 0; i < 60; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      expect(dials, 6);
+      await end(tester);
+    });
+
+    testWidgets('with no word of a network, it tries once every 15 min, or at the alarm', (tester) async {
+      await begin(tester);
+      await tester.pump(const Duration(minutes: 15));
+      await tester.pump(const Duration(seconds: 13));
+      expect(dials, 4);
+      expect(native.where((c) => c == 'retryIn'), hasLength(2));
+      reachable = true;
+      await say(tester, 'retry');
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(client.isConnected(m), isTrue);
+      expect(dials, 5);
+      await end(tester);
+    });
+
+    testWidgets('an off machine stays off', (tester) async {
+      await begin(tester);
+      client.disconnect(m);
+      reachable = true;
+      await say(tester, 'network');
+      await tester.pump(const Duration(minutes: 20));
+      expect(dials, 3);
+      await end(tester);
+    });
+  });
+
   final live = Process.runSync('sh', ['-c', 'command -v herdr-core && [ -x /usr/sbin/sshd ]']).exitCode == 0;
   test('over a real SSH login: full, quiet, a call, and full again', () async {
     final dir = await Directory.systemTemp.createTemp('quiet');
@@ -225,5 +331,27 @@ void main() {
     expect((await back.call('terminal.list'))['terminals'], isA<List>());
     back.dispose();
     expect('Accepted publickey'.allMatches('$log').length, 1, reason: 'one login for all of it');
+
+    // And as the client does it, out of sight and back.
+    SharedPreferences.setMockInitialValues({});
+    const m = 'me@box';
+    final client = HerdrClientService()..setMachines([m], []);
+    addTearDown(client.dispose);
+    await client.connectForTesting(m, await HcLink.open('${Platform.environment['USER']}@127.0.0.1:$port', key, (_) => true));
+    Future<void> until(bool Function() done) async {
+      for (var i = 0; i < 100 && !done(); i++) {
+        await Future.delayed(const Duration(milliseconds: 100));
+      }
+      expect(done(), isTrue);
+    }
+
+    client.setQuiet(true);
+    await until(() => client.linkOf(m)?.quiet == true);
+    await client.linkOf(m)!.check(); // still there
+    expect(client.linkOf(m)?.quiet, isTrue);
+    client.setQuiet(false);
+    await until(() => client.terminalLinkOf(m) != null);
+    expect(client.isConnected(m), isTrue);
+    expect('Accepted publickey'.allMatches('$log').length, 2, reason: 'no login of its own to change');
   }, skip: !live, timeout: const Timeout(Duration(seconds: 60)));
 }

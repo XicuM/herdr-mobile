@@ -2,6 +2,7 @@ package dev.herdr.herdr_mobile
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlarmManager
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationChannel
@@ -15,10 +16,17 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.BitmapFactory
 import android.media.AudioAttributes
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.google.android.gms.common.moduleinstall.ModuleInstall
@@ -102,6 +110,7 @@ class HerdrApp : Application() {
                 "openUrl" -> return@setMethodCallHandler openUrl(
                     call.argument<String>("url")!!, result)
                 "cancel" -> nm.cancel(call.argument<String>("key").hashCode())
+                "retryIn" -> retryIn(call.argument<Number>("ms")!!.toLong())
                 "askPermissions" -> askPermissions()
                 "askBattery" -> askBattery()
                 "openNotificationSettings" -> openNotificationSettings()
@@ -120,6 +129,32 @@ class HerdrApp : Application() {
         }
         engine.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault())
         FlutterEngineCache.getInstance().put(ENGINE, engine)
+        watchNetworks()
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+
+    /**
+     * Tells Dart of each network the phone gets, so it dials again after a time without one. A request has
+     * NOT_VPN by default, so these are the networks under a VPN, whose own stays up without them.
+     */
+    private fun watchNetworks() {
+        val request = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
+        getSystemService(ConnectivityManager::class.java)?.registerNetworkCallback(
+            request, object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    main.post { if (dartReady) channel.invokeMethod("network", null) }
+                }
+            })
+    }
+
+    private val retry = AlarmManager.OnAlarmListener { channel.invokeMethod("retry", null) }
+
+    /** Tells Dart to dial again in [ms], more or less, even if the phone sleeps until then. */
+    private fun retryIn(ms: Long) {
+        val alarms = getSystemService(AlarmManager::class.java) ?: return
+        alarms.cancel(retry)
+        alarms.setWindow(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + ms, ms / 3, "retry", retry, main)
     }
 
     private var pick: MethodChannel.Result? = null
