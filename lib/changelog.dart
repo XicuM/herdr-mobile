@@ -21,6 +21,7 @@ const changelog = <(String, List<String>)>[
       'Projects show their logo as GitLab does, or their initial, in the list of agents too.',
       'At the end of a chat, the marks on the right point to your latest message.',
       'Files an agent reads in a row show as one box with their names.',
+      'Where a conversation was compacted shows as one wavy line, with how much it shrank. Tap it for the summary.',
       'Hiding the message bar no longer hides it in the chat, where it is the only place to write.',
       'Usage colours are easier to read in the light theme.',
     ]

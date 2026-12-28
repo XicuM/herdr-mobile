@@ -1995,4 +1995,20 @@ void main() {
       await close(tester);
     });
   });
+
+  testWidgets('A compaction is one line, with its summary behind a tap', (tester) async {
+    await open(tester);
+    log.addAll([
+      jsonEncode({'type': 'system', 'uuid': 's1', 'subtype': 'compact_boundary', 'compactMetadata': {'preTokens': 366315, 'postTokens': 41623}}),
+      jsonEncode({'type': 'user', 'uuid': 'u8', 'isCompactSummary': true, 'message': {'content': 'What went before'}}),
+    ]);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.textContaining('ompacted'), findsOneWidget);
+    expect(find.textContaining('What went before'), findsNothing);
+    await tester.tap(find.text('Compacted 366k → 42k'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.textContaining('What went before'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
 }

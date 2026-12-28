@@ -149,9 +149,28 @@ void main() {
           user('u9', 'a2', 'in <b>tags</b>'),
         ])),
         [
-          'me: old', 'compacted: Conversation compacted', 'compacted: Summary of the conversation so far', 'me: /model opus',
+          'me: old', 'compacted: Conversation compacted', 'me: /model opus',
           'info: Set to opus', '\$ ls -> a\nb', 'event: Build ended', 'error: Login expired', 'thinking: Thought', 'me: in <b>tags</b>',
         ]);
+  });
+
+  test('A compaction shows once, with its size and its summary', () {
+    String boundary(String id) => entry('system', id, null, null, {
+          'subtype': 'compact_boundary', 'compactMetadata': {'preTokens': 366315, 'postTokens': 41623}
+        });
+    String summary(String id, String parent, String text) => user(id, parent, text, {'isCompactSummary': true});
+    List<(String, String)> notes(List<String> log) =>
+        [for (final n in parseTranscript(log).whereType<ChatNote>()) (n.title, n.body)];
+    const title = 'Compacted 366k → 42k';
+    expect(notes([boundary('s1'), summary('u1', 's1', 'So far')]), [(title, 'So far')]);
+    expect(notes([boundary('s1')]), [(title, '')]);
+    // What's loaded may start between the two.
+    expect(notes([summary('u1', 's1', 'So far')]), [('Conversation compacted', 'So far')]);
+    expect(notes([boundary('s1'), summary('u1', 's1', 'One'), boundary('s2'), summary('u2', 's2', 'Two')]),
+        [(title, 'One'), (title, 'Two')]);
+    // One of another time, with something said since, keeps its own.
+    expect(notes([boundary('s1'), user('u1', 's1', 'Go'), summary('u2', 'u1', 'Two')]),
+        [(title, ''), ('Conversation compacted', 'Two')]);
   });
 
   test('What it does not know is shown as such, never dropped', () {

@@ -1564,6 +1564,68 @@ class _GroupState extends State<_Group> with AutomaticKeepAliveClientMixin {
   }
 }
 
+/// A break in the conversation: M3 Expressive's wavy line across it, with [label] in its middle and, when
+/// there's something behind it ([open] isn't null), an arrow.
+class _Break extends StatelessWidget {
+  const _Break(this.label, {this.open});
+  final String label;
+  final bool? open;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.primary;
+    final wave = Expanded(child: SizedBox(height: 12, child: CustomPaint(painter: _WavePainter(color))));
+    return LayoutBuilder(
+      builder: (context, box) => Row(children: [
+        wave,
+        ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: math.max(0, box.maxWidth - 64)), // some line on each side, however large the text
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Flexible(
+                child: Text(label,
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.labelLarge?.copyWith(color: color)),
+              ),
+              if (open case final open?) Icon(open ? Icons.expand_less : Icons.expand_more, size: 20, color: color),
+            ]),
+          ),
+        ),
+        wave,
+      ]),
+    );
+  }
+}
+
+class _WavePainter extends CustomPainter {
+  const _WavePainter(this.color);
+  final Color color;
+
+  static const _thickness = 3.0, _amplitude = 3.0, _wavelength = 24.0;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const inset = _thickness / 2; // its round ends stay inside
+    final path = Path();
+    for (var x = 0.0; x <= size.width - 2 * inset; x++) {
+      final y = size.height / 2 - _amplitude * math.sin(x * 2 * math.pi / _wavelength);
+      x == 0 ? path.moveTo(inset, y) : path.lineTo(x + inset, y);
+    }
+    canvas.drawPath(
+        path,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = _thickness
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round);
+  }
+
+  @override
+  bool shouldRepaint(_WavePainter old) => old.color != color;
+}
+
 class _Note extends StatefulWidget {
   const _Note(this.note, {this.agentName = 'Claude', required this.onOpenUrl});
   final ChatNote note;
@@ -1593,10 +1655,6 @@ class _NoteState extends State<_Note> with AutomaticKeepAliveClientMixin {
     final more = note.body.isNotEmpty || note.items.isNotEmpty;
     final bad = note.kind == NoteKind.error || note.kind == NoteKind.unsupported;
     final color = bad ? scheme.error : scheme.onSurfaceVariant;
-    // A break in the conversation is a labelled divider.
-    final rule = note.kind == NoteKind.compacted
-        ? const Expanded(child: Divider(indent: 12))
-        : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1605,7 +1663,7 @@ class _NoteState extends State<_Note> with AutomaticKeepAliveClientMixin {
           onTap: more ? () => _setOpen(!_open) : null,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 12),
-            child: Row(children: [
+            child: note.kind == NoteKind.compacted ? _Break(note.title, open: more ? _open : null) : Row(children: [
               Icon(
                 switch (note.kind) {
                   NoteKind.info => Icons.info_outline,
@@ -1620,9 +1678,7 @@ class _NoteState extends State<_Note> with AutomaticKeepAliveClientMixin {
                 color: color,
               ),
               const SizedBox(width: 12),
-              Flexible(
-                flex: rule == null ? 1 : 0,
-                fit: rule == null ? FlexFit.tight : FlexFit.loose,
+              Expanded(
                 child: Text(
                   note.kind == NoteKind.rewound
                       ? 'Rewound: ${note.items.length} ${note.items.length == 1 ? 'entry' : 'entries'} left behind'
@@ -1630,7 +1686,6 @@ class _NoteState extends State<_Note> with AutomaticKeepAliveClientMixin {
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: color),
                 ),
               ),
-              if (rule != null) rule,
               if (more) Icon(_open ? Icons.expand_less : Icons.expand_more, color: color),
             ]),
           ),

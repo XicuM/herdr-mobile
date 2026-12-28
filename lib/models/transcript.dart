@@ -369,6 +369,18 @@ List<ChatItem> parseTranscript(Iterable<String> lines) {
       if (i is! ChatNote || i.kind != NoteKind.event) continue;
       if (_tag(i.body, 'task-id') case final id?) ended[id] = _tag(i.body, 'status') ?? 'completed';
     }
+    // A compaction is written twice, as a boundary and then its summary, and shows once: the boundary, with
+    // the summary behind it.
+    if (items.lastOrNull case ChatNote(kind: NoteKind.compacted, body: != '') && final summary) {
+      final list = branch ?? out;
+      final at = list.lastIndexWhere((i) => i is ChatMessage || i is ChatNote && i.kind == NoteKind.compacted);
+      if (at >= 0) {
+        if (list[at] case ChatNote(kind: NoteKind.compacted, body: '') && final boundary) {
+          list[at] = ChatNote(boundary.id, boundary.time, boundary.kind, boundary.title, summary.body);
+          items.removeLast();
+        }
+      }
+    }
     if (items.isEmpty) continue;
     if (e['uuid'] is String && rewound(e)) {
       if (branch == null) {
@@ -437,6 +449,15 @@ String? _tag(String text, String name) =>
 ChatNote _unsupported(String id, DateTime? time, String what, Object? body) => ChatNote(id, time,
     NoteKind.unsupported, "Can't show this here: $what", body is String ? body : const JsonEncoder.withIndent('  ').convert(body));
 
+/// How far a compaction brought the conversation down, when Claude Code says.
+String _compacted(Object? metadata) {
+  if (metadata case {'preTokens': final int before, 'postTokens': final int after}) {
+    String k(int n) => n < 1000 ? '$n' : '${(n / 1000).round()}k';
+    return 'Compacted ${k(before)} → ${k(after)}';
+  }
+  return 'Conversation compacted';
+}
+
 List<ChatItem> _read(Map e, Map<String, ChatCommand> calls, Map<String, ChatCommand> shells) {
   final id = e['#'] as String, time = _time(e);
   try {
@@ -447,7 +468,7 @@ List<ChatItem> _read(Map e, Map<String, ChatCommand> calls, Map<String, ChatComm
         return _user(e, id, time, calls, shells);
       case 'system':
         final content = e['content'];
-        if (e['subtype'] == 'compact_boundary') return [ChatNote(id, time, NoteKind.compacted, 'Conversation compacted')];
+        if (e['subtype'] == 'compact_boundary') return [ChatNote(id, time, NoteKind.compacted, _compacted(e['compactMetadata']))];
         if (content is! String || content.trim().isEmpty) {
           return [if (e['error'] != null) ChatNote(id, time, NoteKind.error, 'Error', '${e['error']}')];
         }
@@ -534,7 +555,7 @@ List<ChatItem> _user(Map e, String id, DateTime? time, Map<String, ChatCommand> 
   final (text, images, rest) = _content(content, id, time);
   out.addAll(rest);
   if (text.trim().isEmpty && images == 0) return out;
-  if (e['isCompactSummary'] == true) return out..add(ChatNote(id, time, NoteKind.compacted, 'Summary of the conversation so far', text));
+  if (e['isCompactSummary'] == true) return out..add(ChatNote(id, time, NoteKind.compacted, 'Conversation compacted', text));
   if (text.startsWith('<local-command-caveat>')) return out; // a note to the model about the next entry
   if (text.startsWith('<bash-input>')) {
     final call = ChatCommand(id, time, 'Bash', {'command': _tag(text, 'bash-input') ?? text}, byUser: true);
