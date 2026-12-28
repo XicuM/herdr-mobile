@@ -329,14 +329,31 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('Until it is set up the list is the way to, already filled in', (tester) async {
+  testWidgets('Its computer is turned on in its panel alone', (tester) async {
+    final (client, _) = await phone();
+    await show(tester, client);
+    client.disconnect(m);
+    await settle(tester);
+    expect(find.textContaining('is off'), findsOneWidget);
+    expect(find.text('Turn on'), findsNothing);
+    expect(find.byType(Switch), findsNothing);
+    await tester.tap(find.byTooltip('Computer: Off'));
+    await settle(tester);
+    expect(find.descendant(of: find.byType(AssistantPanel), matching: find.byType(Switch)), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('Until it is set up the list leads to its panel, already filled in', (tester) async {
     final (client, _) = await phone(ready: false);
     await show(tester, client);
+    expect(find.byType(AssistantPanel), findsNothing);
+    await tester.tap(find.text('Set up'));
+    await settle(tester);
     expect(find.byType(AssistantPanel), findsOneWidget);
     expect(find.text('New chat'), findsNothing);
     expect(find.textContaining('in coder mode'), findsNothing);
     await tester.tap(find.text('Start'));
-    await tester.pump();
+    await settle(tester);
     expect(client.assistantSetup(m), setup);
     expect(find.byType(AssistantPanel), findsNothing);
     expect(find.text('Trip to Rome'), findsOneWidget);
@@ -347,6 +364,8 @@ void main() {
     SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1, 'assistant_mode': true});
     final client = HerdrClientService()..load(await SharedPreferences.getInstance());
     await show(tester, client);
+    await tester.tap(find.text('Set up'));
+    await settle(tester);
     expect(find.text('Copy login command'), findsOneWidget);
     await tester.enterText(find.widgetWithText(TextField, '1. Its address'), 'me@home');
     await tester.tap(find.text('Connect'));

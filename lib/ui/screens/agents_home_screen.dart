@@ -854,7 +854,14 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
               );
         final showMachine = machines.length > 1 && !assistant;
         final Widget rowsOrWhy = settingUp
-            ? SingleChildScrollView(child: AssistantPanel(key: const ValueKey('setup'), client: client))
+            // Its panel is the one place for its computer: this only leads there.
+            ? _empty(
+                context,
+                Icons.desktop_windows_outlined,
+                home.isEmpty ? 'Connect your computer' : 'Set up your computer',
+                'Your chats run on it.',
+                FilledButton(onPressed: _openMachines, child: const Text('Set up')),
+              )
             : searching
             ? _results(context, words.isEmpty, agentHits, workspaceHits, tabHits, machineHits, showMachine)
             : machines.isEmpty
@@ -874,18 +881,19 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                         context,
                         Icons.link_off,
                         assistant ? '${client.nameOf(home)} is off' : 'All machines are off',
-                        assistant ? 'Turn it on to see its chats.' : 'Switch one on to see its agents.',
                         assistant
-                            ? FilledButton.tonal(onPressed: () => client.connect(home), child: const Text('Turn on'))
+                            ? 'Turn it on from the computer button above to see its chats.'
+                            : 'Switch one on to see its agents.',
+                        assistant
+                            ? null
                             : FilledButton.tonal(onPressed: _openMachines, child: const Text('Machines')),
                       )
                     : rows.isEmpty && connected.isEmpty
                         ? switch ([for (final m in on) if (client.errorOf(m) case final e?) '${client.nameOf(m)}: $e']) {
                             [] => const Center(child: CircularProgressIndicator()),
                             final errors => assistant
-                                // The line above says why.
-                                ? _empty(context, Icons.cloud_off, "Can't reach ${client.nameOf(home)}", '',
-                                    FilledButton.tonal(onPressed: _openMachines, child: const Text('Computer')))
+                                // The line above says why, with Retry.
+                                ? _empty(context, Icons.cloud_off, "Can't reach ${client.nameOf(home)}", '', null)
                                 : _empty(
                                     context,
                                     Icons.cloud_off,
