@@ -388,18 +388,25 @@ List<ChatItem> parseTranscript(Iterable<String> lines) {
     c.taskEnd = ended[c.task];
   }
   for (final (id, time, text) in queue) {
-    out.add(ChatMessage(id, time, text, mine: true, queued: true));
+    out.add(_automatic.hasMatch(text) ? _event(id, time, text) : ChatMessage(id, time, text, mine: true, queued: true));
   }
   return out;
 }
 
+/// What's queued without the person typing it: the queue's entries have no origin, only these tags.
+final _automatic = RegExp(r'^\s*(?:<(?:task-notification|cross-session-message|agent-message)[\s>]|\[Cross-session idle notice\])');
+
+/// Another session's message is queued with this in its tag, and removed without it.
+final _hopChain = RegExp(r'(?<=^<cross-session-message[^>]*) hop-chain="[^"]*"');
+
 /// Messages waiting for the agent: each leaves when it's read, and is then an entry of its own.
 void _queue(List<(String, DateTime?, String)> queue, Map e) {
-  final text = e['content'];
+  final content = e['content'];
+  final text = content is String ? content.replaceFirst(_hopChain, '') : null;
   switch (e['operation']) {
     case 'enqueue':
       // One without words holds its place, so a dequeue takes the right one.
-      queue.add(('queued:${e['#']}:${e['timestamp']}', _time(e), text is String ? text : ''));
+      queue.add(('queued:${e['#']}:${e['timestamp']}', _time(e), text ?? ''));
     case 'dequeue':
       if (queue.isNotEmpty) queue.removeAt(0);
     case 'remove':

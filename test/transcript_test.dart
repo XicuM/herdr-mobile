@@ -103,6 +103,35 @@ void main() {
         ['me: go', 'me: also this', 'it: ok', 'me: and that']);
   });
 
+  test('What other sessions, sub-agents and tasks queue is not the person\'s', () {
+    for (final text in [
+      '<cross-session-message from="uds:/x.sock" from-name="Other">\nGo ahead\n</cross-session-message>',
+      '<agent-message from="helper">done</agent-message>',
+      '<task-notification><summary>Build done</summary></task-notification>',
+      '[Cross-session idle notice] "Other" is idle now',
+    ]) {
+      final item = parseTranscript([
+        user('u1', null, 'go'),
+        jsonEncode({'type': 'queue-operation', 'operation': 'enqueue', 'timestamp': '1', 'content': text}),
+      ]).last;
+      expect(item, isA<ChatNote>().having((n) => n.kind, 'kind', NoteKind.event).having((n) => n.body, 'body', text));
+    }
+  });
+
+  test('Another session\'s message leaves the queue once read, though its tag has lost its hop-chain', () {
+    String message(String hop) => '<cross-session-message from="uds:/x.sock"$hop from-name="Other">\nGo ahead\n</cross-session-message>';
+    final items = parseTranscript([
+      user('u1', null, 'go'),
+      jsonEncode({'type': 'queue-operation', 'operation': 'enqueue', 'timestamp': '1', 'content': message(' hop-chain="df95"')}),
+      jsonEncode({'type': 'queue-operation', 'operation': 'remove', 'content': message('')}),
+      entry('attachment', 'q1', 'u1', null, {
+        'attachment': {'type': 'queued_command', 'prompt': message(''), 'commandMode': 'prompt', 'isMeta': true, 'origin': {'kind': 'peer'}}
+      }),
+    ]);
+    expect(items, hasLength(2));
+    expect(items.last, isA<ChatNote>().having((n) => n.kind, 'kind', NoteKind.event));
+  });
+
   test('Compaction, commands, shell lines, errors and events', () {
     expect(
         say(parseTranscript([
