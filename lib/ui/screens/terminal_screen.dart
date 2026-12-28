@@ -456,7 +456,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     final isCtrl = HardwareKeyboard.instance.isControlPressed;
 
     if (isAlt && !isCtrl) {
-      if (_scaffold.currentState?.isDrawerOpen == true) {
+      if (_scaffold.currentState?.isEndDrawerOpen == true) {
         if (key == LogicalKeyboardKey.arrowUp ||
             key == LogicalKeyboardKey.arrowDown ||
             key == LogicalKeyboardKey.keyJ ||
@@ -658,14 +658,14 @@ class _TerminalScreenState extends State<TerminalScreen> {
   }
 
   /// Opens the workspaces panel: the home screen's drawer when the terminal sits beside the agents there,
-  /// else this screen's own, over the terminal ([Scaffold.drawer]), where a picked workspace switches the
+  /// else this screen's own, over the terminal ([Scaffold.endDrawer]), where a picked workspace switches the
   /// pane in place.
   void _openWorkspaces() {
     FocusScope.of(context).unfocus();
     if (widget.onOpenDrawer != null) {
       widget.onOpenDrawer!();
     } else {
-      _scaffold.currentState?.openDrawer();
+      _scaffold.currentState?.openEndDrawer();
     }
   }
 
@@ -2485,15 +2485,122 @@ class _TerminalScreenState extends State<TerminalScreen> {
         _visiting != '${client.machine}/${client.selectedPaneId}';
 
     final title = workspace == null ? 'workspace' : snapshot?.titleOf(workspace) ?? workspace.displayName;
+    final appBarActions = <Widget>[
+      if (assistant && !chat && chatSwitchInBar)
+        TextButton.icon(
+          onPressed: () => _setChat(true),
+          icon: const Icon(Icons.forum_outlined),
+          label: const Text('Back to chat'),
+        ),
+      if (!chatSwitchInBar && pane != null && client.canChat(client.machine, pane.id) && (!chat || client.chatTerminalButton))
+        IconButton(
+          icon: Icon(chat ? Icons.terminal : Icons.forum_outlined),
+          tooltip: chat ? 'Show terminal' : 'Show as chat',
+          onPressed: () => _setChat(!chat),
+        ),
+      // What the space's checkout changed, its changed file count on a chip; a space outside git has
+      // nothing to show.
+      if (workspace?.git case final git? when !assistant)
+        if (git.changed == 0)
+          IconButton(
+            icon: const Icon(Icons.difference_outlined),
+            tooltip: 'Changes',
+            onPressed: () => _showChanges(workspace!),
+          )
+        else
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: Tooltip(
+              message: 'Changes',
+              child: Material(
+                color: scheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(16),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () => _showChanges(workspace!),
+                  child: Container(
+                    height: 32,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    alignment: Alignment.center,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.difference_outlined, size: 16, color: scheme.onSurfaceVariant),
+                        const SizedBox(width: 4),
+                        Text(
+                          '${git.changed}',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: scheme.onSurface,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      // The agent's usage from herdr-usage on its machine; hidden when none is recorded.
+      if (currentAgent != null && currentUsage != null && (!assistant || chat))
+        Builder(
+          builder: (context) {
+            // Grey while the reading is old or failed, as the mod dims it.
+            final quotaFg = _quotaColor(context, currentUsage.stale ? null : currentUsage.highestPercent);
+            final quotaBg = quotaFg.withAlpha(35);
+            final pct = currentUsage.highestPercent != null
+                ? ((1.0 - currentUsage.highestPercent!).clamp(0.0, 1.0) * 100).round()
+                : null;
+            return Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: Tooltip(
+                message: 'Usage and quotas',
+                child: Material(
+                  color: quotaBg,
+                  borderRadius: BorderRadius.circular(16),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => _showUsage(currentAgent, currentUsage),
+                    child: Container(
+                      height: 32,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      alignment: Alignment.center,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          AgentIcon(name: currentAgent.name, size: 14, color: quotaFg),
+                          if (pct != null) ...[
+                            const SizedBox(width: 4),
+                            Text(
+                              '$pct%',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                                color: quotaFg,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      if (assistant && pane != null) _chatMenu(pane),
+    ];
 
     return PopScope(
       child: Scaffold(
         key: _scaffold,
         // Only the header and Alt+B open it: an edge swipe would fight the terminal's own gestures.
-        drawerEnableOpenDragGesture: false,
-        drawer: assistant ? null : WorkspacesDrawer(
+        endDrawerEnableOpenDragGesture: false,
+        endDrawer: assistant ? null : WorkspacesDrawer(
           client: widget.client,
-          open: () => _scaffold.currentState?.closeDrawer(),
+          open: () => _scaffold.currentState?.closeEndDrawer(),
         ),
       appBar: AppBar(
         // The workspaces drawer would otherwise take the implied back button's place.
@@ -2557,113 +2664,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
             ),
           ),
         ),
-        actions: [
-          if (assistant && !chat && chatSwitchInBar)
-            TextButton.icon(
-              onPressed: () => _setChat(true),
-              icon: const Icon(Icons.forum_outlined),
-              label: const Text('Back to chat'),
-            ),
-          if (!chatSwitchInBar && pane != null && client.canChat(client.machine, pane.id) && (!chat || client.chatTerminalButton))
-            IconButton(
-              icon: Icon(chat ? Icons.terminal : Icons.forum_outlined),
-              tooltip: chat ? 'Show terminal' : 'Show as chat',
-              onPressed: () => _setChat(!chat),
-            ),
-          // What the space's checkout changed, its changed file count on a chip; a space outside git has
-          // nothing to show.
-          if (workspace?.git case final git? when !assistant)
-            if (git.changed == 0)
-              IconButton(
-                icon: const Icon(Icons.difference_outlined),
-                tooltip: 'Changes',
-                onPressed: () => _showChanges(workspace!),
-              )
-            else
-              Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: Tooltip(
-                  message: 'Changes',
-                  child: Material(
-                    color: scheme.surfaceContainerHighest,
-                    borderRadius: BorderRadius.circular(16),
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: () => _showChanges(workspace!),
-                      child: Container(
-                        height: 32,
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        alignment: Alignment.center,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.difference_outlined, size: 16, color: scheme.onSurfaceVariant),
-                            const SizedBox(width: 4),
-                            Text(
-                              '${git.changed}',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold,
-                                color: scheme.onSurface,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          // The agent's usage from herdr-usage on its machine; hidden when none is recorded.
-          if (currentAgent != null && currentUsage != null && (!assistant || chat))
-            Builder(
-              builder: (context) {
-                // Grey while the reading is old or failed, as the mod dims it.
-                final quotaFg = _quotaColor(context, currentUsage.stale ? null : currentUsage.highestPercent);
-                final quotaBg = quotaFg.withAlpha(35);
-                final pct = currentUsage.highestPercent != null
-                    ? ((1.0 - currentUsage.highestPercent!).clamp(0.0, 1.0) * 100).round()
-                    : null;
-                return Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: Tooltip(
-                    message: 'Usage and quotas',
-                    child: Material(
-                      color: quotaBg,
-                      borderRadius: BorderRadius.circular(16),
-                      clipBehavior: Clip.antiAlias,
-                      child: InkWell(
-                        onTap: () => _showUsage(currentAgent, currentUsage),
-                        child: Container(
-                          height: 32,
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          alignment: Alignment.center,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              AgentIcon(name: currentAgent.name, size: 14, color: quotaFg),
-                              if (pct != null) ...[
-                                const SizedBox(width: 4),
-                                Text(
-                                  '$pct%',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.bold,
-                                    color: quotaFg,
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          if (assistant && pane != null) _chatMenu(pane),
-        ],
+        // Non-empty so AppBar never auto-injects an EndDrawerButton when there are no other actions.
+        actions: appBarActions.isEmpty ? const [SizedBox.shrink()] : appBarActions,
         // The workspace's tabs: top-rounded tabs, the current one filled with the terminal's background so it
         // joins the terminal below, with its ×, and a + after the last. Each shows its agent's logo, ringed
         // by a spinner while it works and dotted when it's done or needs you. Hold a tab and lift for its

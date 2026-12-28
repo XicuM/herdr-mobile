@@ -618,12 +618,18 @@ void main() {
         await tester.pump(const Duration(seconds: 1)); // the Connecting spinner never settles
       }
 
-      await tester.tap(find.byTooltip('Workspaces')); // the ☰
+      expect(find.descendant(of: find.byType(AppBar), matching: find.byTooltip('Workspaces')), findsNothing);
+      final fab = find.descendant(of: find.byType(FloatingActionButton), matching: find.byTooltip('Workspaces'));
+      expect(fab, findsOneWidget);
+      await tester.tap(fab);
       await settle();
+      final scaffold = tester.state<ScaffoldState>(find.byType(Scaffold).first);
+      expect(scaffold.isEndDrawerOpen, isTrue);
+      expect(scaffold.isDrawerOpen, isFalse);
       expect(find.descendant(of: find.byType(WorkspaceList), matching: find.text('backend')), findsOneWidget);
-      // Each machine's name carries its own +, in place of a FAB.
+      // Each machine's name carries its own +; there is only the home screen's Workspaces FAB.
       expect(find.byTooltip('New workspace on 100.1.2.3:7788'), findsOneWidget);
-      expect(find.byType(FloatingActionButton), findsNothing);
+      expect(find.descendant(of: find.byType(WorkspacesDrawer), matching: find.byType(FloatingActionButton)), findsNothing);
 
       expect(find.descendant(of: find.byType(WorkspaceList), matching: find.byIcon(Icons.more_vert)), findsNothing);
       await tester.longPress(find.descendant(of: find.byType(WorkspaceList), matching: find.text('backend')));
@@ -639,6 +645,40 @@ void main() {
       await settle();
       expect(client.selectedPaneId, 'w2:p4');
       expect(find.byType(TerminalScreen), findsOneWidget);
+    });
+
+    testWidgets('TerminalScreen opens workspaces as an endDrawer with no auto EndDrawerButton', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = HerdrClientService()
+        ..setMachines(['100.1.2.3:7788'], [])
+        ..switchMachine('100.1.2.3:7788')
+        ..setSnapshotForTesting(SessionSnapshot.fromJson({
+          'workspaces': [
+            {'workspace_id': 'w1', 'label': 'plain', 'active_tab_id': 'w1:t1'}
+          ],
+          'tabs': [
+            {'tab_id': 'w1:t1', 'workspace_id': 'w1', 'number': 1, 'label': 'shell'}
+          ],
+          'panes': [
+            {'pane_id': 'w1:p1', 'workspace_id': 'w1', 'tab_id': 'w1:t1', 'terminal_title': 'bash'}
+          ],
+          'agents': [],
+        }))
+        ..setConnectedForTesting('100.1.2.3:7788', true)
+        ..selectPane('w1:p1');
+      await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.byType(EndDrawerButton), findsNothing);
+      await tester.tap(find.byTooltip('Open workspaces'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      final scaffold = tester.state<ScaffoldState>(find.byType(Scaffold).first);
+      expect(scaffold.isEndDrawerOpen, isTrue);
+      expect(scaffold.isDrawerOpen, isFalse);
+      expect(find.descendant(of: find.byType(WorkspaceList), matching: find.text('plain')), findsOneWidget);
     });
 
     testWidgets('Changes lists each changed file and shows its diff with line numbers', (tester) async {
@@ -1030,7 +1070,7 @@ void main() {
       await tester.tap(find.text('Cancel'));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
-      tester.state<ScaffoldState>(find.byType(Scaffold).first).closeDrawer();
+      tester.state<ScaffoldState>(find.byType(Scaffold).first).closeEndDrawer();
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
 

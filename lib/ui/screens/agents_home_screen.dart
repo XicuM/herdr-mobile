@@ -19,10 +19,10 @@ import 'terminal_screen.dart';
 /// right marks it read or unread, left closes it). Long-press one, or tap its avatar, to select it, as in
 /// Gmail: then taps select more and the top bar pins, mutes or closes them all, and under ⋮ marks them
 /// read or unread. Pinned agents (`herdr.pinned`, shared with Herdr) come first, under Pinned.
-/// The top bar is Gmail's: ☰ opens the workspaces, Settings is on the right, the search finds agents, workspaces,
-/// tabs and machines, a section each, and the machines' icon, green while one is connected, opens them.
+/// The top bar is Gmail's: Settings is on the right, the search finds agents, workspaces, tabs and machines,
+/// a section each, and the bottom-right Workspaces button opens the drawer from the right with machines and spaces.
 /// In assistant mode ([HerdrClientService.assistant]) it has only the chats of one space: the computer's icon
-/// is in ☰'s place, with its panel ([AssistantPanel]), and a button starts a chat.
+/// is in the top-left slot, with its panel ([AssistantPanel]), and a button starts a chat.
 class AgentsHomeScreen extends StatefulWidget {
   final HerdrClientService client;
 
@@ -145,7 +145,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     if (!isAlt || isCtrl) return false;
 
     final key = event.logicalKey;
-    if (_scaffold.currentState?.isDrawerOpen == true) {
+    if (_scaffold.currentState?.isEndDrawerOpen == true) {
       if (key == LogicalKeyboardKey.arrowUp || key == LogicalKeyboardKey.arrowDown) {
         return false;
       }
@@ -165,10 +165,10 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     }
     if (key == LogicalKeyboardKey.keyB) {
       if (event is! KeyUpEvent) {
-        if (_scaffold.currentState?.isDrawerOpen == true) {
-          _scaffold.currentState?.closeDrawer();
+        if (_scaffold.currentState?.isEndDrawerOpen == true) {
+          _scaffold.currentState?.closeEndDrawer();
         } else {
-          _scaffold.currentState?.openDrawer();
+          _scaffold.currentState?.openEndDrawer();
         }
       }
       return true;
@@ -214,7 +214,6 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
       if (event is! KeyUpEvent) {
         if (_query != null) _closeSearch();
         if (_detail != null) setState(() => _detail = null);
-        if (_scaffold.currentState?.isDrawerOpen == true) _scaffold.currentState?.closeDrawer();
         if (_scaffold.currentState?.isEndDrawerOpen == true) _scaffold.currentState?.closeEndDrawer();
       }
       return true;
@@ -305,7 +304,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                   'and run it once on that computer (Tailscale SSH needs none).\n\n'
                   'Every agent on every machine is listed here, the ones that need you first. Tap one for its '
                   'terminal. Swipe it right to mark it read, left to close it, and long-press to pick several. '
-                  'The menu (☰) holds your machines and their spaces. In a terminal, its tabs sit under the top '
+                  'The workspaces button holds your machines and their spaces. In a terminal, its tabs sit under the top '
                   'bar; type in the box at the bottom, with autocorrect and voice, and pinch to change the font '
                   'size.',
                 )
@@ -529,17 +528,17 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
   /// To the drawer, where the machines are, each with its switch; in assistant mode, its computer's panel.
   void _openMachines() {
     if (client.assistant) return showAssistantPanel(context, client);
-    if (_scaffold.currentState?.isDrawerOpen == true) {
-      _scaffold.currentState?.closeDrawer();
+    if (_scaffold.currentState?.isEndDrawerOpen == true) {
+      _scaffold.currentState?.closeEndDrawer();
     } else {
       client.discoverMachines();
-      _scaffold.currentState?.openDrawer();
+      _scaffold.currentState?.openEndDrawer();
     }
   }
 
   /// Closes the drawer, then goes on to [to].
   void _fromDrawer(void Function(BuildContext) to) {
-    _scaffold.currentState?.closeDrawer();
+    _scaffold.currentState?.closeEndDrawer();
     to(context);
   }
 
@@ -762,12 +761,12 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                   ),
                 ],
               )
-            // The ☰ for the workspaces in a 56dp slot on the left and as wide an empty one on the right,
-            // so the search sits in the middle.
+            // The search bar spans the top bar, with Back while searching or the computer icon in assistant mode.
             : AppBar(
                 // The same, so the bar keeps the agents' background however far the list is scrolled.
                 notificationPredicate: (_) => false,
-                leadingWidth: 56,
+                automaticallyImplyLeading: false,
+                leadingWidth: searching || assistant ? 56 : null,
                 leading: searching
                     ? BackButton(onPressed: _closeSearch)
                     : assistant
@@ -788,12 +787,8 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                             ),
                             onPressed: _openMachines,
                           )
-                        : IconButton(
-                        tooltip: 'Workspaces',
-                        icon: const Icon(Icons.menu),
-                        onPressed: () => _scaffold.currentState?.openDrawer(),
-                      ),
-                titleSpacing: 0,
+                        : null,
+                titleSpacing: searching || assistant ? 0 : 16,
                 actions: [
                   SizedBox(
                     width: 56,
@@ -924,8 +919,8 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                                 },
                                 // Herdr's sections: each status a title in its colour with its count, no lines.
                                 child: ListView(
-                                  // Clear of New chat, over its foot.
-                                  padding: EdgeInsets.only(bottom: assistant ? 88 : 16),
+                                  // Clear of the bottom-right button, over its foot.
+                                  padding: const EdgeInsets.only(bottom: 88),
                                   children: [
                                     if (client.fileSkillOffer case final m? when !selecting && (!assistant || m == home))
                                       _fileSkillCard(context, m),
@@ -946,9 +941,16 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
         final list = assistant
             ? Column(children: [_assistantLines(context), Expanded(child: rowsOrWhy)])
             : rowsOrWhy;
-        final newChat = assistant && !settingUp && !searching && !selecting && client.isConnected(home)
-            ? _newChatButton()
-            : null;
+        final fab = assistant
+            ? (!settingUp && !searching && !selecting && client.isConnected(home) ? _newChatButton() : null)
+            : (!searching && !selecting
+                ? FloatingActionButton(
+                    heroTag: null,
+                    tooltip: 'Workspaces',
+                    onPressed: _openMachines,
+                    child: const Icon(Icons.view_sidebar_outlined),
+                  )
+                : null);
 
         final Widget scaffold = PopScope(
           // Back leaves the selection first, then the search, then the detail view.
@@ -961,10 +963,10 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
           },
           child: Scaffold(
               key: _scaffold,
-              // Only the ☰ opens it: an edge swipe would fight the rows' swipe to mute and Android's back.
-              drawerEnableOpenDragGesture: false,
-              floatingActionButton: wide ? null : newChat,
-              drawer: assistant ? null : WorkspacesDrawer(
+              // Only the button and Alt+B open it: an edge swipe would fight the rows' swipe to mute and Android's back.
+              endDrawerEnableOpenDragGesture: false,
+              floatingActionButton: wide ? null : fab,
+              endDrawer: assistant ? null : WorkspacesDrawer(
                 client: client,
                 showCurrent: wide && _detail == null && showing,
                 open: () => _fromDrawer(_openTerminal),
@@ -980,7 +982,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                             Expanded(
                               child: Stack(children: [
                                 Positioned.fill(child: list),
-                                if (newChat != null) Positioned(right: 16, bottom: 16, child: newChat),
+                                if (fab != null) Positioned(right: 16, bottom: 16, child: fab),
                               ]),
                             ),
                           ]),
@@ -998,10 +1000,10 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                                     embedded: true,
                                     onOpenDrawer: () {
                                       if (client.assistant) return;
-                                      if (_scaffold.currentState?.isDrawerOpen == true) {
-                                        _scaffold.currentState?.closeDrawer();
+                                      if (_scaffold.currentState?.isEndDrawerOpen == true) {
+                                        _scaffold.currentState?.closeEndDrawer();
                                       } else {
-                                        _scaffold.currentState?.openDrawer();
+                                        _scaffold.currentState?.openEndDrawer();
                                       }
                                     },
                                     onOpenMachines: _openMachines,
@@ -1410,7 +1412,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                 padding: const EdgeInsets.only(right: 8),
                 child: Text(
                     'Ask an agent on ${client.nameOf(m)} to send you a file and it shows up here. This adds a '
-                    'small skill to the agents there; its page in ☰ turns it off.'),
+                    'small skill to the agents there; its page in the drawer turns it off.'),
               ),
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
