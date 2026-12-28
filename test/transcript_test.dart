@@ -179,7 +179,8 @@ void main() {
           }
         } else if (e['type'] == 'user') {
           if (c is List) results.addAll([for (final b in c) if (b['type'] == 'tool_result') b['tool_use_id']]);
-          if (c is String && !c.startsWith('<') && e['isMeta'] != true && e['isCompactSummary'] != true &&
+          // What came with `hc send` is a message too, in its own tag.
+          if (c is String && (!c.startsWith('<') || c.startsWith('<hc ')) && e['isMeta'] != true && e['isCompactSummary'] != true &&
               (e['origin']?['kind'] ?? 'human') == 'human') {
             asked.add(c);
           }
