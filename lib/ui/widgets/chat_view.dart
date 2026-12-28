@@ -32,7 +32,7 @@ class ChatView extends StatefulWidget {
   final VoidCallback onTerminal;
   final void Function(String text) onRetry;
   final void Function(PendingMessage pending) onSendNow;
-  final Future<void> Function(QuestionPrompt prompt, List<QuestionAnswer> answers)? onAnswerQuestion;
+  final Future<bool> Function(QuestionPrompt prompt, List<QuestionAnswer> answers)? onAnswerQuestion;
   final Uint8List? Function(String path)? cachedAttachment;
   final Future<Uint8List?> Function(String path)? loadAttachment;
   final void Function(ChatAttachment attachment, Uint8List? bytes)? onOpenAttachment;
@@ -241,18 +241,8 @@ class _ChatViewState extends State<ChatView> {
       case ChatState.empty || ChatState.ready:
         break;
     }
-    QuestionPrompt? activeQuestion;
-    if (widget.status == 'blocked' && widget.offline == null) {
-      for (final item in feed.items.reversed) {
-        if (item is ChatCommand && !item.done) {
-          final parsed = parseQuestionPrompt(item);
-          if (parsed != null) {
-            activeQuestion = parsed;
-            break;
-          }
-        }
-      }
-    }
+    final activeQuestion =
+        widget.status == 'blocked' && widget.offline == null ? activeQuestionIn(feed.items) : null;
     var items = activeQuestion == null
         ? _items
         : [for (final i in _items) if (i.id != activeQuestion.command.id) i];
@@ -1801,7 +1791,7 @@ class _QuestionCard extends StatefulWidget {
 
   final QuestionPrompt prompt;
   final String agentName;
-  final Future<void> Function(QuestionPrompt prompt, List<QuestionAnswer> answers)? onSubmit;
+  final Future<bool> Function(QuestionPrompt prompt, List<QuestionAnswer> answers)? onSubmit;
   final VoidCallback onTerminal;
 
   @override
@@ -1813,6 +1803,9 @@ class _QuestionCardState extends State<_QuestionCard> with AutomaticKeepAliveCli
   late final List<bool> _otherSelected;
   late final List<TextEditingController> _otherControllers;
   bool _submitting = false;
+
+  /// Its keys went: they're not sent twice, since the second time they would answer whatever is asked next.
+  bool _sent = false;
 
   @override
   bool get wantKeepAlive => true;
@@ -1835,7 +1828,7 @@ class _QuestionCardState extends State<_QuestionCard> with AutomaticKeepAliveCli
   }
 
   bool get _canSubmit {
-    if (_submitting || widget.onSubmit == null) return false;
+    if (_submitting || _sent || widget.onSubmit == null) return false;
     for (var i = 0; i < widget.prompt.questions.length; i++) {
       final hasOption = _selected[i].isNotEmpty;
       final hasOther = _otherSelected[i] && _otherControllers[i].text.trim().isNotEmpty;
@@ -1855,7 +1848,7 @@ class _QuestionCardState extends State<_QuestionCard> with AutomaticKeepAliveCli
         ),
     ];
     try {
-      await widget.onSubmit!(widget.prompt, answers);
+      _sent = await widget.onSubmit!(widget.prompt, answers);
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -1915,7 +1908,7 @@ class _QuestionCardState extends State<_QuestionCard> with AutomaticKeepAliveCli
                   multiSelect: q.multiSelect,
                   label: opt.label,
                   description: opt.description,
-                  onTap: _submitting
+                  onTap: _submitting || _sent
                       ? null
                       : () => setState(() {
                             if (q.multiSelect) {
@@ -1934,7 +1927,7 @@ class _QuestionCardState extends State<_QuestionCard> with AutomaticKeepAliveCli
                   multiSelect: q.multiSelect,
                   label: 'Other',
                   description: '',
-                  onTap: _submitting
+                  onTap: _submitting || _sent
                       ? null
                       : () => setState(() {
                             if (q.multiSelect) {
@@ -1950,7 +1943,7 @@ class _QuestionCardState extends State<_QuestionCard> with AutomaticKeepAliveCli
                     padding: const EdgeInsets.fromLTRB(36, 4, 0, 8),
                     child: TextField(
                       controller: _otherControllers[qi],
-                      enabled: !_submitting,
+                      enabled: !_submitting && !_sent,
                       onChanged: (_) => setState(() {}),
                       minLines: 1,
                       maxLines: 3,
@@ -1979,7 +1972,7 @@ class _QuestionCardState extends State<_QuestionCard> with AutomaticKeepAliveCli
                 const SizedBox(width: 8),
                 FilledButton(
                   onPressed: _canSubmit ? _submit : null,
-                  child: Text(_submitting ? 'Sending…' : 'Submit'),
+                  child: Text(_sent ? 'Sent' : _submitting ? 'Sending…' : 'Submit'),
                 ),
               ],
             ),

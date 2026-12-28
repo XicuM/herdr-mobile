@@ -24,6 +24,10 @@ const changelog = <(String, List<String>)>[
       'Where a conversation was compacted shows as one wavy line, with how much it shrank. Tap it for the summary.',
       'Hiding the message bar no longer hides it in the chat, where it is the only place to write.',
       'Usage colours are easier to read in the light theme.',
+      'A slash command or an answer sent from the chat can no longer answer a permission prompt by accident.',
+      'Worktrees are made and removed on the right computer, whichever is on screen.',
+      'Showing a project\'s changes no longer gets in the way of an agent\'s commit.',
+      'Changing the SSH target of a computer reached through another no longer loses it when the new one doesn\'t answer.',
     ]
   ),
   (

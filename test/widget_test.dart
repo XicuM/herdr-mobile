@@ -3741,5 +3741,5 @@ class _CannedChanges extends HerdrClientService {
   _CannedChanges(this.changes);
   final List<({String path, String diff})> changes;
   @override
-  Future<List<({String path, String diff})>> changesOf(WorkspaceModel ws) async => changes;
+  Future<List<({String path, String diff})>> changesOf(WorkspaceModel ws, {required String on}) async => changes;
 }

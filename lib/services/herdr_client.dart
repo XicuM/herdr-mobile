@@ -2352,7 +2352,7 @@ done''';
   static const _gitScript = r'''
 for d; do
   if cd "${d:-$HOME}" 2>/dev/null && top=$(git rev-parse --path-format=absolute --show-toplevel 2>/dev/null); then
-    changed=$(cd "$top" && git status --porcelain -uall 2>/dev/null | awk 'END {print NR}')
+    changed=$(cd "$top" && git --no-optional-locks status --porcelain -uall 2>/dev/null | awk 'END {print NR}')
     printf '%s\t%s\t%s\t%s\t%s\n' "$top" "$(git rev-parse --path-format=absolute --git-common-dir)" \
       "$(git symbolic-ref -q --short HEAD)" "$changed" "$(git rev-list --left-right --count 'HEAD...@{upstream}' 2>/dev/null)"
   else echo; fi
@@ -2714,6 +2714,10 @@ done''';
     return ok != null;
   }
 
+  /// The machines whose core is changing the target of one it reaches ([_retarget]): meanwhile its list lacks
+  /// that one, which would forget it here, with its chats and unsent messages.
+  final _retargeting = <String>{};
+
   /// Renames [m], a machine another one's core reaches, there, and given another [target], adds it anew
   /// under its name, since herdr-core can't change a target. False on failure, reported to [onError].
   Future<bool> editSshMachine(String m, String target, String name) async {
@@ -2721,16 +2725,53 @@ done''';
     final old = m.substring(m.lastIndexOf('/') + 1);
     final newName = name.isEmpty ? old : name;
     if (target != _targets[m]) {
-      if (await _core('change ${nameOf(m)}', root, 'machine.rm', {'machine': old}) == null) return false;
-      final ok = await _core('change ${nameOf(m)}', root, 'machine.add', {'target': target, 'name': newName});
-      await _discover(root);
-      return ok != null;
+      _retargeting.add(root);
+      try {
+        await _retarget(root, old, target, newName, was: _targets[m]);
+        return true;
+      } catch (e) {
+        debugPrint('Changing the target of $m failed: $e');
+        onError?.call('Could not change ${nameOf(m)}: $e');
+        return false;
+      } finally {
+        _retargeting.remove(root);
+        await _discover(root);
+      }
     }
     if (newName != old && await _core('rename ${nameOf(m)}', root, 'machine.rename', {'machine': old, 'new_name': newName}) == null) {
       return false;
     }
     await _discover(root);
     return true;
+  }
+
+  /// Has [root]'s core reach [old] at [target], as [name]. The new one is added first, since adding dials it:
+  /// one that doesn't answer leaves the old one as it was, which may not answer either to be added back.
+  Future<void> _retarget(String root, String old, String target, String name, {String? was}) async {
+    final link = _conns[root]?.link;
+    if (link == null) throw '${nameOf(root)} is not connected';
+    final added = name == old ? '$old-new' : name;
+    try {
+      await link.call('machine.add', {'target': target, 'name': added});
+    } on HcError catch (e) {
+      // The same computer by another address: its core has to let go of it first. It has just answered there.
+      if (e.kind != 'already_added') rethrow;
+      await link.call('machine.rm', {'machine': old});
+      try {
+        await link.call('machine.add', {'target': target, 'name': name});
+      } catch (_) {
+        if (was != null && was.isNotEmpty) await link.call('machine.add', {'target': was, 'name': old});
+        rethrow;
+      }
+      return;
+    }
+    try {
+      await link.call('machine.rm', {'machine': old});
+    } catch (_) {
+      await link.call('machine.rm', {'machine': added});
+      rethrow;
+    }
+    if (added != name) await link.call('machine.rename', {'machine': added, 'new_name': name});
   }
 
   /// Removes [m], a machine another one's core reaches, from that core, which is where it comes from.
@@ -2778,9 +2819,10 @@ done''';
   /// forgets the ones it no longer does.
   Future<void> _discover(String m) async {
     final link = _conns[m]?.link;
-    if (parentOf(m) != null || link == null) return;
+    if (parentOf(m) != null || link == null || _retargeting.contains(m)) return;
     try {
       final res = await link.call('machine.list') as Map;
+      if (_retargeting.contains(m)) return;
       _applyDiscovered(m, res['machines'] as List);
     } catch (_) {}
   }
@@ -3940,10 +3982,10 @@ done''';
     await _app('move tab', 'tab.move', {'id': tabId, 'index': to + 1});
   }
 
-  /// A new space on the active machine, in [folder] or else its home. Without the Herdr app herdr-core makes
+  /// A new space on [on] (else the active machine), in [folder] or else its home. Without the Herdr app herdr-core makes
   /// a phone-owned space ([phoneSpace]) with a terminal there, named after its folder as the app does.
-  Future<void> createWorkspace({String? folder}) async {
-    final m = machine;
+  Future<void> createWorkspace({String? folder, String? on}) async {
+    final m = on ?? machine;
     _openCreated(
         m,
         await _app(
@@ -3954,14 +3996,15 @@ done''';
               if (folder != null) 'folder': folder,
               'focus': false,
             },
+            on: m,
             without: () => _newTerminal('create workspace', m, cwd: folder, space: _newPhoneSpaceId())));
   }
 
-  /// A new worktree of [ws]'s repo on the active machine, on [branch] (made from [ws]'s HEAD when new), in
+  /// A new worktree of [ws]'s repo on the machine [on], on [branch] (made from [ws]'s HEAD when new), in
   /// the Herdr app's worktree folder (its settings' `worktrees.directory`, `<repo>/<branch>` under it),
   /// opened as a new space, as Herdr's worktree dialog does. False when it failed (reported).
-  Future<bool> createWorktree(WorkspaceModel ws, String branch) async {
-    final m = machine, git = ws.git;
+  Future<bool> createWorktree(WorkspaceModel ws, String branch, {required String on}) async {
+    final m = on, git = ws.git;
     if (git == null || branch.isEmpty) return false;
     var dir = '~/.herdr/worktrees';
     try {
@@ -3982,7 +4025,7 @@ if git show-ref --verify --quiet "refs/heads/$2"; then git worktree add "$path" 
         'sh', dir, branch, git.top, git.name, slug.isEmpty ? 'branch' : slug,
       ], timeout: 600);
       if (r.code != 0) throw r.err.trim();
-      await createWorkspace(folder: r.out);
+      await createWorkspace(folder: r.out, on: m);
       return true;
     } catch (e) {
       onError?.call('Could not create worktree: $e');
@@ -3990,9 +4033,9 @@ if git show-ref --verify --quiet "refs/heads/$2"; then git worktree add "$path" 
     }
   }
 
-  /// Every checkout of [ws]'s repo on the active machine (`git worktree list`), the main one first.
-  Future<List<({String path, String? branch})>> worktreesOf(WorkspaceModel ws) async {
-    final r = await _exec(machine, ['git', '-C', ws.git!.top, 'worktree', 'list', '--porcelain']);
+  /// Every checkout of [ws]'s repo on the machine [on] (`git worktree list`), the main one first.
+  Future<List<({String path, String? branch})>> worktreesOf(WorkspaceModel ws, {required String on}) async {
+    final r = await _exec(on, ['git', '-C', ws.git!.top, 'worktree', 'list', '--porcelain']);
     if (r.code != 0) throw r.err.trim();
     return [
       for (final block in r.out.trim().split(RegExp(r'\n\n+')))
@@ -4004,35 +4047,37 @@ if git show-ref --verify --quiet "refs/heads/$2"; then git worktree add "$path" 
     ];
   }
 
-  /// Shows the checkout at [path] on the active machine: the space already in it, else a new one there.
-  Future<void> openWorktree(String path) async {
+  /// Shows the checkout at [path] on the machine [on], made the active one: the space already in it, else a new one there.
+  Future<void> openWorktree(String path, {required String on}) async {
+    if (machine != on) switchMachine(on);
     final ws = snapshot?.workspaces.where((w) => w.git?.top == path).firstOrNull;
     if (ws != null) {
       selectWorkspace(ws.id);
     } else {
-      await createWorkspace(folder: path);
+      await createWorkspace(folder: path, on: on);
     }
   }
 
-  /// Whether [ws]'s checkout has changes not committed (null: git couldn't say).
-  Future<bool?> hasChanges(WorkspaceModel ws) async {
+  /// Whether [ws]'s checkout on [on] has changes not committed (null: git couldn't say).
+  Future<bool?> hasChanges(WorkspaceModel ws, {required String on}) async {
     try {
-      final r = await _exec(machine, ['git', '-C', ws.git!.top, 'status', '--porcelain']);
+      final r = await _exec(on, ['git', '--no-optional-locks', '-C', ws.git!.top, 'status', '--porcelain']);
       return r.code == 0 ? r.out.trim().isNotEmpty : null;
     } catch (_) {
       return null;
     }
   }
 
-  /// What [ws]'s checkout changed since its last commit, untracked files included (up to 50), as `git diff`
+  /// What [ws]'s checkout on [on] changed since its last commit, untracked files included (up to 50), as `git diff`
   /// prints it, a file at a time: its path and its diff. Throws with git's words when it can't say.
-  Future<List<({String path, String diff})>> changesOf(WorkspaceModel ws) async {
-    final r = await _exec(machine, [
+  Future<List<({String path, String diff})>> changesOf(WorkspaceModel ws, {required String on}) async {
+    final r = await _exec(on, [
       'sh',
       '-c',
       // `diff --no-index` exits 1 when the files differ, which an untracked file always does.
       // Cap untracked files so large untracked build trees don't spawn thousands of diff processes.
-      r'''cd "$1" && git diff HEAD --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ && git ls-files -o --exclude-standard -z |
+      // Nor may it take the index's lock to refresh it, which fails a commit the agent makes just then.
+      r'''cd "$1" && git -c diff.autoRefreshIndex=false diff HEAD --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ && git ls-files -o --exclude-standard -z |
 tr '\0' '\n' | head -n 50 | tr '\n' '\0' | xargs -0 -r -n1 sh -c 'git diff --no-color --src-prefix=a/ --dst-prefix=b/ --no-index /dev/null "$1"; [ $? -le 1 ]' sh''',
       'sh', ws.git!.top,
     ]);
@@ -4043,10 +4088,10 @@ tr '\0' '\n' | head -n 50 | tr '\n' '\0' | xargs -0 -r -n1 sh -c 'git diff --no-
     ];
   }
 
-  /// Removes [ws]'s linked worktree checkout, uncommitted changes and all (its branch stays), then closes
+  /// Removes [ws]'s linked worktree checkout on [on], uncommitted changes and all (its branch stays), then closes
   /// its space.
-  Future<void> removeWorktree(WorkspaceModel ws) async {
-    final m = machine, git = ws.git!;
+  Future<void> removeWorktree(WorkspaceModel ws, {required String on}) async {
+    final m = on, git = ws.git!;
     final main = git.repo.endsWith('/.git') ? git.repo.substring(0, git.repo.length - 5) : git.repo;
     try {
       final r = await _exec(m, ['git', '-C', main, 'worktree', 'remove', '--force', git.top]);

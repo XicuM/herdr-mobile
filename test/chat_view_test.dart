@@ -1193,7 +1193,7 @@ void main() {
       required TranscriptFormat format,
       required List<String> lines,
       String status = 'blocked',
-      Future<void> Function(QuestionPrompt, List<QuestionAnswer>)? onAnswer,
+      Future<bool> Function(QuestionPrompt, List<QuestionAnswer>)? onAnswer,
       Future<ExecResult> Function(List<String>)? exec,
     }) async {
       final feed = ChatFeed(
@@ -1253,6 +1253,7 @@ void main() {
         ],
         onAnswer: (_, answers) async {
           submitted = answers;
+          return true;
         },
       );
 
@@ -1309,6 +1310,7 @@ void main() {
         ],
         onAnswer: (_, answers) async {
           submitted = answers;
+          return true;
         },
       );
 

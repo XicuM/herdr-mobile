@@ -562,12 +562,15 @@ Future<void> showWorkspaceContextMenu(
       closeWithUndo(context, client, 'Workspace closed', ['$m/${ws.id}'], () => client.deleteWorkspace(ws.id, on: m));
     case 'new':
       final branch = await prompt(context, 'New worktree', 'Branch', hint: 'e.g. feat/my-feature');
-      if (branch != null && branch.isNotEmpty && await client.createWorktree(ws, branch)) onShow?.call();
+      if (branch != null && branch.isNotEmpty && await client.createWorktree(ws, branch, on: m)) {
+        // It can take minutes: another machine may be on screen by now.
+        if (client.machine == m) onShow?.call();
+      }
     case 'open':
       final path = await showDialog<String>(
         context: context,
         builder: (dialogContext) => FutureBuilder(
-          future: client.worktreesOf(ws),
+          future: client.worktreesOf(ws, on: m),
           builder: (context, snap) => SimpleDialog(
             title: const Text('Open worktree'),
             children: [
@@ -588,12 +591,12 @@ Future<void> showWorkspaceContextMenu(
         ),
       );
       if (path != null) {
-        await client.openWorktree(path);
+        await client.openWorktree(path, on: m);
         onShow?.call();
       }
     case 'remove':
       // A checkout gone is gone: asked first, with no Undo.
-      final changed = await client.hasChanges(ws);
+      final changed = await client.hasChanges(ws, on: m);
       if (!context.mounted) return;
       final sure = await showDialog<bool>(
         context: context,
@@ -616,7 +619,7 @@ Future<void> showWorkspaceContextMenu(
           ],
         ),
       );
-      if (sure == true) await client.removeWorktree(ws);
+      if (sure == true) await client.removeWorktree(ws, on: m);
   }
 }
 

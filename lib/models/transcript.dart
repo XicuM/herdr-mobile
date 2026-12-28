@@ -1323,6 +1323,28 @@ const _questionToolNames = {
 /// Whether [c] is a structured question tool call with at least one parseable question.
 bool isQuestionCommand(ChatCommand c) => parseQuestionPrompt(c) != null;
 
+/// The question the agent is asking now, going by [items]: its last command, unanswered, with nothing said
+/// since. An older one without an answer was interrupted (Antigravity's never get one), and with another command
+/// still waiting beside it, that one may be what's asked: answering either would press keys in the wrong prompt.
+QuestionPrompt? activeQuestionIn(List<ChatItem> items) {
+  QuestionPrompt? question;
+  for (final item in items.reversed) {
+    if (item is ChatMessage) {
+      if (item.queued) continue; // typed meanwhile, not read yet
+      break;
+    }
+    if (item is! ChatCommand) continue;
+    if (question == null) {
+      if (item.done) return null;
+      question = parseQuestionPrompt(item);
+      if (question == null) return null;
+    } else if (!item.done) {
+      return null;
+    }
+  }
+  return question;
+}
+
 /// Parses a question tool call into a [QuestionPrompt], or returns null if [c] is not a supported question prompt.
 QuestionPrompt? parseQuestionPrompt(ChatCommand c) {
   if (!_questionToolNames.contains(c.name)) return null;

@@ -33,6 +33,12 @@ class PtyChannel {
   Timer? _retry;
   int _fails = 0; // attempts in a row that never attached, to back off
   final _pending = <int>[]; // input typed while there was no stream, sent with the next one
+  final _waiting = Stopwatch(); // since the first of it
+
+  /// How long input waits for the stream. Later, what it was typed for may be gone, and its Enter would answer
+  /// whatever the program asks by then.
+  @visibleForTesting
+  static Duration pendingLimit = const Duration(seconds: 10);
   bool _disposed = false;
   final _held = StringBuffer();
   bool _hold = false;
@@ -107,10 +113,9 @@ class PtyChannel {
         }
         link.send(channel, HcLink.credit, (ByteData(4)..setUint32(0, payload.length, Endian.little)).buffer.asUint8List());
       });
-      if (_pending.isNotEmpty) {
-        link.send(channel, HcLink.data, List.of(_pending));
-        _pending.clear();
-      }
+      // All of it or none: the end of a command isn't what was typed.
+      if (_pending.isNotEmpty && _waiting.elapsed < pendingLimit) link.send(channel, HcLink.data, List.of(_pending));
+      _pending.clear();
       link.done.then((_) => _dropped(channel));
     } on HcError catch (e) {
       onClose?.call(e.message);
@@ -144,11 +149,17 @@ class PtyChannel {
     _fails++;
   }
 
-  /// Input typed while reconnecting waits for the stream rather than vanishing.
+  /// Input typed while reconnecting waits for the stream rather than vanishing, up to [pendingLimit].
   void sendInput(String input) {
     final bytes = utf8.encode(input);
     final channel = _channel;
-    channel == null ? _pending.addAll(bytes) : _link?.send(channel, HcLink.data, bytes);
+    if (channel != null) return _link?.send(channel, HcLink.data, bytes);
+    if (_pending.isEmpty) {
+      _waiting
+        ..reset()
+        ..start();
+    }
+    _pending.addAll(bytes);
   }
 
   void sendResize(int cols, int rows) {

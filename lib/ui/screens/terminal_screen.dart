@@ -648,6 +648,13 @@ class _TerminalScreenState extends State<TerminalScreen> {
           .showSnackBar(const SnackBar(content: Text('Wait until the model has been switched')));
       return false;
     }
+    // Its Enter would answer what the agent asks, such as leave to run something: only what's typed in the
+    // terminal's own view, with the question in sight, may.
+    if (typed.trim().startsWith('/') && (_chat || command != null) && _currentAgent()?.status == 'blocked') {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Answer what the agent is asking first')));
+      return false;
+    }
     // Slash commands often open a menu, which only the terminal shows.
     if (_chat && typed.trim().startsWith('/') && !_isNewChatCommand(typed)) _setChat(false, visit: true);
     final chat = _chat;
@@ -984,7 +991,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
   void _showChanges(WorkspaceModel ws) {
     _messageFocus.unfocus();
     FocusScope.of(context).unfocus();
-    var changes = widget.client.changesOf(ws);
+    final m = widget.client.machine;
+    var changes = widget.client.changesOf(ws, on: m);
     widget.client.refreshGit(); // the chip's counts, to agree with what's listed
     showModalBottomSheet(
       context: context,
@@ -1038,7 +1046,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                         tooltip: 'Refresh',
                         onPressed: snap.connectionState == ConnectionState.waiting
                             ? null
-                            : () => setSheet(() => changes = widget.client.changesOf(ws)),
+                            : () => setSheet(() => changes = widget.client.changesOf(ws, on: m)),
                       ),
                     ),
                     if (snap.connectionState == ConnectionState.waiting)
@@ -2206,12 +2214,29 @@ class _TerminalScreenState extends State<TerminalScreen> {
     await client.sendPending(client.machine, pane, p);
   }
 
-  Future<void> _answerQuestion(QuestionPrompt prompt, List<QuestionAnswer> answers) async {
+  /// Answers [prompt] by pressing its keys in the terminal, only while it's what the agent is asking there: they
+  /// would answer anything else too. False when none were pressed, so it can be tried again.
+  Future<bool> _answerQuestion(QuestionPrompt prompt, List<QuestionAnswer> answers) async {
     final channel = _ptyChannel, feed = _feed;
-    if (channel == null || feed == null || !widget.client.connected) return;
+    if (channel == null || feed == null) return false;
+    bool asking() =>
+        mounted &&
+        _ptyChannel == channel &&
+        channel.attached.value &&
+        widget.client.connected &&
+        _currentAgent()?.status == 'blocked' &&
+        activeQuestionIn(feed.items)?.command.id == prompt.command.id;
+    await feed.poll(); // it may have been answered on the computer since the last read
+    if (!asking()) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text("Not sent: the terminal isn't ready, or the question was already answered")));
+      }
+      return false;
+    }
     final steps = buildQuestionKeystrokes(feed.format, prompt, answers);
     for (final step in steps) {
-      if (!mounted || _ptyChannel != channel) return;
+      if (!asking()) break;
       channel.sendInput(step.data);
       await Future.delayed(step.delay);
     }
@@ -2221,16 +2246,10 @@ class _TerminalScreenState extends State<TerminalScreen> {
         if (mounted && _feed == feed) feed.poll();
       });
     }
+    return true;
   }
 
-  bool _hasActiveQuestion() {
-    final feed = _feed;
-    if (feed == null) return false;
-    for (final item in feed.items.reversed) {
-      if (item is ChatCommand && !item.done && isQuestionCommand(item)) return true;
-    }
-    return false;
-  }
+  bool _hasActiveQuestion() => activeQuestionIn(_feed?.items ?? const []) != null;
 
   /// (Re)attaches when the selected pane or bridge address changes, or the app comes back on screen.
   void _connectTerminal() {

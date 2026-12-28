@@ -8,7 +8,34 @@ on:
 
 # Third-party actions are pinned to a commit: this workflow can publish releases, and a tag can be moved.
 jobs:
+  # Nothing is built, nor released, from code that fails these.
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: '3.47.6'
+          channel: 'stable'
+          cache: true
+
+      - name: Install Dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+
+      - name: Test
+        run: flutter test
+
   build:
+    needs: test
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -74,6 +101,7 @@ jobs:
           generate_release_notes: true
 
   linux:
+    needs: test
     strategy:
       matrix:
         include:
