@@ -255,7 +255,7 @@ void main() {
       expect(extractModel(TranscriptFormat.codex, lines), 'o4-mini');
     });
 
-    test('extracts OpenCode model from assistant and model-switched events', () {
+    test('extracts OpenCode model from assistant, compaction, and model-switched events', () {
       final lines = [
         jsonEncode({
           'type': 'assistant',
@@ -267,6 +267,38 @@ void main() {
         }),
       ];
       expect(extractModel(TranscriptFormat.opencode, lines), 'gemini-2.5-pro');
+
+      final dbLines = [
+        jsonEncode({
+          'type': 'assistant',
+          'data': {
+            'model': {'id': 'deepseek-v4.1-flash-free', 'providerID': 'opencode', 'variant': 'default'},
+          },
+        }),
+      ];
+      expect(extractModel(TranscriptFormat.opencode, dbLines), 'deepseek-v4.1-flash-free');
+
+      final compactionLines = [
+        ...dbLines,
+        jsonEncode({
+          'type': 'compaction',
+          'data': {
+            'model': {'id': 'claude-sonnet-4-5', 'providerID': 'anthropic'},
+          },
+        }),
+      ];
+      expect(extractModel(TranscriptFormat.opencode, compactionLines), 'claude-sonnet-4-5');
+
+      final switchedMapLines = [
+        ...compactionLines,
+        jsonEncode({
+          'type': 'model-switched',
+          'data': {
+            'model': {'id': 'gpt-5', 'providerID': 'openai'},
+          },
+        }),
+      ];
+      expect(extractModel(TranscriptFormat.opencode, switchedMapLines), 'gpt-5');
     });
   });
 
@@ -283,5 +315,37 @@ void main() {
     expect(HarnessModels.modelOnScreen('agy', '? for shortcuts    auto · Orchestrator · Gemini Neon · medium\n'),
         'Gemini Neon (Medium)');
     expect(HarnessModels.modelOnScreen('agy', 'Sign in'), isNull);
+    expect(
+      HarnessModels.modelOnScreen(
+        'agy',
+        '  Antigravity CLI 1.6.4\n  user@example.com (Google AI Pro)\n  Orchestrator (Neon)\n  ~/Projects/herdr-mobile\n? for shortcuts             auto · Orchestrator',
+      ),
+      'Orchestrator (Neon)',
+    );
+    expect(
+      HarnessModels.modelOnScreen('agy', '? for shortcuts             auto · Orchestrator'),
+      'Orchestrator',
+    );
+    expect(
+      HarnessModels.modelOnScreen(
+        'agy',
+        '  Antigravity CLI 1.6.4\n  user@example.com\n  Gemini Neon (Medium)\n? for shortcuts             auto · Orchestrator',
+      ),
+      'Orchestrator',
+    );
+    expect(
+      HarnessModels.modelOnScreen(
+        'agy',
+        '  Antigravity CLI 1.6.4\n  user@example.com\n  Orchestrator (Neon)\n? for shortcuts             auto · Gemini Helium · high',
+      ),
+      'Gemini Helium (High)',
+    );
+    expect(
+      HarnessModels.modelOnScreen(
+        'agy',
+        '  Antigravity CLI 1.6.4\n  user@example.com\n  Gemini Neon (Medium)\n  ~/Projects/herdr-mobile\n',
+      ),
+      'Gemini Neon (Medium)',
+    );
   });
 }

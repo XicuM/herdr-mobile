@@ -16,8 +16,9 @@ const m = 'me@home', other = 'me@work';
 const chats = 'space:chats', code = 'space:code';
 
 class FakeLink extends HcLink {
-  FakeLink(this.calls) : super(const Stream.empty(), (_) {}, () {});
+  FakeLink(this.calls, {this.agents}) : super(const Stream.empty(), (_) {}, () {});
   final List<(String, Map)> calls;
+  final List<Map>? agents;
 
   @override
   Future<dynamic> call(String method, [Map<String, dynamic> params = const {}]) async {
@@ -25,6 +26,7 @@ class FakeLink extends HcLink {
     return switch (method) {
       'events.subscribe' => {'channel': 1, 'terminals': const []},
       'machine.list' => {'machines': const []},
+      'file.read' when agents != null => {'text': jsonEncode({'new-menu.agents': {'': agents}})},
       'terminal.run' => {'address': 't9'},
       _ => {},
     };
@@ -70,7 +72,8 @@ const AssistantSetup setup = (space: chats, folder: '/home/me/Assistant', agent:
 
 /// A phone in assistant mode, connected to a computer with two chats, one of them with a helper, and an agent
 /// in another space that needs the person.
-Future<(HerdrClientService, List<(String, Map)>)> phone({bool ready = true, bool assistant = true}) async {
+Future<(HerdrClientService, List<(String, Map)>)> phone(
+    {bool ready = true, bool assistant = true, List<Map>? agents}) async {
   TerminalScreen.clearDraftsForTesting();
   SharedPreferences.setMockInitialValues(
       {'last_seen_changelog': changelog.first.$1, 'background_alerts': true, 'chat_by_default': true});
@@ -79,7 +82,7 @@ Future<(HerdrClientService, List<(String, Map)>)> phone({bool ready = true, bool
     ..load(await SharedPreferences.getInstance())
     ..setMachines([m, other], ['$m=My computer', '$other=Work'])
     ..configure(m, connect: false);
-  await client.connectForTesting(m, FakeLink(calls));
+  await client.connectForTesting(m, FakeLink(calls, agents: agents));
   client
     ..resetForTesting(m, terminals())
     ..chatExec = (argv) async {
@@ -270,18 +273,26 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('A chat has only its messages; its terminal is under ⋮, with a way back', (tester) async {
+  testWidgets('A chat has only its messages and terminal button; its terminal is also under ⋮, with a way back',
+      (tester) async {
     final (client, _) = await phone();
     await show(tester, client);
     await tester.tap(find.text('Trip to Rome'));
     await settle(tester);
     expect(find.byType(ChatView), findsOneWidget);
-    for (final gone in ['New tab', 'Changes', 'Show terminal', 'Control keys', 'Open workspaces']) {
+    for (final gone in ['New tab', 'Changes', 'Control keys', 'Open workspaces']) {
       expect(find.byTooltip(gone), findsNothing, reason: gone);
     }
+    expect(find.byTooltip('Show terminal'), findsOneWidget);
+    await tester.tap(find.byTooltip('Show terminal'));
+    await settle(tester);
+    expect(find.byType(ChatView), findsNothing);
+    await tester.tap(find.text('Back to chat'));
+    await settle(tester);
+    expect(find.byType(ChatView), findsOneWidget);
     await tester.tap(find.byTooltip('More'));
     await settle(tester);
-    for (final item in ['Rename', 'Pin', 'Mute', 'Close chat']) {
+    for (final item in ['Rename', 'Pin', 'Mute', 'Open terminal', 'Close chat']) {
       expect(find.text(item), findsOneWidget, reason: item);
     }
     await tester.tap(find.text('Open terminal'));
@@ -382,12 +393,39 @@ void main() {
     await tester.tap(find.byTooltip('Settings'));
     await settle(tester);
     expect(find.text('Chat list'), findsOneWidget);
-    expect(find.text('Font size, zoom and volume keys'), findsNothing);
+    expect(find.text('Font size, zoom and volume keys'), findsOneWidget);
     await tester.tap(find.text('Coder'));
     await settle(tester);
     expect(client.assistant, isFalse);
     expect(find.text('Agent list'), findsOneWidget);
     expect(find.text('Font size, zoom and volume keys'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('New chat shows a harness picker when more than one agent is installed', (tester) async {
+    final (single, _) = await phone();
+    await show(tester, single);
+    expect(find.text('New chat'), findsOneWidget);
+    expect(find.byTooltip('Choose agent'), findsNothing);
+    await close(tester);
+
+    final (multi, calls) = await phone(agents: const [
+      {'key': 'claude', 'name': 'Claude Code', 'installed': true, 'run': ['claude']},
+      {'key': 'opencode', 'name': 'OpenCode', 'installed': true, 'run': ['opencode']},
+    ]);
+    await show(tester, multi);
+    expect(find.text('New chat'), findsOneWidget);
+    expect(find.byTooltip('Choose agent'), findsOneWidget);
+    await tester.tap(find.byTooltip('Choose agent'));
+    await settle(tester);
+    expect(find.text('New chat with'), findsOneWidget);
+    expect(find.text('Claude Code'), findsOneWidget);
+    expect(find.text('Default'), findsOneWidget);
+    expect(find.text('OpenCode'), findsOneWidget);
+    await tester.tap(find.text('OpenCode'));
+    await settle(tester);
+    final run = calls.singleWhere((c) => c.$1 == 'terminal.run').$2;
+    expect(run['argv'], ['opencode']);
     await close(tester);
   });
 }

@@ -1633,10 +1633,14 @@ void main() {
     testWidgets('The box is one row, with the terminal and the model under it', (tester) async {
       await open(tester);
       final field = tester.getRect(find.byType(TextField));
+      final attach = tester.getRect(find.byTooltip('Attach file'));
+      final send = tester.getRect(find.byTooltip('Send'));
       expect(field.height, lessThanOrEqualTo(48));
       for (final beside in ['Attach file', 'Send']) {
         expect(tester.getCenter(find.byTooltip(beside)).dy, closeTo(field.center.dy, 1), reason: beside);
       }
+      expect(attach.left, greaterThanOrEqualTo(field.right));
+      expect(send.left - attach.right, greaterThanOrEqualTo(8));
       for (final under in ['Show terminal', 'Model']) {
         expect(tester.getRect(find.byTooltip(under)).top, greaterThanOrEqualTo(field.bottom), reason: under);
       }
@@ -1851,8 +1855,8 @@ void main() {
     });
   });
 
-  group('Task checklist cards', () {
-    testWidgets('Antigravity update_steps renders as a task card instead of raw JSON', (tester) async {
+  group('Anchored task tracker', () {
+    testWidgets('Antigravity update_steps anchors beside model selector and toggles panel', (tester) async {
       final agyLog = [
         jsonEncode({
           'step_index': 0,
@@ -1896,15 +1900,35 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      expect(find.text('Tasks'), findsOneWidget);
+      // Anchored chip shows count, not inline card or raw JSON.
+      expect(find.byTooltip('Tasks'), findsOneWidget);
       expect(find.text('2/2'), findsOneWidget);
+      expect(find.text('Tasks'), findsNothing);
+      expect(find.text('Add attachment model'), findsNothing);
+      expect(find.textContaining('{"steps"'), findsNothing);
+
+      // Chip sits beside the model selector on the same row.
+      final modelBox = tester.getCenter(find.byTooltip('Model'));
+      final taskBox = tester.getCenter(find.byTooltip('Tasks'));
+      expect((modelBox.dy - taskBox.dy).abs(), lessThan(4));
+      expect(taskBox.dx, greaterThan(modelBox.dx));
+
+      // Tapping opens the panel above the message box.
+      await tester.tap(find.byTooltip('Tasks'));
+      await tester.pump();
+      expect(find.text('Tasks'), findsOneWidget);
       expect(find.text('Add attachment model'), findsOneWidget);
       expect(find.text('Add tests and verify'), findsOneWidget);
-      expect(find.textContaining('{"steps"'), findsNothing);
+
+      // Tapping again closes it.
+      await tester.tap(find.byTooltip('Tasks'));
+      await tester.pump();
+      expect(find.text('Tasks'), findsNothing);
+      expect(find.text('Add attachment model'), findsNothing);
       await close(tester);
     });
 
-    testWidgets('Multiple update_steps collapse earlier cards and expand the latest', (tester) async {
+    testWidgets('Multiple update_steps show only the latest count and steps', (tester) async {
       final agyLog = [
         jsonEncode({
           'step_index': 0,
@@ -1921,8 +1945,8 @@ void main() {
               'name': 'update_steps',
               'args': {
                 'steps': [
-                  {'status': 'done', 'title': 'Step one'},
-                  {'status': 'in_progress', 'title': 'Step two'},
+                  {'status': 'done', 'title': 'Old step'},
+                  {'status': 'in_progress', 'title': 'Mid step'},
                 ],
               },
             },
@@ -1960,17 +1984,15 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      expect(find.text('Tasks'), findsNWidgets(2));
-      expect(find.text('1/2'), findsOneWidget);
+      expect(find.byTooltip('Tasks'), findsOneWidget);
+      expect(find.text('1/2'), findsNothing);
       expect(find.text('2/2'), findsOneWidget);
-      // Earlier card is collapsed: shows its in_progress subtitle, hides its done row.
-      expect(find.text('Step one'), findsOneWidget);
-      expect(find.text('Step two'), findsNWidgets(2));
 
-      // Tapping the earlier card expands it.
-      await tester.tap(find.text('1/2'));
+      await tester.tap(find.byTooltip('Tasks'));
       await tester.pump();
-      expect(find.text('Step one'), findsNWidgets(2));
+      expect(find.text('Step one'), findsOneWidget);
+      expect(find.text('Step two'), findsOneWidget);
+      expect(find.text('Old step'), findsNothing);
       await close(tester);
     });
 
@@ -2020,9 +2042,12 @@ void main() {
       await tester.pump();
       await tester.pump();
 
+      await tester.tap(find.byTooltip('Tasks'));
+      await tester.pump();
+
       expect(find.text('Building feature'), findsOneWidget);
       expect(find.text('Inspect'), findsOneWidget);
-      // One StatusGlyph in the task card + one in the "Working…" footer.
+      // One StatusGlyph in the task panel + one in the "Working…" footer.
       expect(find.byType(StatusGlyph), findsNWidgets(2));
 
       client.setSnapshotForTesting(snap(agent: 'claude', status: 'idle'));
@@ -2079,10 +2104,75 @@ void main() {
       await tester.pump();
       await tester.pump();
 
+      await tester.tap(find.byTooltip('Tasks'));
+      await tester.pump();
+
       expect(find.text('Tasks'), findsOneWidget);
       expect(find.text('Minimal fix plan'), findsOneWidget);
       expect(find.text('Reproduce bug'), findsOneWidget);
       expect(find.text('Patch handler'), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('Opening model selector closes task panel and vice versa', (tester) async {
+      final todoLog = [
+        user('u1', 'Ship it'),
+        jsonEncode({
+          'type': 'assistant',
+          'uuid': 'a1',
+          'message': {
+            'id': 'a1',
+            'content': [
+              {
+                'type': 'tool_use',
+                'id': 't1',
+                'name': 'TodoWrite',
+                'input': {
+                  'todos': [
+                    {'content': 'Inspect', 'status': 'completed', 'activeForm': 'Inspecting'},
+                    {'content': 'Build', 'status': 'in_progress', 'activeForm': 'Building feature'},
+                  ],
+                },
+              },
+            ],
+          },
+        }),
+        jsonEncode({
+          'type': 'user',
+          'uuid': 'r1',
+          'message': {
+            'content': [
+              {'type': 'tool_result', 'tool_use_id': 't1', 'content': 'Updated'},
+            ],
+          },
+        }),
+      ];
+      await open(tester, agent: 'claude');
+      client.chatExec = (argv) async => (
+            code: 0,
+            out: 'chat s3 1 ${todoLog.length} x reset\n${todoLog.map((l) => '$l\n').join()}',
+            err: '',
+            truncated: false,
+          );
+      await tester.tap(find.byTooltip('Show terminal'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('Show as chat'));
+      await tester.pump();
+      await tester.pump();
+
+      await tester.tap(find.byTooltip('Tasks'));
+      await tester.pump();
+      expect(find.text('Building feature'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Model'));
+      await tester.pump();
+      expect(find.text('Building feature'), findsNothing);
+      expect(find.byType(ModelList), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Tasks'));
+      await tester.pump();
+      expect(find.byType(ModelList), findsNothing);
+      expect(find.text('Building feature'), findsOneWidget);
       await close(tester);
     });
   });

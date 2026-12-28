@@ -964,7 +964,7 @@ mkdir -p "$d" && cd "$d" && pwd''',
 
   /// Whether a chat has the button to its terminal (beside the message box, or in the top bar when the
   /// message bar is hidden); a terminal's always has the one back.
-  bool get chatTerminalButton => _chatTerminalButton && !_assistant;
+  bool get chatTerminalButton => _chatTerminalButton;
 
   void setChatTerminalButton(bool on) {
     _chatTerminalButton = on;

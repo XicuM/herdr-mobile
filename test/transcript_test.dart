@@ -1371,7 +1371,7 @@ void main() {
       expect(parseTaskList(ChatCommand('d', null, 'TodoWrite', {'todos': [{'status': 'done'}]})), isNull);
     });
 
-    test('ChatOptions.apply keeps task commands standalone between folded commands', () {
+    test('ChatOptions.apply omits task commands without breaking folded commands', () {
       final c1 = ChatCommand('c1', null, 'Read', {'file_path': 'a.dart'});
       final c2 = ChatCommand('c2', null, 'Grep', {'pattern': 'foo'});
       final task = ChatCommand('t1', null, 'update_steps', {
@@ -1383,10 +1383,9 @@ void main() {
       final c4 = ChatCommand('c4', null, 'Bash', {'command': 'flutter test'});
 
       final applied = const ChatOptions().apply([c1, c2, task, c3, c4]);
-      expect(applied, hasLength(3));
+      expect(applied, hasLength(1));
       expect(applied[0], isA<ChatCommands>());
-      expect(applied[1], same(task));
-      expect(applied[2], isA<ChatCommands>());
+      expect((applied[0] as ChatCommands).commands, [c1, c2, c3, c4]);
     });
 
     test('ChatCommand.summary includes subject', () {

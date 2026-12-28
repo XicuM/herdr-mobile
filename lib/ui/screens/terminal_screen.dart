@@ -2128,11 +2128,25 @@ class _TerminalScreenState extends State<TerminalScreen> {
   /// The pane (`machine/pane`) whose models show above the box.
   String? _modelsFor;
 
+  /// The pane (`machine/pane`) whose tasks show above the box.
+  String? _tasksFor;
+
   /// Shows or hides the models above the box, or opens the agent's own picker when they aren't known here.
   void _toggleModels(AgentModel agent) {
     final config = HarnessModels.configFor(agent.name);
     if (HarnessModels.staticChoices(agent.name).isEmpty && !config.supportsDynamicList) return _openModelPicker(agent);
-    setState(() => _modelsFor = _modelsFor == _draftKey ? null : _draftKey);
+    setState(() {
+      _tasksFor = null;
+      _modelsFor = _modelsFor == _draftKey ? null : _draftKey;
+    });
+  }
+
+  /// Shows or hides the current task checklist above the box.
+  void _toggleTasks() {
+    setState(() {
+      _modelsFor = null;
+      _tasksFor = _tasksFor == _draftKey ? null : _draftKey;
+    });
   }
 
   void _openModelPicker(AgentModel agent) {
@@ -2184,6 +2198,18 @@ class _TerminalScreenState extends State<TerminalScreen> {
             onPick: (choice) => _pickModel(agent, paneId, choice),
             onTerminal: () => _openModelPicker(agent),
           ),
+        ),
+      );
+    }
+    final taskList = _chat ? _feed?.latestTaskList : null;
+    if (_tasksFor != null && _tasksFor == _draftKey && taskList != null) {
+      final active = (agent.status == 'working' || agent.status == 'monitoring') && client.connected;
+      return TapRegion(
+        groupId: 'tasks:$_draftKey',
+        onTapOutside: (_) => setState(() => _tasksFor = null),
+        child: ComposerPanel(
+          maxHeight: maxHeight,
+          child: TaskPanel(taskList: taskList, active: active),
         ),
       );
     }
@@ -3227,99 +3253,108 @@ class _TerminalScreenState extends State<TerminalScreen> {
                 link: _messageBar,
                 child: Container(
                   color: background,
-                  padding: const EdgeInsets.fromLTRB(8, 4, 8, 2),
+                  padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
                 // The box is one row until what's typed needs more; what's chosen now and then is a quiet row
                 // under it.
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Material(
-                      color: scheme.surfaceContainerHigh,
-                      borderRadius: BorderRadius.circular(24),
-                      clipBehavior: Clip.antiAlias,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (_attached.isNotEmpty)
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
-                              child: AttachmentPreviews(
-                                attachments: _attached,
-                                onOpen: _openAttachment,
-                                onRemove: (a) => _detach(_draftKey, a),
-                              ),
-                            ),
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              IconButton(
-                                tooltip: _uploading ? 'Uploading file…' : 'Attach file',
-                                icon: _uploading
-                                    ? const SizedBox.square(
-                                        dimension: 18,
-                                        child: CircularProgressIndicator(strokeWidth: 2),
-                                      )
-                                    : const Icon(Icons.attach_file),
-                                onPressed: _uploading ? null : _attachFile,
-                              ),
-                              Expanded(
-                                child: TextField(
-                                  controller: _message,
-                                  focusNode: _messageFocus,
-                                  minLines: 1,
-                                  maxLines: 5,
-                                  textCapitalization: TextCapitalization.sentences,
-                                  contentInsertionConfiguration: _contentInsertion,
-                                  textInputAction: client.enterBehavior == EnterBehavior.send
-                                      ? TextInputAction.send
-                                      : TextInputAction.newline,
-                                  onSubmitted: client.enterBehavior == EnterBehavior.send ? (_) => _sendMessage() : null,
-                                  decoration: InputDecoration(
-                                    hintText: chat
-                                        ? !client.connected
-                                            ? 'Not connected'
-                                            : (currentAgent?.status == 'blocked'
-                                            ? (_hasActiveQuestion() ? 'Answer the question above' : 'Answer in the terminal first')
-                                            : 'Message ${widget.client.chatAgentName(widget.client.machine, pane?.id ?? '')}…')
-                                        : 'Message terminal…',
-                                    hintMaxLines: 1,
-                                    border: InputBorder.none,
-                                    isDense: true,
-                                    contentPadding: const EdgeInsets.symmetric(vertical: 12),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 4),
-                              ValueListenableBuilder<TextEditingValue>(
-                                valueListenable: _message,
-                                builder: (context, val, _) {
-                                  final files = _attached;
-                                  final empty = val.text.isEmpty && files.isEmpty;
-                                  final blocked = chat &&
-                                      (!client.connected || // kept in the box till it's back
-                                          (val.text.trim().isEmpty && files.isEmpty) ||
-                                          currentAgent?.status == 'blocked');
-                                  return IconButton.filled(
-                                    style: IconButton.styleFrom(
-                                      fixedSize: const Size(36, 36),
-                                      iconSize: 20,
-                                      padding: EdgeInsets.zero,
-                                      backgroundColor: scheme.primary,
-                                      foregroundColor: scheme.onPrimary,
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Expanded(
+                          child: Material(
+                            color: scheme.surfaceContainerHigh,
+                            borderRadius: BorderRadius.circular(24),
+                            clipBehavior: Clip.antiAlias,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (_attached.isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+                                    child: AttachmentPreviews(
+                                      attachments: _attached,
+                                      onOpen: _openAttachment,
+                                      onRemove: (a) => _detach(_draftKey, a),
                                     ),
-                                    tooltip: empty && !chat ? 'Enter' : 'Send',
-                                    icon: Icon(empty && !chat ? Icons.keyboard_return : Icons.arrow_upward_rounded),
-                                    onPressed: blocked || files.any((a) => a.path == null) ? null : _sendMessage,
-                                  );
-                                },
-                              ),
-                            ],
+                                  ),
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    Expanded(
+                                      child: TextField(
+                                        controller: _message,
+                                        focusNode: _messageFocus,
+                                        minLines: 1,
+                                        maxLines: 5,
+                                        textCapitalization: TextCapitalization.sentences,
+                                        contentInsertionConfiguration: _contentInsertion,
+                                        textInputAction: client.enterBehavior == EnterBehavior.send
+                                            ? TextInputAction.send
+                                            : TextInputAction.newline,
+                                        onSubmitted: client.enterBehavior == EnterBehavior.send ? (_) => _sendMessage() : null,
+                                        decoration: InputDecoration(
+                                          hintText: chat
+                                              ? !client.connected
+                                                  ? 'Not connected'
+                                                  : (currentAgent?.status == 'blocked'
+                                                  ? (_hasActiveQuestion() ? 'Answer the question above' : 'Answer in the terminal first')
+                                                  : 'Message ${widget.client.chatAgentName(widget.client.machine, pane?.id ?? '')}…')
+                                              : 'Message terminal…',
+                                          hintMaxLines: 1,
+                                          border: InputBorder.none,
+                                          isDense: true,
+                                          contentPadding: const EdgeInsets.fromLTRB(16, 12, 0, 12),
+                                        ),
+                                      ),
+                                    ),
+                                    IconButton(
+                                      tooltip: _uploading ? 'Uploading file…' : 'Attach file',
+                                      icon: _uploading
+                                          ? const SizedBox.square(
+                                              dimension: 18,
+                                              child: CircularProgressIndicator(strokeWidth: 2),
+                                            )
+                                          : const Icon(Icons.attach_file),
+                                      onPressed: _uploading ? null : _attachFile,
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
                           ),
-                        ],
-                      ),
+                        ),
+                        const SizedBox(width: 8),
+                        ValueListenableBuilder<TextEditingValue>(
+                          valueListenable: _message,
+                          builder: (context, val, _) {
+                            final files = _attached;
+                            final empty = val.text.isEmpty && files.isEmpty;
+                            final blocked = chat &&
+                                (!client.connected || // kept in the box till it's back
+                                    (val.text.trim().isEmpty && files.isEmpty) ||
+                                    currentAgent?.status == 'blocked');
+                            return IconButton.filled(
+                              style: IconButton.styleFrom(
+                                fixedSize: const Size(48, 48),
+                                iconSize: 22,
+                                padding: EdgeInsets.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                backgroundColor: scheme.primary,
+                                foregroundColor: scheme.onPrimary,
+                              ),
+                              tooltip: empty && !chat ? 'Enter' : 'Send',
+                              icon: Icon(empty && !chat ? Icons.keyboard_return : Icons.arrow_upward_rounded),
+                              onPressed: blocked || files.any((a) => a.path == null) ? null : _sendMessage,
+                            );
+                          },
+                        ),
+                      ],
                     ),
+                    const SizedBox(height: 4),
                     Theme(
                       data: onBackground,
                       child: Material(
@@ -3330,6 +3365,11 @@ class _TerminalScreenState extends State<TerminalScreen> {
                               IconButton(
                                 visualDensity: VisualDensity.compact,
                                 iconSize: 20,
+                                style: IconButton.styleFrom(
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  minimumSize: const Size(36, 30),
+                                  padding: const EdgeInsets.fromLTRB(8, 6, 8, 4),
+                                ),
                                 tooltip: 'Show terminal',
                                 icon: const Icon(Icons.terminal),
                                 onPressed: () => _setChat(false, keepKeyboard: true),
@@ -3338,6 +3378,11 @@ class _TerminalScreenState extends State<TerminalScreen> {
                               IconButton(
                                 visualDensity: VisualDensity.compact,
                                 iconSize: 20,
+                                style: IconButton.styleFrom(
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  minimumSize: const Size(36, 30),
+                                  padding: const EdgeInsets.fromLTRB(8, 6, 8, 4),
+                                ),
                                 tooltip: 'Show as chat',
                                 icon: const Icon(Icons.forum_outlined),
                                 onPressed: () => _setChat(true, keepKeyboard: true),
@@ -3346,6 +3391,11 @@ class _TerminalScreenState extends State<TerminalScreen> {
                               IconButton(
                                 visualDensity: VisualDensity.compact,
                                 iconSize: 20,
+                                style: IconButton.styleFrom(
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  minimumSize: const Size(36, 30),
+                                  padding: const EdgeInsets.fromLTRB(8, 6, 8, 4),
+                                ),
                                 tooltip: 'Control keys',
                                 icon: const Icon(Icons.keyboard_command_key),
                                 onPressed: () {
@@ -3384,7 +3434,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                               ? () => _toggleModels(currentAgent)
                                               : null,
                                           child: Padding(
-                                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                                            padding: const EdgeInsets.fromLTRB(8, 6, 8, 4),
                                             child: Row(
                                               mainAxisSize: MainAxisSize.min,
                                               children: [
@@ -3425,6 +3475,61 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                       ? ListenableBuilder(listenable: _feed!, builder: (_, __) => chip())
                                       : chip();
                                 }(),
+                              ),
+                            if (chat && currentAgent != null && pane != null && _feed != null)
+                              ListenableBuilder(
+                                listenable: _feed!,
+                                builder: (context, _) {
+                                  final taskList = _feed!.latestTaskList;
+                                  if (taskList == null) return const SizedBox.shrink();
+                                  final hasFailed = taskList.tasks.any((t) => t.status == TaskStatus.failed);
+                                  final color = taskList.allDone
+                                      ? AgentStatus.done.on(context)
+                                      : hasFailed
+                                          ? onBackground.colorScheme.error
+                                          : onBackground.colorScheme.onSurfaceVariant;
+                                  final open = _tasksFor != null && _tasksFor == _draftKey;
+                                  return TapRegion(
+                                    groupId: 'tasks:$_draftKey',
+                                    child: Tooltip(
+                                      message: 'Tasks',
+                                      child: InkWell(
+                                        canRequestFocus: false,
+                                        borderRadius: BorderRadius.circular(16),
+                                        onTap: _toggleTasks,
+                                        child: Padding(
+                                          padding: const EdgeInsets.fromLTRB(8, 6, 8, 4),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                taskList.allDone ? Icons.task_alt : Icons.checklist,
+                                                size: 15,
+                                                color: color,
+                                              ),
+                                              const SizedBox(width: 4),
+                                              Text(
+                                                '${taskList.completedCount}/${taskList.tasks.length}',
+                                                style: Theme.of(context)
+                                                    .textTheme
+                                                    .labelMedium
+                                                    ?.copyWith(color: color),
+                                              ),
+                                              const SizedBox(width: 2),
+                                              Icon(
+                                                open
+                                                    ? Icons.keyboard_arrow_down_rounded
+                                                    : Icons.keyboard_arrow_up_rounded,
+                                                size: 16,
+                                                color: color,
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
                               ),
                           ],
                         ),

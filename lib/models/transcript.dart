@@ -244,7 +244,8 @@ class ChatOptions {
 
     for (final i in items) {
       if (i is ChatNote && ((!thinking && i.kind == NoteKind.thinking) || (!events && i.kind == NoteKind.event))) continue;
-      if (i is ChatCommand && (isQuestionCommand(i) || isTaskCommand(i))) {
+      if (i is ChatCommand && isTaskCommand(i)) continue;
+      if (i is ChatCommand && isQuestionCommand(i)) {
         flush();
         out.add(i);
       } else if (i is ChatCommand) {
@@ -1876,6 +1877,21 @@ String? _extractCodexModel(Iterable<String> lines) {
   return model;
 }
 
+String? _openCodeModel(Object? m) {
+  if (m is String) {
+    final t = m.trim();
+    return t.isEmpty ? null : t;
+  }
+  if (m is Map) {
+    final id = m['id'] ?? m['modelID'] ?? m['model'];
+    if (id is String) {
+      final t = id.trim();
+      return t.isEmpty ? null : t;
+    }
+  }
+  return null;
+}
+
 String? _extractOpenCodeModel(Iterable<String> lines) {
   String? model;
   for (final line in lines) {
@@ -1891,11 +1907,11 @@ String? _extractOpenCodeModel(Iterable<String> lines) {
     if (data is! Map) continue;
     final type = e['type'];
     final m = type == 'model-switched'
-        ? data['model']
-        : type == 'assistant'
-            ? (data['modelID'] ?? data['model'])
+        ? (_openCodeModel(data['model']) ?? _openCodeModel(data['modelID']))
+        : (type == 'assistant' || type == 'compaction')
+            ? (_openCodeModel(data['modelID']) ?? _openCodeModel(data['model']))
             : null;
-    if (m is String && m.trim().isNotEmpty) model = m.trim();
+    if (m != null) model = m;
   }
   return model;
 }

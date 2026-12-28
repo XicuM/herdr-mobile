@@ -861,7 +861,7 @@ void main() {
       expect(find.descendant(of: find.byType(ProjectIcon), matching: find.text('P')), findsOneWidget);
     });
 
-    testWidgets("An agent's row has its project's icon before its space's name", (tester) async {
+    testWidgets("An agent's row has description first and dimmed space with smaller project icon second", (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
       const m = '100.1.2.3:7788';
       final client = HerdrClientService()
@@ -882,11 +882,46 @@ void main() {
         ..setConnectedForTesting(m, true);
       await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: client)));
       await tester.pump();
+      final scheme = Theme.of(tester.element(find.byType(AgentsHomeScreen))).colorScheme;
       final icon = find.byType(ProjectIcon);
       expect(find.descendant(of: icon, matching: find.text('P')), findsOneWidget);
+      expect(tester.getSize(icon).width, 14);
+      final desc = find.text('Fix it');
       final name = find.textContaining('My space', findRichText: true);
+      expect(tester.getCenter(desc).dy, lessThan(tester.getCenter(name).dy));
       expect(tester.getTopRight(icon).dx, lessThan(tester.getTopLeft(name).dx));
       expect(tester.getCenter(icon).dy, moreOrLessEquals(tester.getCenter(name).dy, epsilon: 1));
+      expect(tester.widget<Text>(desc).style?.color, isNot(scheme.onSurfaceVariant));
+      expect(tester.widget<RichText>(name).text.style?.color, scheme.onSurfaceVariant);
+    });
+
+    testWidgets('WorkspaceList uses ProjectIcon and ProjectIcon uses regular Material corner radius', (tester) async {
+      const m = '100.1.2.3:7788';
+      final client = HerdrClientService()
+        ..setMachines([m], [])
+        ..switchMachine(m)
+        ..setSnapshotForTesting(SessionSnapshot(workspaces: [
+          WorkspaceModel(id: 'w1', number: 1, label: 'My space', agentStatus: 'idle'),
+        ], tabs: [], panes: [], agents: []))
+        ..setConnectedForTesting(m, true);
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              const ProjectIcon(name: 'herdr', size: 28),
+              Expanded(child: WorkspaceList(client: client, open: () {})),
+            ],
+          ),
+        ),
+      ));
+      await tester.pump();
+      final largeContainer = tester.widget<Container>(
+        find.descendant(of: find.byType(ProjectIcon).first, matching: find.byType(Container)),
+      );
+      expect((largeContainer.decoration! as BoxDecoration).borderRadius, BorderRadius.circular(28 * 0.28));
+      final drawerIcon = find.descendant(of: find.byType(WorkspaceList), matching: find.byType(ProjectIcon));
+      expect(drawerIcon, findsOneWidget);
+      expect(find.descendant(of: drawerIcon, matching: find.text('M')), findsOneWidget);
     });
 
     testWidgets('ProjectIcon handles empty and emoji names', (tester) async {
@@ -1670,9 +1705,9 @@ void main() {
       // The agent logo is vertically centered with the two-line text block.
       final agyTile = find.ancestor(of: find.text('antigravity-refactor'), matching: find.byType(ListTile));
       final iconCenterY = tester.getCenter(find.descendant(of: agyTile, matching: find.byType(AgentIcon))).dy;
-      final placeTop = tester.getTopLeft(find.descendant(of: agyTile, matching: find.text('cohort-soc'))).dy;
-      final summaryBottom = tester.getBottomLeft(find.text('antigravity-refactor')).dy;
-      expect((iconCenterY - (placeTop + summaryBottom) / 2).abs(), lessThan(1.0));
+      final summaryTop = tester.getTopLeft(find.text('antigravity-refactor')).dy;
+      final placeBottom = tester.getBottomLeft(find.descendant(of: agyTile, matching: find.text('cohort-soc'))).dy;
+      expect((iconCenterY - (summaryTop + placeBottom) / 2).abs(), lessThan(1.0));
 
       // Tap on antigravity agent opens the terminal screen
       await tester.tap(find.text('antigravity-refactor'));
@@ -1809,12 +1844,12 @@ void main() {
       await tester.pump();
       expect(find.text('agent-task'), findsOneWidget);
       expect(find.text('ws1'), findsOneWidget);
-      // Under its section's title, its time on its name's line and its status mark on the summary's.
+      // Under its section's title, its time on the description's line and its status mark on the space's.
       expect(find.text('Needs you  1'), findsOneWidget);
       expect(find.text('<1m'), findsOneWidget);
-      expect(tester.getCenter(find.text('<1m')).dy, closeTo(tester.getCenter(find.text('ws1')).dy, 3.0));
-      expect(tester.getCenter(find.byType(StatusGlyph)).dy, closeTo(tester.getCenter(find.text('agent-task')).dy, 3.0));
-      expect(tester.getTopLeft(find.text('Needs you  1')).dy, lessThan(tester.getTopLeft(find.text('ws1')).dy));
+      expect(tester.getCenter(find.text('<1m')).dy, closeTo(tester.getCenter(find.text('agent-task')).dy, 3.0));
+      expect(tester.getCenter(find.byType(StatusGlyph)).dy, closeTo(tester.getCenter(find.text('ws1')).dy, 3.0));
+      expect(tester.getTopLeft(find.text('Needs you  1')).dy, lessThan(tester.getTopLeft(find.text('agent-task')).dy));
     });
 
     test('Agent titles lose their agent tags, and the agent is named by its program', () {

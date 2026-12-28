@@ -463,8 +463,11 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
 
   bool _startingChat = false;
 
-  /// New chat held (or right-clicked): with which agent.
+  /// New chat held (or right-clicked), or its chevron tapped: with which agent.
   Future<void> _newChatWith() async {
+    if (_startingChat) return;
+    final defaultKey = client.assistantSetup(client.assistantMachine)?.agent;
+    final theme = Theme.of(context);
     final agent = await showDialog<Map>(
       context: context,
       builder: (dialogContext) => SimpleDialog(
@@ -474,6 +477,10 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
             ListTile(
               leading: AgentIcon(name: '${a['key']}', size: 24),
               title: Text('${a['name']}'),
+              trailing: a['key'] == defaultKey
+                  ? Text('Default',
+                      style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant))
+                  : null,
               onTap: () => Navigator.pop(dialogContext, a),
             ),
         ],
@@ -482,7 +489,10 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     if (agent != null && mounted) _newChat(agent);
   }
 
-  Widget _newChatButton() => GestureDetector(
+  Widget _newChatButton(BuildContext context) {
+    final agents = client.assistantAgents(client.assistantMachine);
+    if (agents.length <= 1) {
+      return GestureDetector(
         onLongPress: _newChatWith,
         onSecondaryTap: _newChatWith,
         child: FloatingActionButton.extended(
@@ -493,6 +503,64 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
           label: const Text('New chat'),
         ),
       );
+    }
+    final theme = Theme.of(context), scheme = theme.colorScheme;
+    final fabTheme = theme.floatingActionButtonTheme;
+    final bg = fabTheme.backgroundColor ?? scheme.primaryContainer;
+    final fg = fabTheme.foregroundColor ?? scheme.onPrimaryContainer;
+    final icon = _startingChat
+        ? SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2, color: fg))
+        : Icon(Icons.add_comment_outlined, color: fg);
+    return Material(
+      color: bg,
+      elevation: fabTheme.elevation ?? 6,
+      shadowColor: scheme.shadow,
+      surfaceTintColor: scheme.surfaceTint,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(16))),
+      clipBehavior: Clip.antiAlias,
+      child: SizedBox(
+        height: 56,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            GestureDetector(
+              onLongPress: _startingChat ? null : _newChatWith,
+              onSecondaryTap: _startingChat ? null : _newChatWith,
+              child: InkWell(
+                onTap: _startingChat ? null : _newChat,
+                child: SizedBox(
+                  height: 56,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 14, 0),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        icon,
+                        const SizedBox(width: 8),
+                        Text('New chat', style: theme.textTheme.labelLarge?.copyWith(color: fg)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Container(width: 1, height: 24, color: fg.withValues(alpha: 0.24)),
+            Tooltip(
+              message: 'Choose agent',
+              child: InkWell(
+                onTap: _startingChat ? null : _newChatWith,
+                child: SizedBox(
+                  width: 44,
+                  height: 56,
+                  child: Center(child: Icon(Icons.expand_more, color: fg)),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   /// Under assistant mode's top bar, only when there's something to say: why its computer can't be reached,
   /// and how many agents it leaves out need the person.
@@ -942,7 +1010,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
             ? Column(children: [_assistantLines(context), Expanded(child: rowsOrWhy)])
             : rowsOrWhy;
         final fab = assistant
-            ? (!settingUp && !searching && !selecting && client.isConnected(home) ? _newChatButton() : null)
+            ? (!settingUp && !searching && !selecting && client.isConnected(home) ? _newChatButton(context) : null)
             : (!searching && !selecting
                 ? FloatingActionButton.extended(
                     heroTag: null,
@@ -1155,6 +1223,49 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     final current = _isWide(context) && client.machine == machine && client.selectedPaneId == agent.paneId;
     final tileColor = selected ? scheme.secondaryContainer : scheme.surface;
 
+    Widget descText(bool dimmed) => file != null
+        ? Text.rich(
+            TextSpan(children: [
+              WidgetSpan(
+                alignment: PlaceholderAlignment.middle,
+                child: Icon(Icons.attach_file, size: 14, color: dimmed ? scheme.onSurfaceVariant : null),
+              ),
+              TextSpan(
+                text: file.name,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              if (summary.isNotEmpty) TextSpan(text: ' · $summary'),
+            ]),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: dimmed ? scheme.onSurfaceVariant : null,
+              fontWeight: !dimmed && unread ? FontWeight.bold : null,
+            ),
+          )
+        : Text(
+            summary.isEmpty ? agent.name : summary,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: dimmed ? scheme.onSurfaceVariant : null,
+              fontWeight: !dimmed && unread ? FontWeight.bold : null,
+            ),
+          );
+
+    Widget placeText(bool dimmed) => Text.rich(
+          TextSpan(children: [
+            TextSpan(text: place.isEmpty ? agent.name : place),
+            if (showMachine) TextSpan(text: ' · ${client.nameOf(machine)}', style: dim),
+          ]),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: dimmed ? scheme.onSurfaceVariant : null,
+            fontWeight: !dimmed && unread ? FontWeight.bold : null,
+          ),
+        );
+
     final rowKeyStr = '$machine/${agent.paneId}';
 
     // Slide right, or left, to reveal the action Settings gives that side. Pressing it performs it.
@@ -1274,56 +1385,26 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Its name's line, with when it last changed status on the right.
+            // Normal mode: description on line 1, dimmed space/machine (with icon) on line 2.
+            // Assistant mode: chat name on line 1, dimmed summary on line 2.
             Row(
               children: [
-                if (space != null) ...[
-                  ExcludeSemantics(child: ProjectIcon(name: space.git?.name ?? place, icon: space.icon, size: 18)),
-                  const SizedBox(width: 8),
-                ],
-                Expanded(
-                  child: Text.rich(
-                    TextSpan(children: [
-                      TextSpan(text: place.isEmpty ? agent.name : place),
-                      if (showMachine) TextSpan(text: ' · ${client.nameOf(machine)}', style: dim),
-                    ]),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontWeight: unread ? FontWeight.bold : null),
-                  ),
-                ),
+                Expanded(child: chat ? placeText(false) : descText(false)),
                 if (at != null) ...[
                   const SizedBox(width: 8),
                   Text(AgentsHomeScreen.ago(at), style: theme.textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant)),
                 ],
               ],
             ),
-            // Its last message's line, with its status on the right where a chat has its unread count.
             DefaultTextStyle.merge(
-              style: theme.textTheme.bodyMedium,
+              style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
               child: Row(
                 children: [
-                  Expanded(
-                    child: file != null
-                        ? Text.rich(
-                            TextSpan(children: [
-                              WidgetSpan(
-                                alignment: PlaceholderAlignment.middle,
-                                child: Icon(Icons.attach_file, size: 14, color: scheme.onSurfaceVariant),
-                              ),
-                              TextSpan(
-                                text: file.name,
-                                style: const TextStyle(fontWeight: FontWeight.w600),
-                              ),
-                              if (summary.isNotEmpty) TextSpan(text: ' · $summary'),
-                            ]),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(color: scheme.onSurfaceVariant),
-                          )
-                        : Text(summary.isEmpty ? agent.name : summary,
-                            maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: scheme.onSurfaceVariant)),
-                  ),
+                  if (!chat && space != null) ...[
+                    ExcludeSemantics(child: ProjectIcon(name: space.git?.name ?? place, icon: space.icon, size: 14)),
+                    const SizedBox(width: 6),
+                  ],
+                  Expanded(child: chat ? descText(true) : placeText(true)),
                   if (muted) ...[
                     const SizedBox(width: 4),
                     Icon(Icons.notifications_off_outlined, size: 16, color: scheme.outline),

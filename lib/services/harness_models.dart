@@ -379,12 +379,15 @@ printf '%s\n' "$now"
   static final _claudeOnBanner = RegExp(r'((?:Opus|Sonnet|Haiku|Fable) \d+(?:\.\d+)?|claude-[a-z0-9.-]+)[^·]* · ');
   static final _claudeSet = RegExp(r'(?:Set model to|Kept model as) `?(?:Default \()?((?:Opus|Sonnet|Haiku|Fable)(?: \d+(?:\.\d+)?)?|claude-[a-z0-9.-]+)');
   static final _agyFoot = RegExp(r' · ((?:Gemini|Claude|GPT)[^·]*?) · (low|medium|high|xhigh)\s*$');
+  static final _agyBanner = RegExp(r'Antigravity CLI \d');
+  static final _agyOnBanner = RegExp(r'^\s*((?:Orchestrator|Gemini|Claude|GPT)\b.+?)\s*$');
+  static final _agyOrchFoot = RegExp(r' · (Orchestrator(?:\s*\([^)]+\))?)\s*$');
 
   /// Whether [modelOnScreen] can read [harness]'s screen.
   static bool showsModel(String harness) => const {'claude', 'antigravity'}.contains(normalize(harness));
 
   /// The model [harness]'s [screen] names, for a conversation whose transcript names none yet: Claude Code's
-  /// start screen, or what it said of a `/model` since; Antigravity's last row. Null when it isn't there.
+  /// start screen, or what it said of a `/model` since; Antigravity's last row or start banner. Null when it isn't there.
   static String? modelOnScreen(String harness, String screen) {
     final rows = screen.split('\n');
     switch (normalize(harness)) {
@@ -401,7 +404,22 @@ printf '%s\n' "$now"
         return null;
       case 'antigravity':
         final m = rows.reversed.map(_agyFoot.firstMatch).nonNulls.firstOrNull;
-        return m == null ? null : '${m.group(1)} (${_effort(m.group(2)!)})';
+        if (m != null) return '${m.group(1)} (${_effort(m.group(2)!)})';
+        final top = rows.lastIndexWhere(_agyBanner.hasMatch);
+        String? bannerModel;
+        if (top >= 0) {
+          for (final row in rows.skip(top + 1).take(6)) {
+            if (_agyOnBanner.firstMatch(row) case final bm?) {
+              bannerModel = bm.group(1);
+              break;
+            }
+          }
+        }
+        final orch = rows.reversed.map(_agyOrchFoot.firstMatch).nonNulls.firstOrNull;
+        if (orch != null) {
+          return (bannerModel != null && bannerModel.startsWith('Orchestrator')) ? bannerModel : orch.group(1);
+        }
+        return bannerModel;
       default:
         return null;
     }

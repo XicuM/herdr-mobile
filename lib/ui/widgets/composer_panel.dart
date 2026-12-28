@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 
+import '../../models/agent_status.dart';
 import '../../models/model_switch.dart';
+import '../../models/transcript.dart';
 import '../../services/harness_models.dart';
 
 const _mono = 'MesloLGS Nerd Font Mono';
 
 /// What shows just above the message box, in the page rather than over it, so the keyboard stays up: the
-/// models, the slash commands being typed, or what Claude asks about a switch.
+/// models, the tasks, the slash commands being typed, or what Claude asks about a switch.
 class ComposerPanel extends StatelessWidget {
   const ComposerPanel({super.key, required this.maxHeight, required this.child});
 
@@ -238,6 +240,129 @@ class ModelPromptCard extends StatelessWidget {
                 TextButton(onPressed: answering ? null : () => onAnswer(o), child: Text(o)),
             ],
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The agent's current task checklist, shown above the message box when toggled.
+class TaskPanel extends StatelessWidget {
+  const TaskPanel({super.key, required this.taskList, required this.active});
+
+  final TaskList taskList;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final tasks = taskList.tasks;
+    final doneColor = AgentStatus.done.on(context);
+    final hasFailed = tasks.any((t) => t.status == TaskStatus.failed);
+    final countColor = taskList.allDone
+        ? doneColor
+        : hasFailed
+            ? scheme.error
+            : scheme.onSurfaceVariant;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+          child: Row(
+            children: [
+              Icon(
+                taskList.allDone ? Icons.task_alt : Icons.checklist,
+                size: 18,
+                color: taskList.allDone ? doneColor : scheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 8),
+              Expanded(child: Text('Tasks', style: theme.textTheme.titleSmall)),
+              Text(
+                '${taskList.completedCount}/${tasks.length}',
+                style: theme.textTheme.labelMedium?.copyWith(color: countColor),
+              ),
+            ],
+          ),
+        ),
+        LinearProgressIndicator(
+          value: taskList.completedCount / tasks.length,
+          minHeight: 2,
+          backgroundColor: scheme.outlineVariant.withValues(alpha: 0.4),
+          color: taskList.allDone
+              ? doneColor
+              : hasFailed
+                  ? scheme.error
+                  : scheme.primary,
+        ),
+        Flexible(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (taskList.explanation.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      taskList.explanation,
+                      style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                  ),
+                for (final task in tasks) _row(context, theme, scheme, task, doneColor),
+                if (taskList.command.failed && (taskList.command.output?.trim().isNotEmpty ?? false))
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      taskList.command.output!.trim(),
+                      style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _row(BuildContext context, ThemeData theme, ColorScheme scheme, TaskEntry task, Color doneColor) {
+    final indicator = switch (task.status) {
+      TaskStatus.done => Icon(Icons.check_circle, size: 18, color: doneColor, semanticLabel: 'Done'),
+      TaskStatus.inProgress => active
+          ? const SizedBox.square(
+              dimension: 18,
+              child: Center(child: StatusGlyph('working', size: 16)),
+            )
+          : Icon(Icons.timelapse, size: 18, color: AgentStatus.working.on(context), semanticLabel: 'In progress'),
+      TaskStatus.pending => Icon(Icons.radio_button_unchecked, size: 18, color: scheme.outline, semanticLabel: 'Pending'),
+      TaskStatus.skipped =>
+        Icon(Icons.remove_circle_outline, size: 18, color: scheme.onSurfaceVariant, semanticLabel: 'Skipped'),
+      TaskStatus.failed => Icon(Icons.error_outline, size: 18, color: scheme.error, semanticLabel: 'Failed'),
+    };
+    final label = task.status == TaskStatus.inProgress && task.activeTitle.isNotEmpty ? task.activeTitle : task.title;
+    final style = switch (task.status) {
+      TaskStatus.done => theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+      TaskStatus.inProgress => theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurface, fontWeight: FontWeight.w500),
+      TaskStatus.pending => theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurface),
+      TaskStatus.skipped => theme.textTheme.bodyMedium?.copyWith(
+          color: scheme.onSurfaceVariant,
+          decoration: TextDecoration.lineThrough,
+          decorationColor: scheme.onSurfaceVariant,
+        ),
+      TaskStatus.failed => theme.textTheme.bodyMedium?.copyWith(color: scheme.error),
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(padding: const EdgeInsets.only(top: 2), child: indicator),
+          const SizedBox(width: 12),
+          Expanded(child: Text(label, style: style)),
         ],
       ),
     );

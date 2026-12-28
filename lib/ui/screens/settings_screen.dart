@@ -116,7 +116,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             const Divider(),
             for (final p in _Page.values)
-              if (!client.assistant || p != _Page.terminal)
               ListTile(
                 leading: Icon(p.icon),
                 title: Text(client.assistant && p == _Page.list ? 'Chat list' : p.title),
@@ -320,7 +319,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               value: client.chatOptions.rail,
               onChanged: (v) => client.setChatOptions(rail: v),
             ),
-            if (!client.assistant) SwitchListTile(
+            SwitchListTile(
               secondary: const Icon(Icons.terminal),
               title: const Text('Terminal button'),
               subtitle: const Text('Show it beside the message box. When the agent needs you, Answer still opens the terminal.'),

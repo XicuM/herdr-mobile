@@ -255,14 +255,6 @@ class _ChatViewState extends State<ChatView> {
         items = items.sublist(0, i + 1);
       }
     }
-    String? latestTaskId;
-    for (final i in items.reversed) {
-      if (i is ChatCommand && isTaskCommand(i)) {
-        latestTaskId = i.id;
-        break;
-      }
-    }
-    final agentWorking = (widget.status == 'working' || widget.status == 'monitoring') && widget.offline == null;
     final foot = <Widget>[
       ...sending,
       if (feed.resetting && widget.offline == null) _working(context, 'working', 'Starting new conversation…'),
@@ -301,7 +293,7 @@ class _ChatViewState extends State<ChatView> {
               LayoutBuilder(
                 key: _area,
                 builder: (context, box) =>
-                    _list(context, box.maxWidth, items, foot, marks.isNotEmpty, latestTaskId, agentWorking),
+                    _list(context, box.maxWidth, items, foot, marks.isNotEmpty),
               ),
               if (marks.isNotEmpty)
                 Positioned.fill(child: _Rail(marks: marks, current: _current, onJump: _jumpTo)),
@@ -331,8 +323,6 @@ class _ChatViewState extends State<ChatView> {
     List<ChatItem> items,
     List<Widget> foot,
     bool rail,
-    String? latestTaskId,
-    bool agentWorking,
   ) {
     final feed = widget.feed;
     final found = _anchor == null ? -1 : items.indexWhere((i) => i.id == _anchor);
@@ -356,8 +346,6 @@ class _ChatViewState extends State<ChatView> {
           loadAttachment: widget.loadAttachment,
           onOpenAttachment: widget.onOpenAttachment,
           offline: widget.offline != null,
-          isLatestTask: item.id == latestTaskId,
-          agentWorking: agentWorking,
           files: widget.files,
         ),
       );
@@ -1104,8 +1092,6 @@ class _Item extends StatelessWidget {
     this.loadAttachment,
     this.onOpenAttachment,
     this.offline = false,
-    this.isLatestTask = false,
-    this.agentWorking = false,
     this.files,
   });
   final ChatItem item;
@@ -1118,8 +1104,6 @@ class _Item extends StatelessWidget {
   final Future<Uint8List?> Function(String path)? loadAttachment;
   final void Function(ChatAttachment attachment, Uint8List? bytes)? onOpenAttachment;
   final bool offline;
-  final bool isLatestTask;
-  final bool agentWorking;
   final ChatFiles? files;
 
   @override
@@ -1147,13 +1131,6 @@ class _Item extends StatelessWidget {
       case final ChatCommand command:
         if (parseQuestionPrompt(command) case final prompt?) {
           return _AnsweredQuestionCard(prompt: prompt);
-        }
-        if (parseTaskList(command) case final taskList?) {
-          return _TaskCard(
-            taskList: taskList,
-            defaultOpen: isLatestTask,
-            active: isLatestTask && agentWorking,
-          );
         }
         return _Command(command, follows: follows, followed: followed);
       case final ChatCommands group:
@@ -2148,179 +2125,3 @@ class _AnsweredQuestionCardState extends State<_AnsweredQuestionCard> with Autom
   }
 }
 
-/// Checklist card for structured task/plan tool calls (`update_steps`, `TodoWrite`, `todowrite`, `update_plan`).
-class _TaskCard extends StatefulWidget {
-  const _TaskCard({
-    required this.taskList,
-    required this.defaultOpen,
-    required this.active,
-  });
-
-  final TaskList taskList;
-  final bool defaultOpen;
-  final bool active;
-
-  @override
-  State<_TaskCard> createState() => _TaskCardState();
-}
-
-class _TaskCardState extends State<_TaskCard> with AutomaticKeepAliveClientMixin {
-  late bool _open = widget.defaultOpen;
-  bool _userToggled = false;
-
-  @override
-  bool get wantKeepAlive => _open;
-
-  @override
-  void didUpdateWidget(_TaskCard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!_userToggled && oldWidget.defaultOpen != widget.defaultOpen) {
-      _open = widget.defaultOpen;
-      updateKeepAlive();
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    super.build(context);
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final taskList = widget.taskList;
-    final tasks = taskList.tasks;
-    final doneColor = AgentStatus.done.on(context);
-    final current = taskList.current;
-    final hasFailed = tasks.any((t) => t.status == TaskStatus.failed);
-    final countColor = taskList.allDone ? doneColor : scheme.onSurfaceVariant;
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Material(
-        color: scheme.surfaceContainer,
-        borderRadius: BorderRadius.circular(16),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            InkWell(
-              onTap: () => setState(() {
-                _userToggled = true;
-                _open = !_open;
-                updateKeepAlive();
-              }),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
-                child: Row(
-                  children: [
-                    Icon(
-                      taskList.allDone ? Icons.task_alt : Icons.checklist,
-                      size: 20,
-                      color: taskList.allDone ? doneColor : scheme.onSurfaceVariant,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('Tasks', style: theme.textTheme.bodyLarge),
-                          if (!_open && current != null)
-                            Text(
-                              current.activeTitle.isNotEmpty ? current.activeTitle : current.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-                            ),
-                        ],
-                      ),
-                    ),
-                    Text(
-                      '${taskList.completedCount}/${tasks.length}',
-                      style: theme.textTheme.labelMedium?.copyWith(color: countColor),
-                    ),
-                    const SizedBox(width: 4),
-                    Icon(_open ? Icons.expand_less : Icons.expand_more, color: scheme.onSurfaceVariant),
-                  ],
-                ),
-              ),
-            ),
-            if (_open) ...[
-              LinearProgressIndicator(
-                value: taskList.completedCount / tasks.length,
-                minHeight: 2,
-                backgroundColor: scheme.outlineVariant.withValues(alpha: 0.4),
-                color: taskList.allDone
-                    ? doneColor
-                    : hasFailed
-                        ? scheme.error
-                        : scheme.primary,
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (taskList.explanation.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Text(
-                          taskList.explanation,
-                          style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-                        ),
-                      ),
-                    for (final task in tasks) _row(context, theme, scheme, task, doneColor),
-                    if (taskList.command.failed && (taskList.command.output?.trim().isNotEmpty ?? false))
-                      Padding(
-                        padding: const EdgeInsets.only(top: 6),
-                        child: Text(
-                          taskList.command.output!.trim(),
-                          style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _row(BuildContext context, ThemeData theme, ColorScheme scheme, TaskEntry task, Color doneColor) {
-    final indicator = switch (task.status) {
-      TaskStatus.done => Icon(Icons.check_circle, size: 18, color: doneColor, semanticLabel: 'Done'),
-      TaskStatus.inProgress => widget.active
-          ? const SizedBox.square(
-              dimension: 18,
-              child: Center(child: StatusGlyph('working', size: 16)),
-            )
-          : Icon(Icons.timelapse, size: 18, color: AgentStatus.working.on(context), semanticLabel: 'In progress'),
-      TaskStatus.pending => Icon(Icons.radio_button_unchecked, size: 18, color: scheme.outline, semanticLabel: 'Pending'),
-      TaskStatus.skipped =>
-        Icon(Icons.remove_circle_outline, size: 18, color: scheme.onSurfaceVariant, semanticLabel: 'Skipped'),
-      TaskStatus.failed => Icon(Icons.error_outline, size: 18, color: scheme.error, semanticLabel: 'Failed'),
-    };
-    final label = task.status == TaskStatus.inProgress && task.activeTitle.isNotEmpty ? task.activeTitle : task.title;
-    final style = switch (task.status) {
-      TaskStatus.done => theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
-      TaskStatus.inProgress => theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurface, fontWeight: FontWeight.w500),
-      TaskStatus.pending => theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurface),
-      TaskStatus.skipped => theme.textTheme.bodyMedium?.copyWith(
-          color: scheme.onSurfaceVariant,
-          decoration: TextDecoration.lineThrough,
-          decorationColor: scheme.onSurfaceVariant,
-        ),
-      TaskStatus.failed => theme.textTheme.bodyMedium?.copyWith(color: scheme.error),
-    };
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(padding: const EdgeInsets.only(top: 2), child: indicator),
-          const SizedBox(width: 12),
-          Expanded(child: Text(label, style: style)),
-        ],
-      ),
-    );
-  }
-}

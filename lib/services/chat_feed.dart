@@ -118,6 +118,9 @@ class ChatFeed extends ChangeNotifier {
   String reason = '';
   List<ChatItem> items = const [];
 
+  /// The most recent structured task checklist in the loaded transcript, if any.
+  TaskList? latestTaskList;
+
   /// The latest active model reported in the loaded transcript lines; while they report none, as in a new
   /// conversation, the one on the agent's screen, or the one before `/clear`.
   String? get model => _said ?? _onScreen;
@@ -332,6 +335,17 @@ class ChatFeed extends ChangeNotifier {
       TranscriptFormat.codex => parseCodexTranscript(_lines),
       TranscriptFormat.opencode => parseOpenCodeTranscript(_lines),
     };
+    TaskList? latest;
+    for (final i in items.reversed) {
+      if (i is ChatCommand) {
+        final parsed = parseTaskList(i);
+        if (parsed != null) {
+          latest = parsed;
+          break;
+        }
+      }
+    }
+    latestTaskList = latest;
     _setSaid(extractModel(format, _lines));
     state = items.isEmpty && !hasEarlier ? ChatState.empty : ChatState.ready;
     _settle();
