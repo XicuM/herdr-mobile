@@ -430,6 +430,19 @@ class _TerminalScreenState extends State<TerminalScreen> {
         if (event is! KeyUpEvent) _toLive();
         return true;
       }
+      if (client.assistant) {
+        // No tabs nor workspaces there; a new tab is a new chat.
+        if (key == LogicalKeyboardKey.keyT || key == LogicalKeyboardKey.keyN) {
+          if (event is KeyDownEvent) client.newChat();
+          return true;
+        }
+        if (key == LogicalKeyboardKey.keyB ||
+            key == LogicalKeyboardKey.arrowLeft ||
+            key == LogicalKeyboardKey.arrowRight ||
+            RegExp(r'^[0-9]$').hasMatch(key.keyLabel)) {
+          return true;
+        }
+      }
       if (key == LogicalKeyboardKey.arrowLeft) {
         if (event is! KeyUpEvent) {
           if (isShift) {
@@ -463,7 +476,11 @@ class _TerminalScreenState extends State<TerminalScreen> {
           final pane = client.selectedPane;
           if (pane != null) {
             final m = client.machine;
-            closeWithUndo(context, client, client.snapshot?.agentOf(pane.id) != null ? 'Agent closed' : 'Pane closed',
+            closeWithUndo(context, client, client.assistant
+                    ? 'Chat closed'
+                    : client.snapshot?.agentOf(pane.id) != null
+                        ? 'Agent closed'
+                        : 'Pane closed',
                 ['$m/${pane.id}'], () => client.closePane(pane.id, m), above: _messageBar);
             if (!widget.embedded && Navigator.canPop(context)) {
               Navigator.pop(context);
@@ -1430,7 +1447,10 @@ class _TerminalScreenState extends State<TerminalScreen> {
   Future<void> _newTab(BuildContext button, String workspaceId) async {
     final client = widget.client;
     final agents = client.agentsOn(client.machine);
-    if (agents.isEmpty) return client.createTab(workspaceId);
+    if (agents.isEmpty) {
+      await client.createTab(workspaceId);
+      return;
+    }
     final box = button.findRenderObject() as RenderBox;
     final at = box.localToGlobal(box.size.bottomRight(Offset.zero));
     final picked = await showMenu<Map>(
@@ -1974,7 +1994,10 @@ class _TerminalScreenState extends State<TerminalScreen> {
     // Switched off (e.g. from the notification, or its sheet) or removed: nothing to show, so back to the
     // agents, once, along with whatever is open over it.
     final client = widget.client;
-    if ((client.isDisconnected || !client.machines.contains(client.machine)) && !_left && !widget.embedded) {
+    // In assistant mode, so does a chat that has gone, or a terminal that isn't one of its chats.
+    final astray = client.assistant &&
+        (paneId == null || (client.selectedPane != null && !client.inAssistant(client.machine, paneId)));
+    if ((client.isDisconnected || !client.machines.contains(client.machine) || astray) && !_left && !widget.embedded) {
       _left = true;
       final route = ModalRoute.of(context);
       Navigator.popUntil(context, (r) => r == route);
@@ -1997,6 +2020,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     final pane = widget.client.selectedPaneId;
     if (pane == null) return;
     if (_controller.selection != null) _controller.clearSelection();
+    visit = !on && (visit || widget.client.assistant); // a chat's terminal is only ever visited there
     final keyboardUp = keepKeyboard && MediaQuery.viewInsetsOf(context).bottom > 0;
     if (on) {
       // Move focus before the swap, in one frame, so a keyboard that is up stays up.
@@ -2280,6 +2304,35 @@ class _TerminalScreenState extends State<TerminalScreen> {
     super.dispose();
   }
 
+  /// Assistant mode's ⋮: what a chat has besides its messages, its terminal among it.
+  Widget _chatMenu(PaneModel pane) {
+    final client = widget.client, m = client.machine, id = pane.id;
+    final error = Theme.of(context).colorScheme.error;
+    final pinned = client.isPinned(id, m), muted = client.isMuted(id, m);
+    PopupMenuItem<VoidCallback> item(IconData icon, String text, VoidCallback run, [Color? color]) => PopupMenuItem(
+        value: run,
+        child: ListTile(leading: Icon(icon, color: color), title: Text(text, style: TextStyle(color: color))));
+    return PopupMenuButton<VoidCallback>(
+      tooltip: 'More',
+      onSelected: (run) => run(),
+      itemBuilder: (_) => [
+        item(Icons.edit_outlined, 'Rename', () => renameChatDialog(context, client, m, id)),
+        item(pinned ? Icons.push_pin : Icons.push_pin_outlined, pinned ? 'Unpin' : 'Pin',
+            () => client.setPinned(id, !pinned, m)),
+        item(muted ? Icons.notifications_outlined : Icons.notifications_off_outlined, muted ? 'Unmute' : 'Mute',
+            () => client.setMuted(id, !muted, m)),
+        if (_chat) item(Icons.terminal, 'Open terminal', () => _setChat(false, visit: true)),
+        // The list is behind it: closing the chat there goes back to it ([_onClientUpdate]).
+        item(
+            Icons.close,
+            'Close chat',
+            () => closeWithUndo(context, client, 'Chat closed', ['$m/$id'], () => client.closePane(id, m),
+                above: widget.embedded ? _messageBar : null),
+            error),
+      ],
+    );
+  }
+
   AgentModel? _currentAgent() {
     final snapshot = widget.client.snapshot;
     if (snapshot == null) return null;
@@ -2339,6 +2392,13 @@ class _TerminalScreenState extends State<TerminalScreen> {
     // between chat and terminal, terminal view opens straight onto the control keys.
     final keyBar = chatSwitchInBar ? !chat : (client.keyBar && !chat);
 
+    final assistant = client.assistant;
+    // A chat just started, until its agent is there: its terminal may be asking something first.
+    final starting = assistant &&
+        _ended == null &&
+        client.isStarting(client.machine, client.selectedPaneId ?? '') &&
+        _visiting != '${client.machine}/${client.selectedPaneId}';
+
     final title = workspace == null ? 'workspace' : snapshot?.titleOf(workspace) ?? workspace.displayName;
 
     return PopScope(
@@ -2346,7 +2406,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
         key: _scaffold,
         // Only the header and Alt+B open it: an edge swipe would fight the terminal's own gestures.
         drawerEnableOpenDragGesture: false,
-        drawer: WorkspacesDrawer(
+        drawer: assistant ? null : WorkspacesDrawer(
           client: widget.client,
           open: () => _scaffold.currentState?.closeDrawer(),
         ),
@@ -2361,17 +2421,27 @@ class _TerminalScreenState extends State<TerminalScreen> {
         // A step above the terminal's surface, so the current tab stands out joined to the terminal.
         backgroundColor: scheme.surfaceContainerHigh,
         // The workspace's name and git: tapping it opens the workspaces panel.
+        // In assistant mode, the chat's name, which tapping it changes.
         title: Tooltip(
-          message: 'Open workspaces',
+          message: assistant ? 'Rename chat' : 'Open workspaces',
           child: InkWell(
-            onTap: _openWorkspaces,
+            onTap: !assistant
+                ? _openWorkspaces
+                : pane == null
+                    ? null
+                    : () => renameChatDialog(context, client, client.machine, pane.id),
             borderRadius: BorderRadius.circular(8),
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (workspace != null) ...[
+                  if (assistant) ...[
+                    if (currentAgent != null) ...[
+                      AgentIcon(name: currentAgent.name, size: 28),
+                      const SizedBox(width: 10),
+                    ],
+                  ] else if (workspace != null) ...[
                     ProjectIcon(
                       name: workspace.git?.name ?? title,
                       icon: workspace.icon,
@@ -2385,13 +2455,13 @@ class _TerminalScreenState extends State<TerminalScreen> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          title,
+                          assistant ? (pane == null ? 'New chat' : client.chatTitle(client.machine, pane.id)) : title,
                           style: Theme.of(context).textTheme.titleMedium,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
                         // Its repo, branch and ↑↓, as the drawer shows under it.
-                        if (workspace != null)
+                        if (workspace != null && !assistant)
                           if (gitTail(workspace, false, scheme) case final git?)
                             DefaultTextStyle.merge(style: Theme.of(context).textTheme.bodySmall, child: git),
                       ],
@@ -2403,6 +2473,12 @@ class _TerminalScreenState extends State<TerminalScreen> {
           ),
         ),
         actions: [
+          if (assistant && !chat && chatSwitchInBar)
+            TextButton.icon(
+              onPressed: () => _setChat(true),
+              icon: const Icon(Icons.forum_outlined),
+              label: const Text('Back to chat'),
+            ),
           if (!chatSwitchInBar && pane != null && client.canChat(client.machine, pane.id) && (!chat || client.chatTerminalButton))
             IconButton(
               icon: Icon(chat ? Icons.terminal : Icons.forum_outlined),
@@ -2411,7 +2487,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
             ),
           // What the space's checkout changed, its changed file count on a chip; a space outside git has
           // nothing to show.
-          if (workspace?.git case final git?)
+          if (workspace?.git case final git? when !assistant)
             if (git.changed == 0)
               IconButton(
                 icon: const Icon(Icons.difference_outlined),
@@ -2454,7 +2530,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                 ),
               ),
           // The agent's usage from herdr-usage on its machine; hidden when none is recorded.
-          if (currentAgent != null && currentUsage != null)
+          if (currentAgent != null && currentUsage != null && (!assistant || chat))
             Builder(
               builder: (context) {
                 // Grey while the reading is old or failed, as the mod dims it.
@@ -2501,12 +2577,18 @@ class _TerminalScreenState extends State<TerminalScreen> {
                 );
               },
             ),
+          if (assistant && pane != null) _chatMenu(pane),
         ],
         // The workspace's tabs: top-rounded tabs, the current one filled with the terminal's background so it
         // joins the terminal below, with its ×, and a + after the last. Each shows its agent's logo, ringed
         // by a spinner while it works and dotted when it's done or needs you. Hold a tab and lift for its
         // menu (or right-click), hold and drag to move it.
-        bottom: PreferredSize(
+        bottom: assistant
+            ? connecting
+                ? const PreferredSize(
+                    preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2))
+                : null
+            : PreferredSize(
           preferredSize: const Size.fromHeight(36),
           // While connecting, a thin progress bar over the strip's top edge, taking no room of its own.
           child: Stack(
@@ -2886,6 +2968,37 @@ class _TerminalScreenState extends State<TerminalScreen> {
                       ],
                     ),
                   ),
+                    if (starting && unavailable == null)
+                      Positioned.fill(
+                        child: ColoredBox(
+                          color: scheme.surface,
+                          child: Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(32),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const CircularProgressIndicator(),
+                                  const SizedBox(height: 24),
+                                  Text('Starting…', style: Theme.of(context).textTheme.titleMedium),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    'If this takes long, the agent may be asking something first, such as whether to '
+                                    'trust the folder.',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(color: scheme.onSurfaceVariant),
+                                  ),
+                                  const SizedBox(height: 16),
+                                  TextButton(
+                                    onPressed: () => _setChat(false, visit: true),
+                                    child: const Text('Open terminal'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                     // The conversation covers the terminal, which stays attached under it at its size.
                     if (chat && _feed != null)
                       Positioned.fill(
@@ -2949,7 +3062,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
             // between chat and the terminal's control keys. Otherwise it swaps between the message box
             // and the control keys. The keys end with the keyboard's button, which shows or hides it.
             // A keyboard that is up stays up across the swap.
-            if (!client.hideMessageTerminal && keyBar)
+            // Neither while a chat starts: what's typed could answer what its agent asks.
+            if (!client.hideMessageTerminal && keyBar && !starting)
               Container(
                 key: _messageBar,
                 color: background,
@@ -3012,7 +3126,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                 ),
               ),
             // The chat always has its box: it's the only way to write there.
-            if (chat || (!client.hideMessageTerminal && !keyBar))
+            if (chat || (!client.hideMessageTerminal && !keyBar && !starting))
               Container(
                 // The undo snackbar sits above the message bar, as Gmail's sits above its composer.
                 key: _messageBar,

@@ -14,6 +14,14 @@ enum _Page {
 
   const _Page(this.title, this.about, this.icon);
   final String title, about;
+
+  /// The same in assistant mode, which leaves some settings out.
+  String get aboutChats => switch (this) {
+        list => 'What swiping a chat does',
+        chat => 'Text size and what it shows',
+        message => 'The Enter key',
+        _ => about,
+      };
   final IconData icon;
 }
 
@@ -83,11 +91,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
     List<Widget> page() => switch (_page) {
       null => [
+            // First, and nowhere else: Settings is in the same place in both.
+            const ListTile(
+              leading: Icon(Icons.switch_account_outlined),
+              title: Text('Mode'),
+              subtitle: Text('Assistant: only your chats, on one computer. Coder: every machine, space and terminal.'),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: SegmentedButton<bool>(
+                segments: const [
+                  ButtonSegment(value: true, label: Text('Assistant'), icon: Icon(Icons.forum_outlined)),
+                  ButtonSegment(value: false, label: Text('Coder'), icon: Icon(Icons.terminal)),
+                ],
+                selected: {client.assistant},
+                onSelectionChanged: (s) {
+                  client.setAssistant(s.first);
+                  // The first time there's something to set up, on the home screen.
+                  if (s.first && client.assistantSetup(client.assistantMachine) == null) {
+                    widget.onClose != null ? widget.onClose!() : Navigator.maybePop(context);
+                  }
+                },
+              ),
+            ),
+            const Divider(),
             for (final p in _Page.values)
+              if (!client.assistant || p != _Page.terminal)
               ListTile(
                 leading: Icon(p.icon),
-                title: Text(p.title),
-                subtitle: Text(p.about),
+                title: Text(client.assistant && p == _Page.list ? 'Chat list' : p.title),
+                subtitle: Text(client.assistant ? p.aboutChats : p.about),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => setState(() => _page = p),
               ),
@@ -235,13 +268,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
           ],
       _Page.chat => [
-            const ListTile(
+            if (!client.assistant) const ListTile(
               leading: Icon(Icons.forum_outlined),
               title: Text('Default view'),
               subtitle: Text('What Claude, Antigravity and OpenCode agents open in. The button in the top bar switches just one. '
                   'Other agents always open in their terminal.'),
             ),
-            Padding(
+            if (!client.assistant) Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
               child: SegmentedButton<bool>(
                 segments: const [
@@ -287,7 +320,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               value: client.chatOptions.rail,
               onChanged: (v) => client.setChatOptions(rail: v),
             ),
-            SwitchListTile(
+            if (!client.assistant) SwitchListTile(
               secondary: const Icon(Icons.terminal),
               title: const Text('Terminal button'),
               subtitle: const Text('Show it beside the message box. When the agent needs you, Answer still opens the terminal.'),
@@ -390,7 +423,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
           ],
       _Page.message => [
-            SwitchListTile(
+            if (!client.assistant) SwitchListTile(
               secondary: const Icon(Icons.chat_bubble_outline),
               title: const Text('Hide message bar'),
               subtitle: const Text('Hide the message box and control keys under the terminal. The chat keeps its message box.'),

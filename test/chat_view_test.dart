@@ -563,6 +563,8 @@ void main() {
   });
 
   testWidgets('Back leaves a settings page for the menu', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(800, 1000)); // tall enough for the whole menu
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(MaterialApp(home: SettingsScreen(client: HerdrClientService())));
     for (final page in ['Appearance', 'Notifications', 'Agent list', 'Chat', 'Terminal', 'Message bar']) {
       await tester.tap(find.text(page));

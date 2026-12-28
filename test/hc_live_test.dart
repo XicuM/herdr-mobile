@@ -156,6 +156,39 @@ void main() {
     }
   }, skip: !local || Platform.environment['HC_BLOCKED_TEST'] != '1');
 
+  test('Assistant mode starts a chat in its folder, in a space of its own', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    SharedPreferences.setMockInitialValues({});
+    final dir = await Directory.systemTemp.createTemp('herdr-assistant');
+    final link = await HcLink.local();
+    final client = HerdrClientService()..setMachines(['local'], [], ['local']);
+    await client.connectForTesting('local', link);
+    try {
+      final folder = await client.assistantFolder('local', '${dir.path}/chats');
+      expect(folder?.folder, '${dir.path}/chats');
+      client
+        ..setAssistantSetup('local', (space: folder!.space, folder: folder.folder, agent: 'claude'))
+        ..setAssistant(true);
+      // Not an agent, which would cost: what runs doesn't matter here.
+      expect(await client.newChat({'key': 'sleep', 'name': 'Sleep', 'run': ['sleep', '30']}), isTrue);
+      final pane = client.selectedPaneId!;
+      for (var i = 0; i < 50 && !client.inAssistant('local', pane); i++) {
+        await Future.delayed(const Duration(milliseconds: 100));
+      }
+      expect(client.inAssistant('local', pane), isTrue);
+      expect(client.cwdOf('local', pane), folder.folder);
+      expect(client.snapshotOf('local')!.workspaces.singleWhere((w) => w.id == folder.space).displayName, 'chats');
+      await client.renameChat('local', pane, 'Named');
+      expect(client.chatTitle('local', pane), 'Named');
+    } finally {
+      if (client.selectedPaneId case final pane? when client.inAssistant('local', pane)) {
+        await link.call('terminal.kill', {'terminal': pane}).catchError((_) => null);
+      }
+      client.dispose();
+      await dir.delete(recursive: true);
+    }
+  }, skip: !local);
+
   // Only with HC_MODEL_TEST=1: it runs a Claude Code of its own and has it answer once. Run it after Claude
   // Code updates, since what it asks is read off its screen. It answers no, so no default changes.
   test('What Claude Code asks about a switch is read and answered', () async {

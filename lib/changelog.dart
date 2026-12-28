@@ -5,6 +5,7 @@ const changelog = <(String, List<String>)>[
   (
     '2.7.0',
     [
+      'Assistant mode: only your chats, on one computer, with no machines, spaces, tabs or git. Turn it on in Settings, and back whenever you like: your agents keep running.',
       'Codex agents open as a chat too.',
       'When an agent asks you a question, answer it in the chat instead of in its terminal.',
       'Agents can send files to your phone: turn it on when the app offers it, or on the page of a machine, then ask for one. Open, install or share it from the chat.',

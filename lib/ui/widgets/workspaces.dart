@@ -727,6 +727,14 @@ Future<bool> _showUndoSnackBar(
   return completer.future;
 }
 
+/// Asks for the name of the chat in [paneId] on [m] and gives it; empty goes back to the agent's summary.
+Future<void> renameChatDialog(BuildContext context, HerdrClientService client, String m, String paneId) async {
+  final summary = client.snapshotOf(m)?.panes.where((p) => p.id == paneId).firstOrNull?.terminalTitle ?? '';
+  final name = await prompt(context, 'Rename chat', 'Name',
+      initial: client.chatName(m, paneId), hint: summary.isEmpty ? null : summary);
+  if (name != null) await client.renameChat(m, paneId, name.trim());
+}
+
 /// Hides what [keys] name (`machine/id` of panes, tabs or workspaces) at once and runs [close] once the
 /// snackbar saying [message] goes without Undo, or another replaces it. [above] is the bar it sits over,
 /// when the screen has one.
