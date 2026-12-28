@@ -47,7 +47,7 @@ class _Fake extends HcLink {
   bool retired = false;
   int checks = 0;
   @override
-  Future<void> check() async => checks++;
+  Future<void> check({Duration timeout = Duration.zero}) async => checks++;
   late void Function(Map) say;
 
   @override

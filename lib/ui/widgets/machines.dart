@@ -241,8 +241,18 @@ class _MachineDialog extends StatefulWidget {
 
 class _MachineDialogState extends State<_MachineDialog> {
   HerdrClientService get client => widget.client;
-  String? get m => widget.machine;
-  late final bool reached = m != null && HerdrClientService.parentOf(m!) != null;
+  /// The saved machine it shows: the one it was opened for, or the new one once added, while it connects.
+  String? get m => widget.machine ?? added;
+  String? added;
+  var _closed = false;
+
+  /// Once: gone meanwhile and closed by a button, a second pop would take the screen under it too.
+  void _close() {
+    if (_closed || !mounted) return;
+    _closed = true;
+    Navigator.pop(context);
+  }
+  late final bool reached = widget.machine != null && HerdrClientService.parentOf(m!) != null;
 
   /// Where a new one is dialed from: null for this phone, else a connected machine.
   String? via;
@@ -251,6 +261,7 @@ class _MachineDialogState extends State<_MachineDialog> {
   late final TextEditingController name =
       TextEditingController(text: m == null || client.nameOf(m!) == m ? '' : client.nameOf(m!));
   var busy = false;
+  String? targetError;
 
   @override
   void initState() {
@@ -281,22 +292,25 @@ class _MachineDialogState extends State<_MachineDialog> {
     final to = target.text.trim().replaceFirst(RegExp(r'^ssh://'), '');
     // Through another machine's herdr-core: it adds it, or adds it again under its new target.
     if (reached || via != null) {
-      if (to.isEmpty) return;
+      if (to.isEmpty) return setState(() => targetError = 'Give its SSH target');
       setState(() => busy = true);
       final done = reached
           ? await client.editSshMachine(m!, to, name.text.trim())
           : await client.addSshMachine(via!, to, name.text.trim());
       if (!mounted) return;
-      if (done) return Navigator.pop(context);
+      if (done) return _close();
       return setState(() => busy = false);
     }
     if (!(Platform.isLinux && to == 'local') && !RegExp(r'^[^@\s/]+@[^@\s/]+$').hasMatch(to)) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Give the SSH target as user@host, or user@host:port')));
-      return;
+      return setState(() => targetError = 'Give it as user@host, or user@host:port');
     }
-    Navigator.pop(context);
-    m == null ? client.configure(to, name: name.text.trim()) : client.updateMachine(m!, to: to, name: name.text.trim());
+    if (m == null) {
+      // Stays to show how connecting goes, with the login command at hand; it closes once connected.
+      setState(() => added = to);
+      return client.configure(to, name: name.text.trim());
+    }
+    _close();
+    client.updateMachine(m!, to: to, name: name.text.trim());
   }
 
   /// Asks first, then removes it: from herdr-core on its parent when that reaches it, else from this phone.
@@ -320,8 +334,9 @@ class _MachineDialogState extends State<_MachineDialog> {
       ),
     );
     if (ok != true || !mounted) return;
-    Navigator.pop(context);
-    parent != null ? client.removeSshMachine(m!) : client.removeMachine(m!);
+    final gone = m!;
+    _close();
+    parent != null ? client.removeSshMachine(gone) : client.removeMachine(gone);
   }
 
   @override
@@ -331,12 +346,13 @@ class _MachineDialogState extends State<_MachineDialog> {
           final theme = Theme.of(context);
           final m = this.m;
           // Gone meanwhile (e.g. its parent was removed): nothing left to edit.
-          if (m != null && !client.machines.contains(m)) {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) Navigator.pop(context);
-            });
-            return const SizedBox.shrink();
+          final gone = m != null && !client.machines.contains(m);
+          // Not from under a question it asks, or while it closes already: that would pop something else.
+          if ((gone || (added != null && client.isConnected(m!) && client.errorOf(m) == null)) &&
+              (ModalRoute.of(context)?.isCurrent ?? true)) {
+            WidgetsBinding.instance.addPostFrameCallback((_) => _close());
           }
+          if (gone) return const SizedBox.shrink();
           final parent = m == null ? via : HerdrClientService.parentOf(m);
           final bridges = [
             for (final x in client.machines)
@@ -379,6 +395,15 @@ class _MachineDialogState extends State<_MachineDialog> {
                         ),
                       ],
                     ),
+                    if (!client.isHidden(m)) ...[
+                      const SizedBox(height: 8),
+                      FilledButton.tonal(onPressed: () => client.redial(m), child: const Text('Retry')),
+                    ],
+                    const SizedBox(height: 16),
+                  ] else if (added != null) ...[
+                    Text(machineStatus(client, m)),
+                    const SizedBox(height: 8),
+                    const LinearProgressIndicator(),
                     const SizedBox(height: 16),
                   ],
                 if (m != null)
@@ -404,10 +429,11 @@ class _MachineDialogState extends State<_MachineDialog> {
                   enabled: !busy,
                   keyboardType: TextInputType.url,
                   autocorrect: false,
-                  onChanged: (_) => setState(() {}),
+                  onChanged: (_) => setState(() => targetError = null),
                   decoration: InputDecoration(
                     labelText: 'SSH target',
                     hintText: 'user@host',
+                    errorText: targetError,
                     helperText: parent != null
                         ? 'As ${client.nameOf(parent)} reaches it, with its own keys'
                         : 'user@host, :port if not 22${Platform.isLinux ? '; "local" is this computer' : ''}',
@@ -429,12 +455,19 @@ class _MachineDialogState extends State<_MachineDialog> {
                 // Dialed from this phone, it needs this key in its ~/.ssh/authorized_keys (unless Tailscale SSH).
                 if (parent == null && m != 'local' && target.text.trim() != 'local') ...[
                   const SizedBox(height: 8),
-                  TextButton.icon(
-                    icon: const Icon(Icons.copy),
-                    label: const Text('Copy login command'),
-                    onPressed: () =>
-                        _copy("mkdir -p ~/.ssh && echo '${client.publicKey}' >> ~/.ssh/authorized_keys"),
-                  ),
+                  Wrap(children: [
+                    TextButton.icon(
+                      icon: const Icon(Icons.copy),
+                      label: const Text('Copy login command'),
+                      onPressed: () => _copy(client.loginCommand),
+                    ),
+                    if (Platform.isAndroid)
+                      TextButton.icon(
+                        icon: const Icon(Icons.share_outlined),
+                        label: const Text('Send it there'),
+                        onPressed: () => client.shareText(client.loginCommand),
+                      ),
+                  ]),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     child: Text(
@@ -474,7 +507,7 @@ class _MachineDialogState extends State<_MachineDialog> {
                       child: const Text('Remove'),
                     ),
                   const Spacer(),
-                  TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+                  TextButton(onPressed: _close, child: Text(added == null ? 'Cancel' : 'Close')),
                   TextButton(onPressed: busy ? null : _save, child: Text(m == null ? 'Add' : 'Save')),
                 ],
               ),

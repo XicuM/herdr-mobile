@@ -46,8 +46,8 @@ class StatusDot extends StatelessWidget {
       height: size,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: s == AgentStatus.unknown ? null : s.color,
-        border: Border.all(color: s.color, width: 1.5),
+        color: s == AgentStatus.unknown ? null : s.on(context),
+        border: Border.all(color: s.on(context), width: 1.5),
       ),
     );
   }

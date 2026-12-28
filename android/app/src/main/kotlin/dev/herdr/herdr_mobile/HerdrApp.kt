@@ -107,6 +107,7 @@ class HerdrApp : Application() {
                     call.argument<String>("path")!!, call.argument<String>("mime")!!, result)
                 "shareFile" -> return@setMethodCallHandler shareFile(
                     call.argument<String>("path")!!, call.argument<String>("mime")!!, result)
+                "shareText" -> return@setMethodCallHandler shareText(call.argument<String>("text")!!, result)
                 "openUrl" -> return@setMethodCallHandler openUrl(
                     call.argument<String>("url")!!, result)
                 "cancel" -> nm.cancel(call.argument<String>("key").hashCode())
@@ -259,6 +260,14 @@ class HerdrApp : Application() {
         } catch (e: ActivityNotFoundException) {
             result.error("share", "No app on this phone accepts $mime", null)
         }
+    }
+
+    /** Shares [text] with another app via the system share sheet. */
+    private fun shareText(text: String, result: MethodChannel.Result) {
+        val activity = activity ?: return result.error("share", "The app isn't on screen", null)
+        val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+        activity.startActivity(Intent.createChooser(intent, null))
+        result.success(null)
     }
 
     /** Opens [url] in the system browser. */

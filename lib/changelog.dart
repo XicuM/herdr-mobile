@@ -28,6 +28,11 @@ const changelog = <(String, List<String>)>[
       'Worktrees are made and removed on the right computer, whichever is on screen.',
       'Showing a project\'s changes no longer gets in the way of an agent\'s commit.',
       'Changing the SSH target of a computer reached through another no longer loses it when the new one doesn\'t answer.',
+      'Agents on a computer that can\'t be reached are dimmed and marked offline, and a connection that died is noticed within a minute.',
+      'Adding a computer shows how connecting goes, with Retry, and can send the login command to it.',
+      'The terminal\'s colours can be read in the light theme.',
+      'Turning down the notification permission no longer makes the app ask again and again.',
+      'Removing a computer from the search results no longer leaves an empty screen.',
     ]
   ),
   (

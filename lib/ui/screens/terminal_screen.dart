@@ -40,6 +40,66 @@ class TerminalScreen extends StatefulWidget {
   final VoidCallback? onOpenMachines;
   final VoidCallback? onOpenSearch;
 
+  static const _dark = TerminalThemes.defaultTheme;
+
+  /// xterm's colours for a light surface, where its own yellow, white and bright ones can't be read: the same
+  /// hues, darker.
+  static const _light = TerminalTheme(
+    cursor: Color(0xAA5F6368),
+    selection: Color(0x663B8EEA),
+    foreground: Color(0xFF1E1E1E),
+    background: Color(0xFFFFFFFF),
+    black: Color(0xFF000000),
+    red: Color(0xFFB3261E),
+    green: Color(0xFF0B6B2E),
+    yellow: Color(0xFF7A5900),
+    blue: Color(0xFF0451A5),
+    magenta: Color(0xFF9A259A),
+    cyan: Color(0xFF00687A),
+    white: Color(0xFF5F6368),
+    brightBlack: Color(0xFF666666),
+    brightRed: Color(0xFFC62828),
+    brightGreen: Color(0xFF1B7A3D),
+    brightYellow: Color(0xFF856200),
+    brightBlue: Color(0xFF1A66C2),
+    brightMagenta: Color(0xFFAD35AD),
+    brightCyan: Color(0xFF00758A),
+    brightWhite: Color(0xFF45494D),
+    searchHitBackground: Color(0xFFFFFF2B),
+    searchHitBackgroundCurrent: Color(0xFF31FF26),
+    searchHitForeground: Color(0xFF000000),
+  );
+
+  /// The terminal's colours on the app's surface.
+  static TerminalTheme terminalTheme(ColorScheme scheme) {
+    final base = scheme.brightness == Brightness.dark ? _dark : _light;
+    return TerminalTheme(
+      cursor: base.cursor,
+      selection: base.selection,
+      foreground: scheme.onSurface,
+      background: scheme.surface,
+      black: base.black,
+      white: base.white,
+      red: base.red,
+      green: base.green,
+      yellow: base.yellow,
+      blue: base.blue,
+      magenta: base.magenta,
+      cyan: base.cyan,
+      brightBlack: base.brightBlack,
+      brightRed: base.brightRed,
+      brightGreen: base.brightGreen,
+      brightYellow: base.brightYellow,
+      brightBlue: base.brightBlue,
+      brightMagenta: base.brightMagenta,
+      brightCyan: base.brightCyan,
+      brightWhite: base.brightWhite,
+      searchHitBackground: base.searchHitBackground,
+      searchHitBackgroundCurrent: base.searchHitBackgroundCurrent,
+      searchHitForeground: base.searchHitForeground,
+    );
+  }
+
   const TerminalScreen({
     super.key,
     required this.client,
@@ -145,8 +205,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
   // The terminal's true background: the colour most of the screen's edges are painted, since full-screen agents
   // paint their own over the default. The message bar and the current tab take it, joining the terminal.
   // Null while it's the default: the scheme's surface, like the rest of the app.
-  static const _defaultTheme = TerminalThemes.defaultTheme;
-  static final _palette = PaletteBuilder(_defaultTheme).build();
+  static final _palette = PaletteBuilder(TerminalScreen._dark).build(),
+      _lightPalette = PaletteBuilder(TerminalScreen._light).build();
   Color? _background;
   TerminalTheme? _termTheme;
   TerminalStyle? _termStyle;
@@ -1419,7 +1479,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     final background = switch (top & CellColor.typeMask) {
       CellColor.normal => null,
       CellColor.rgb => Color(top & CellColor.valueMask | 0xFF000000),
-      _ => _palette[top & CellColor.valueMask],
+      _ => (Theme.of(context).brightness == Brightness.dark ? _palette : _lightPalette)[top & CellColor.valueMask],
     };
     if (background != _background) setState(() => _background = background);
   }
@@ -2870,31 +2930,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                       theme: _termTheme = _termTheme?.foreground == scheme.onSurface &&
                                               _termTheme?.background == scheme.surface
                                           ? _termTheme!
-                                          : TerminalTheme(
-                                              cursor: _defaultTheme.cursor,
-                                              selection: _defaultTheme.selection,
-                                              foreground: scheme.onSurface,
-                                              background: scheme.surface,
-                                              black: _defaultTheme.black,
-                                              white: _defaultTheme.white,
-                                              red: _defaultTheme.red,
-                                              green: _defaultTheme.green,
-                                              yellow: _defaultTheme.yellow,
-                                              blue: _defaultTheme.blue,
-                                              magenta: _defaultTheme.magenta,
-                                              cyan: _defaultTheme.cyan,
-                                              brightBlack: _defaultTheme.brightBlack,
-                                              brightRed: _defaultTheme.brightRed,
-                                              brightGreen: _defaultTheme.brightGreen,
-                                              brightYellow: _defaultTheme.brightYellow,
-                                              brightBlue: _defaultTheme.brightBlue,
-                                              brightMagenta: _defaultTheme.brightMagenta,
-                                              brightCyan: _defaultTheme.brightCyan,
-                                              brightWhite: _defaultTheme.brightWhite,
-                                              searchHitBackground: _defaultTheme.searchHitBackground,
-                                              searchHitBackgroundCurrent: _defaultTheme.searchHitBackgroundCurrent,
-                                              searchHitForeground: _defaultTheme.searchHitForeground,
-                                            ),
+                                          : TerminalScreen.terminalTheme(scheme),
                                       textStyle: _termStyle = _termStyle?.fontSize == client.fontSize
                                           ? _termStyle!
                                           : TerminalStyle(

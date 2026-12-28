@@ -135,17 +135,22 @@ class HcLink {
       if (pinging) return;
       pinging = true;
       try {
-        await _ssh!.ping();
-      } catch (_) {
-        // The connection's end is heard from ssh.done.
+        await check();
       } finally {
         pinging = false;
       }
     });
   }
 
-  /// Asks whether the connection still stands, and lets go of it if not. A full link's own pings do.
-  Future<void> check() async {}
+  /// Asks whether the connection still stands, and lets go of it when there's no answer in [timeout]: a computer
+  /// that lost its power, or a network that's gone, says nothing, and TCP takes many minutes to give up.
+  Future<void> check({Duration timeout = const Duration(seconds: 30)}) async {
+    try {
+      await _ssh?.ping().timeout(timeout);
+    } catch (_) {
+      dispose();
+    }
+  }
 
   /// Whether this is a [QuietLink].
   bool get quiet => false;
@@ -487,13 +492,9 @@ class QuietLink extends HcLink {
   }
 
   @override
-  Future<void> check() async {
-    try {
-      await _ssh?.ping().timeout(const Duration(seconds: 30));
-      _heard();
-    } catch (_) {
-      dispose();
-    }
+  Future<void> check({Duration timeout = const Duration(seconds: 30)}) async {
+    await super.check(timeout: timeout);
+    _heard();
   }
 
   @override

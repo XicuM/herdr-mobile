@@ -623,7 +623,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
         final home = client.assistantMachine;
         // Where assistant mode has yet to be set up, the list is the way to.
         final settingUp = assistant && client.assistantSetup(home) == null;
-        final on = machines.where((m) => !client.isOff(m) && (!assistant || m == home)).toList();
+        final on = machines.where((m) => !client.isHidden(m) && (!assistant || m == home)).toList();
         final connected = on.where(client.isConnected).toList();
         final tree = client.agentTree();
         final rows = [for (final n in tree) n.row];
@@ -886,8 +886,18 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                                 // The line above says why.
                                 ? _empty(context, Icons.cloud_off, "Can't reach ${client.nameOf(home)}", '',
                                     FilledButton.tonal(onPressed: _openMachines, child: const Text('Computer')))
-                                : _empty(context, Icons.cloud_off, "Can't reach your machines", errors.join('\n'),
-                                    FilledButton.tonal(onPressed: _openMachines, child: const Text('Machines'))),
+                                : _empty(
+                                    context,
+                                    Icons.cloud_off,
+                                    "Can't reach your machines",
+                                    errors.join('\n'),
+                                    Wrap(spacing: 8, children: [
+                                      FilledButton(
+                                        onPressed: () => on.where((m) => !client.isConnected(m)).forEach(client.redial),
+                                        child: const Text('Retry'),
+                                      ),
+                                      FilledButton.tonal(onPressed: _openMachines, child: const Text('Machines')),
+                                    ])),
                           }
                         : rows.isEmpty
                             ? _empty(
@@ -1108,6 +1118,8 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     final muted = client.isMuted(agent.paneId, machine);
     final at = client.changedAt(agent.paneId, machine);
     final key = (machine, agent.paneId);
+    final offline = !client.isConnected(machine);
+    final mark = _mark(context, machine, agent.status);
     final selected = _selected.contains(key);
     // As a chat: where it is in the name's place, and the summary its terminal shows as the last message.
     // In assistant mode they're all in one place: the chat's name, and how it is until there's a summary to add.
@@ -1180,7 +1192,9 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
       rightAction: swipe(client.swipeLeft),
       child: GestureDetector(
         onSecondaryTapUp: (d) => _agentMenu(d, machine, agent),
-        child: depth > 0
+        child: Opacity(
+          opacity: offline ? 0.6 : 1,
+          child: depth > 0
             ? ListTile(
                 dense: true,
                 selected: current,
@@ -1213,7 +1227,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                       Text(AgentsHomeScreen.ago(at), style: theme.textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant)),
                     ],
                     const SizedBox(width: 8),
-                    StatusGlyph(agent.status),
+                    mark,
                   ],
                 ),
                 onTap: () {
@@ -1311,10 +1325,10 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                     const SizedBox(width: 4),
                     Text('Draft',
                         style: theme.textTheme.labelMedium
-                            ?.copyWith(color: AgentStatus.draftColor, fontWeight: FontWeight.w600)),
+                            ?.copyWith(color: AgentStatus.readable(context, AgentStatus.draftColor), fontWeight: FontWeight.w600)),
                   ],
                   const SizedBox(width: 8),
-                  StatusGlyph(agent.status),
+                  mark,
                 ],
               ),
             ),
@@ -1329,9 +1343,15 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
         },
         onLongPress: () => _toggle(key),
         ),
+        ),
       ),
     );
   }
+
+  /// How an agent on [machine] is. Out of reach, that isn't known: its row, with what the phone had, is dimmed.
+  Widget _mark(BuildContext context, String machine, String? status) => client.isConnected(machine)
+      ? StatusGlyph(status)
+      : Icon(Icons.cloud_off, size: 16, color: Theme.of(context).colorScheme.outline, semanticLabel: 'Offline');
 
   /// The row between an agent and its [helpers], at their [depth]: how many, and a tap folds them away or
   /// back. Folded, it carries the most urgent one's status mark, so a helper that needs you still shows.
@@ -1356,7 +1376,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
               child: Text('${helpers.length} ${helpers.length == 1 ? 'helper' : 'helpers'}',
                   style: Theme.of(context).textTheme.labelLarge?.copyWith(color: scheme.onSurfaceVariant)),
             ),
-            if (folded) StatusGlyph(urgent),
+            if (folded) _mark(context, helpers.first.row.$1, urgent),
           ],
         ),
       ),

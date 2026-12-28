@@ -261,6 +261,9 @@ class HerdrClientService extends ChangeNotifier {
           if (!_off.contains(m) && (parentOf(m) == null || !_off.contains(parentOf(m)!)) && !isConnected(m) &&
               _conns[m]?.dialing != true) {
             _close(m);
+          } else if (_conns[m]?.link case final link? when parentOf(m) == null) {
+            // It may have died while nothing looked: say so soon, rather than show it as live.
+            link.check(timeout: const Duration(seconds: 10)).ignore();
           }
         }
         discoverMachines();
@@ -536,6 +539,20 @@ class HerdrClientService extends ChangeNotifier {
   /// The link to approve this phone in Tailscale while [m]'s Tailscale SSH holds the login for it, else null.
   String? approvalOf(String m) => _conns[m]?.approve;
 
+  /// What to run on a computer, once, so it lets this phone log in. The key goes on a line of its own even when
+  /// the file doesn't end in one, and sshd ignores a file others can write.
+  String get loginCommand => "mkdir -p ~/.ssh && chmod 700 ~/.ssh && printf '\\n%s\\n' '$publicKey' >> "
+      '~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys';
+
+  /// Hands [text] to another app, through Android's share sheet.
+  Future<void> shareText(String text) async {
+    try {
+      await _android.invokeMethod('shareText', {'text': text});
+    } catch (e) {
+      onError?.call('Could not share it: ${e is PlatformException ? e.message : e}');
+    }
+  }
+
   /// The line for a machine's `~/.ssh/authorized_keys` that lets this phone in.
   String get publicKey => (_key ??= _loadKey()).publicLine;
 
@@ -568,6 +585,9 @@ class HerdrClientService extends ChangeNotifier {
 
   /// Disconnected by the user (as opposed to connecting, or connected).
   bool isOff(String m) => _off.contains(m);
+
+  /// Whether [m] shows nothing for being off, or reached only through one that is.
+  bool isHidden(String m) => _off.contains(m) || _off.contains(parentOf(m));
   SessionSnapshot? snapshotOf(String m) => _conns[m]?.snapshot;
 
   /// Saved machines: bridges as `host:port`, each followed by the machines it reaches over SSH.
@@ -1944,12 +1964,12 @@ mkdir -p "$d" && cd "$d" && pwd''',
     _later = Timer(wait, () => _retryWaiting(tries: 1));
   }
 
-  /// The phone has a network it didn't: whatever waits to be dialed is dialed now, and a quiet link, which
-  /// could take minutes to notice, is asked whether it's still there.
+  /// The phone has a network it didn't: whatever waits to be dialed is dialed now, and a link, which could
+  /// take minutes to notice, is asked whether it's still there.
   @visibleForTesting
   void networkBack() {
     for (final m in _machines) {
-      if (_conns[m]?.link case final link? when parentOf(m) == null && link.quiet) link.check().ignore();
+      if (_conns[m]?.link case final link? when parentOf(m) == null) link.check().ignore();
     }
     _retryWaiting(tries: 3);
   }
@@ -3005,7 +3025,7 @@ done''';
   List<({(String, SessionSnapshot, AgentModel, PaneModel?) row, int depth, String section})> agentTree() {
     final rows = <(String, SessionSnapshot, AgentModel, PaneModel?)>[];
     for (final m in _machines) {
-      if (_off.contains(m)) continue;
+      if (isHidden(m)) continue;
       final s = snapshotOf(m);
       if (s == null) continue;
       final pane = {for (final p in s.panes) p.id: p};

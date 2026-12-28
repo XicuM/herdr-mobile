@@ -46,8 +46,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
   }
 
   void _copyLogin() {
-    Clipboard.setData(
-        ClipboardData(text: "mkdir -p ~/.ssh && echo '${client.publicKey}' >> ~/.ssh/authorized_keys"));
+    Clipboard.setData(ClipboardData(text: client.loginCommand));
     if (!client.systemShowsCopies) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Copied')));
     }
@@ -193,8 +192,15 @@ class _AssistantPanelState extends State<AssistantPanel> {
                 style: theme.textTheme.bodyMedium),
             Align(
               alignment: AlignmentDirectional.centerStart,
-              child: TextButton.icon(
-                  onPressed: _copyLogin, icon: const Icon(Icons.copy), label: const Text('Copy login command')),
+              child: Wrap(children: [
+                TextButton.icon(
+                    onPressed: _copyLogin, icon: const Icon(Icons.copy), label: const Text('Copy login command')),
+                if (Platform.isAndroid)
+                  TextButton.icon(
+                      onPressed: () => client.shareText(client.loginCommand),
+                      icon: const Icon(Icons.share_outlined),
+                      label: const Text('Send it there')),
+              ]),
             ),
             const SizedBox(height: 8),
             Row(

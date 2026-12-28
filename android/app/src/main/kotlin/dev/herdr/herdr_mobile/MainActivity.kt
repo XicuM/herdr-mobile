@@ -53,10 +53,9 @@ class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (app.askPending || (android.os.Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)) {
-            app.askPermissions()
-        }
+        // Only what Dart asked for with no activity up. Asking whenever it isn't granted would never end: once
+        // Android refuses by itself, its answer resumes this again.
+        if (app.askPending) app.askPermissions()
     }
 
     override fun onDestroy() {

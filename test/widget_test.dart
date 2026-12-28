@@ -1499,7 +1499,9 @@ void main() {
     testWidgets("An agent's helpers fold away under a row that counts them, and back", (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
       const root = 'me@laptop';
-      final client = HerdrClientService()..setMachines([root], []);
+      final client = HerdrClientService()
+        ..setMachines([root], [])
+        ..setConnectedForTesting(root, true);
       Map term(String address, String state, String title, {String? parent}) => {
             'address': address,
             'state': 'live',
@@ -1719,7 +1721,8 @@ void main() {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
       final client = HerdrClientService()
         ..setMachines(['10.0.0.1:7788'], [])
-        ..configure('10.0.0.1:7788', connect: false);
+        ..configure('10.0.0.1:7788', connect: false)
+        ..setConnectedForTesting('10.0.0.1:7788', true);
 
       SessionSnapshot snap(int? seq, String status) => SessionSnapshot.fromJson({
             'workspaces': [
@@ -1786,7 +1789,8 @@ void main() {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
       final client = HerdrClientService()
         ..setMachines(['10.0.0.1:7788'], [])
-        ..configure('10.0.0.1:7788', connect: false);
+        ..configure('10.0.0.1:7788', connect: false)
+        ..setConnectedForTesting('10.0.0.1:7788', true);
 
       final snap = SessionSnapshot.fromJson({
         'workspaces': [
@@ -1882,10 +1886,10 @@ void main() {
       await settle();
       await settle();
 
-      // "Draft" is shown with draftColor beside its status
+      // "Draft" is shown in draftColor, darker on the light theme, beside its status
       expect(find.text('Draft'), findsOneWidget);
       final draftText = tester.widget<Text>(find.text('Draft'));
-      expect(draftText.style?.color, equals(AgentStatus.draftColor));
+      expect(draftText.style?.color, AgentStatus.readable(tester.element(find.text('Draft')), AgentStatus.draftColor));
 
       // Reopen terminal, clear text, and navigate back
       await tester.tap(find.widgetWithText(ListTile, 'agent-task'));

@@ -185,7 +185,8 @@ void main() {
     final c = await client();
     await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: c)));
     await tester.pump();
-    expect(find.byType(CircularProgressIndicator), findsNWidgets(1)); // the working agent's mark
+    expect(find.byIcon(Icons.cloud_off), findsNWidgets(2)); // how they are now isn't known: nothing spins
+    expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(find.text('Fix the build'), findsNWidgets(2));
 
     c.selectPane('t1');
