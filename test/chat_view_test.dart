@@ -1459,6 +1459,51 @@ void main() {
       feed.dispose();
     });
 
+    testWidgets('pictures tile the bubble edge to edge, and tell when one is missing', (tester) async {
+      var text = '';
+      Future<List<Rect>> tiles(int n, {bool missing = false}) async {
+        final names = [for (var i = 1; i <= n; i++) 's$i.png'];
+        text = 'Look ${names.map((f) => '@/f/$f').join(' ')}';
+        final feed = ChatFeed(
+          pid: () => 1,
+          exec: (_) async => (code: 0, out: 'chat s1 1 1 sum reset\n${user('u1', text)}\n', err: '', truncated: false),
+        );
+        await feed.poll();
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+            body: ChatView(
+              feed: feed,
+              status: 'idle',
+              background: const Color(0xFF1E1E2E),
+              onOpenUrl: (_) {},
+              onTerminal: () {},
+              onRetry: (_) {},
+              onSendNow: (_) {},
+              cachedAttachment: (_) => missing ? null : png,
+            ),
+          ),
+        ));
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        expect(find.text('Look'), findsOneWidget);
+        feed.dispose();
+        return [for (final f in names) tester.getRect(find.bySemanticsLabel(f))];
+      }
+
+      const full = 312.0, half = 154.0; // of a 320 bubble, less its border and the gap
+      expect((await tiles(1)).single.width, full);
+      expect([for (final r in await tiles(2)) r.size], [const Size(half, half), const Size(half, half)]);
+      final three = await tiles(3);
+      expect([for (final r in three) r.width], [full, half, half]);
+      expect(three[1].top, three[0].bottom + 4);
+      expect(three[2].topLeft, three[1].topRight + const Offset(4, 0));
+      expect(three[2].right, three[0].right);
+      expect([for (final r in await tiles(4)) r.width], everyElement(half));
+      expect([for (final r in await tiles(2, missing: true)) r.width], [half, half]);
+      expect(find.text('s1.png'), findsOneWidget);
+    });
+
     testWidgets('offline chat bubble renders cached image without calling loadAttachment', (tester) async {
       final pngBytes = Uint8List.fromList(png);
       var loaded = 0;

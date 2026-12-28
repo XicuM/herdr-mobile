@@ -806,66 +806,102 @@ class _Bubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final parsed = extractMessageAttachments(text, extra: attachments);
-    final items = parsed.attachments;
+    final pictures = parsed.attachments.where((a) => a.isImage).toList();
+    final others = parsed.attachments.where((a) => !a.isImage).toList();
     final cleanText = parsed.text;
-    final imageCount = items.where((a) => a.isImage).length;
-    final extraImages = math.max(0, images - imageCount);
-    final multi = items.length > 1;
+    final extraImages = math.max(0, images - pictures.length);
+    final maxWidth = (MediaQuery.sizeOf(context).width * 0.8).clamp(0.0, 560.0);
+    // M3's extra-large shape, with the corner it's said from squared.
+    const shape = BorderRadius.only(
+        topLeft: Radius.circular(24), topRight: Radius.circular(24), bottomLeft: Radius.circular(24), bottomRight: Radius.circular(4));
+    final hasMore = others.isNotEmpty || extraImages > 0 || cleanText.isNotEmpty;
+    // Pictures make the bubble as wide as they are, and what's said with them wraps under them.
+    final picturesWidth = math.min(maxWidth, 320.0);
+    Widget attachment(ChatAttachment a, {double? width, double? height}) => _BubbleAttachment(
+          key: ValueKey('${a.name}:${a.path ?? ''}'),
+          attachment: a,
+          width: width,
+          height: height,
+          cachedAttachment: cachedAttachment,
+          loadAttachment: loadAttachment,
+          onOpen: onOpenAttachment,
+          offline: offline,
+        );
     return Align(
       alignment: Alignment.centerRight,
       child: Container(
-        constraints: BoxConstraints(maxWidth: (MediaQuery.sizeOf(context).width * 0.8).clamp(0, 560)),
+        constraints: BoxConstraints(maxWidth: pictures.isEmpty ? maxWidth : picturesWidth),
         margin: const EdgeInsets.only(top: 16, bottom: 8),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        decoration: BoxDecoration(
-          color: scheme.primaryContainer,
-          // M3's extra-large shape, with the corner it's said from squared.
-          borderRadius: const BorderRadius.all(Radius.circular(24)).copyWith(bottomRight: const Radius.circular(4)),
-        ),
+        decoration: BoxDecoration(color: scheme.primaryContainer, borderRadius: shape),
         child: DefaultTextStyle.merge(
           // As large as the replies.
           style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: scheme.onPrimaryContainer),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (items.isNotEmpty)
+              if (pictures.isNotEmpty)
                 Padding(
-                  padding: EdgeInsets.only(bottom: cleanText.isNotEmpty || extraImages > 0 ? 8 : 0),
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
+                  padding: const EdgeInsets.all(_pictureGap),
+                  child: ClipRRect(
+                    // The bubble's own corners, less the border.
+                    borderRadius: BorderRadius.vertical(
+                      top: const Radius.circular(24 - _pictureGap),
+                      bottom: Radius.circular(hasMore ? 4 : 24 - _pictureGap),
+                    ).copyWith(bottomRight: const Radius.circular(4)),
+                    child: _tiles(pictures, picturesWidth - 2 * _pictureGap, attachment),
+                  ),
+                ),
+              if (hasMore)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(16, pictures.isEmpty ? 12 : 4, 16, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      for (final a in items)
-                        _BubbleAttachment(
-                          key: ValueKey('${a.name}:${a.path ?? ''}'),
-                          attachment: a,
-                          compact: multi,
-                          cachedAttachment: cachedAttachment,
-                          loadAttachment: loadAttachment,
-                          onOpen: onOpenAttachment,
-                          offline: offline,
+                      if (others.isNotEmpty)
+                        Padding(
+                          padding: EdgeInsets.only(bottom: cleanText.isNotEmpty || extraImages > 0 ? 8 : 0),
+                          child: Wrap(spacing: 8, runSpacing: 8, children: [for (final a in others) attachment(a)]),
                         ),
+                      if (extraImages > 0)
+                        Text(extraImages == 1 ? '1 image' : '$extraImages images',
+                            style: const TextStyle(fontStyle: FontStyle.italic)),
+                      if (cleanText.isNotEmpty) _Long(cleanText),
                     ],
                   ),
                 ),
-              if (extraImages > 0)
-                Text(extraImages == 1 ? '1 image' : '$extraImages images',
-                    style: const TextStyle(fontStyle: FontStyle.italic)),
-              if (cleanText.isNotEmpty) _Long(cleanText),
             ],
           ),
         ),
       ),
     );
   }
+
+  static const _pictureGap = 4.0;
+
+  /// [pictures] cropped to fill [width], as WhatsApp's: one alone keeps its shape within limits, more go in
+  /// pairs of squares, the first on its own across the top when they're odd.
+  Widget _tiles(List<ChatAttachment> pictures, double width,
+      Widget Function(ChatAttachment a, {double? width, double? height}) attachment) {
+    if (pictures.length == 1) return attachment(pictures.single, width: width);
+    final side = (width - _pictureGap) / 2;
+    final odd = pictures.length.isOdd;
+    return Wrap(
+      spacing: _pictureGap,
+      runSpacing: _pictureGap,
+      children: [
+        for (final (i, a) in pictures.indexed) attachment(a, width: odd && i == 0 ? width : side, height: side),
+      ],
+    );
+  }
 }
 
-/// An attachment inside a user message bubble: an image thumbnail when available, else a compact file chip.
+/// An attachment inside a user message bubble: a picture cropped to its tile, or a file's chip.
 class _BubbleAttachment extends StatefulWidget {
   const _BubbleAttachment({
     super.key,
     required this.attachment,
-    required this.compact,
+    this.width,
+    this.height,
     required this.cachedAttachment,
     required this.loadAttachment,
     required this.onOpen,
@@ -873,7 +909,9 @@ class _BubbleAttachment extends StatefulWidget {
   });
 
   final ChatAttachment attachment;
-  final bool compact;
+
+  /// Its tile's, for a picture. Without a [height] it takes the picture's shape, neither too tall nor too flat.
+  final double? width, height;
   final Uint8List? Function(String path)? cachedAttachment;
   final Future<Uint8List?> Function(String path)? loadAttachment;
   final void Function(ChatAttachment attachment, Uint8List? bytes)? onOpen;
@@ -939,46 +977,72 @@ class _BubbleAttachmentState extends State<_BubbleAttachment> {
     final a = widget.attachment;
     final bytes = _bytes;
     final canTap = widget.onOpen != null && (bytes != null || a.path != null);
-    if (bytes != null) {
-      final maxW = widget.compact ? 136.0 : 220.0;
-      final maxH = widget.compact ? 104.0 : 180.0;
-      return Material(
-        color: scheme.surfaceContainerHighest.withValues(alpha: 0.4),
-        borderRadius: BorderRadius.circular(12),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: canTap ? () => widget.onOpen!(a, bytes) : null,
-          child: Semantics(
-            container: true,
-            label: a.name,
-            image: true,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(minWidth: 48, minHeight: 48, maxWidth: maxW, maxHeight: maxH),
-              child: Image(
-                image: ResizeImage(
-                  MemoryImage(bytes),
-                  width: (maxW * MediaQuery.devicePixelRatioOf(context)).round(),
+    final width = widget.width;
+    if (width == null) return _chip(theme, scheme, canTap);
+    final height = widget.height;
+    return Material(
+      color: scheme.surface.withValues(alpha: 0.35),
+      child: InkWell(
+        onTap: canTap ? () => widget.onOpen!(a, bytes) : null,
+        child: Semantics(
+          container: true,
+          label: a.name,
+          image: true,
+          excludeSemantics: true,
+          child: bytes == null
+              ? _blank(theme, scheme)
+              : ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minWidth: width,
+                    maxWidth: width,
+                    minHeight: height ?? width * 0.5,
+                    maxHeight: height ?? width * 1.25,
+                  ),
+                  child: Image(
+                    // As wide as the whole bubble even in half of it, so a wide one cropped there stays sharp.
+                    image: ResizeImage(MemoryImage(bytes), width: (320 * MediaQuery.devicePixelRatioOf(context)).round()),
+                    fit: BoxFit.cover,
+                    gaplessPlayback: true,
+                    errorBuilder: (_, __, ___) => _blank(theme, scheme),
+                  ),
                 ),
-                fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) => _chip(theme, scheme, canTap),
+        ),
+      ),
+    );
+  }
+
+  /// A picture's tile while it loads, or when it can't be had.
+  Widget _blank(ThemeData theme, ColorScheme scheme) => SizedBox(
+        width: widget.width,
+        height: widget.height ?? (_loading ? widget.width! * 0.5 : 72),
+        child: Padding(
+          padding: const EdgeInsets.all(8),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (_loading)
+                const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2))
+              else
+                Icon(Icons.image_outlined, size: 20, color: scheme.onPrimaryContainer),
+              const SizedBox(height: 4),
+              Flexible(
+                child: Text(
+                  widget.attachment.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(color: scheme.onPrimaryContainer),
+                ),
               ),
-            ),
+            ],
           ),
         ),
       );
-    }
-    return _chip(theme, scheme, canTap);
-  }
 
   Widget _chip(ThemeData theme, ColorScheme scheme, bool canTap) {
     final a = widget.attachment;
     final lower = a.name.toLowerCase();
     final isText = RegExp(r'\.(txt|md|json|yaml|yml|toml|dart|py|js|ts|sh|log|csv|xml|html|css|sql)$').hasMatch(lower);
-    final icon = a.isImage
-        ? Icons.image_outlined
-        : isText
-            ? Icons.description_outlined
-            : Icons.insert_drive_file_outlined;
+    final icon = isText ? Icons.description_outlined : Icons.insert_drive_file_outlined;
     return Material(
       color: scheme.surface.withValues(alpha: 0.35),
       borderRadius: BorderRadius.circular(12),
@@ -990,13 +1054,7 @@ class _BubbleAttachmentState extends State<_BubbleAttachment> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (_loading)
-                const SizedBox.square(
-                  dimension: 14,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              else
-                Icon(icon, size: 16, color: scheme.onPrimaryContainer),
+              Icon(icon, size: 16, color: scheme.onPrimaryContainer),
               const SizedBox(width: 6),
               Flexible(
                 child: Text(

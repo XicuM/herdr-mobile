@@ -14,7 +14,7 @@ const changelog = <(String, List<String>)>[
       'Type / in the message box to see the agent\'s commands, with your own and your skills in Claude Code and OpenCode.',
       'The keyboard comes back after you attach a file.',
       'A message that ends with a file is sent, instead of staying in Claude\'s prompt.',
-      'Images and files you sent show in your messages in the chat, and open with a tap.',
+      'Images and files you sent show in your messages in the chat, several images as tiles, and open with a tap.',
       'An agent\'s to-do list shows in the chat as a checklist.',
       'With alerts on, the app talks to your computers far less while it\'s in the background, to save battery.',
       'Alerts come back by themselves after the phone has been without a signal, or the computer asleep.',
