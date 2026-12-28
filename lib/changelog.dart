@@ -18,7 +18,7 @@ const changelog = <(String, List<String>)>[
       'An agent\'s to-do list shows in the chat as a checklist.',
       'With alerts on, the app talks to your computers far less while it\'s in the background, to save battery.',
       'Alerts come back by themselves after the phone has been without a signal, or the computer asleep.',
-      'Projects show their logo as GitLab does, or their initial.',
+      'Projects show their logo as GitLab does, or their initial, in the list of agents too.',
       'At the end of a chat, the marks on the right point to your latest message.',
       'Files an agent reads in a row show as one box with their names.',
       'Hiding the message bar no longer hides it in the chat, where it is the only place to write.',

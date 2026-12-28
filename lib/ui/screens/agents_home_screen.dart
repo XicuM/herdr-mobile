@@ -1114,6 +1114,8 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     final chat = client.assistant;
     final named = chat && client.chatName(machine, agent.paneId).isNotEmpty;
     final place = chat ? client.chatTitle(machine, agent.paneId) : pane != null ? snapshot.placeOf(pane) : '';
+    // Its project's icon goes before the space's name, as in the terminal's top bar.
+    final space = chat || pane == null ? null : snapshot.workspaces.where((w) => w.id == pane.workspaceId).firstOrNull;
     final title = pane?.terminalTitle ?? '';
     final who = agent.name.isEmpty ? 'The agent' : agent.name[0].toUpperCase() + agent.name.substring(1);
     final summary = !chat || depth > 0 || (named && title.isNotEmpty && status != AgentStatus.blocked)
@@ -1250,6 +1252,10 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
             // Its name's line, with when it last changed status on the right.
             Row(
               children: [
+                if (space != null) ...[
+                  ExcludeSemantics(child: ProjectIcon(name: space.git?.name ?? place, icon: space.icon, size: 18)),
+                  const SizedBox(width: 8),
+                ],
                 Expanded(
                   child: Text.rich(
                     TextSpan(children: [

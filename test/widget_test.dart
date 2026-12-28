@@ -819,6 +819,34 @@ void main() {
       expect(find.descendant(of: find.byType(ProjectIcon), matching: find.text('P')), findsOneWidget);
     });
 
+    testWidgets("An agent's row has its project's icon before its space's name", (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      const m = '100.1.2.3:7788';
+      final client = HerdrClientService()
+        ..setMachines([m], [])
+        ..switchMachine(m)
+        ..setSnapshotForTesting(SessionSnapshot(workspaces: [
+          WorkspaceModel(id: 'w1', number: 1, label: 'My space', agentStatus: 'idle', git: (
+            top: '/src/tree', repo: '/src/poopbook/.git', name: 'poopbook', branch: 'x', //
+            ahead: 0, behind: 0, linked: true, changed: 0,
+          )),
+        ], tabs: [
+          TabModel(id: 'w1:t0', workspaceId: 'w1', number: 1, label: 'sh', agentStatus: 'idle'),
+        ], panes: [
+          PaneModel(id: 'w1:p0', workspaceId: 'w1', tabId: 'w1:t0', focused: true, terminalTitle: 'Fix it', agentStatus: 'idle'),
+        ], agents: [
+          AgentModel(paneId: 'w1:p0', name: 'claude', status: 'idle'),
+        ]))
+        ..setConnectedForTesting(m, true);
+      await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: client)));
+      await tester.pump();
+      final icon = find.byType(ProjectIcon);
+      expect(find.descendant(of: icon, matching: find.text('P')), findsOneWidget);
+      final name = find.textContaining('My space', findRichText: true);
+      expect(tester.getTopRight(icon).dx, lessThan(tester.getTopLeft(name).dx));
+      expect(tester.getCenter(icon).dy, moreOrLessEquals(tester.getCenter(name).dy, epsilon: 1));
+    });
+
     testWidgets('ProjectIcon handles empty and emoji names', (tester) async {
       await tester.pumpWidget(const MaterialApp(
         home: Scaffold(
