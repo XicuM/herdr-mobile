@@ -1048,7 +1048,13 @@ mkdir -p "$d" && cd "$d" && pwd''',
       },
     );
     _feeds.putIfAbsent(key, () => {}).add(feed);
+    _tellFeed(feed, m, paneId);
     return feed;
+  }
+
+  void _tellFeed(ChatFeed feed, String m, String paneId) {
+    final agent = _conns[m]?.raw?.agentOf(paneId);
+    feed.agentIs(agent?.status, agent?.completionSeq);
   }
 
   /// What's kept to read without a connection, if anywhere: set before [load].
@@ -3356,6 +3362,13 @@ fi
     final before = c.raw;
     c.raw = snapshot;
     _show(m);
+    for (final e in _feeds.entries) {
+      final slash = e.key.lastIndexOf('/');
+      if (e.key.substring(0, slash) != m) continue;
+      for (final f in e.value) {
+        _tellFeed(f, m, e.key.substring(slash + 1));
+      }
+    }
     // After a dropout [before] is the last snapshot seen, so what changed meanwhile still alerts.
     // Since the agents were kept, too much may have: the list says it.
     if (before != null && _alerts && !c.restored) _alertChanges(m, before, snapshot);

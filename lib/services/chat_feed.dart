@@ -83,6 +83,35 @@ class ChatFeed extends ChangeNotifier {
   static const pageLines = 250;
   static const period = Duration(seconds: 2);
 
+  /// While the agent rests, after [settleTicks] periods with nothing new (a turn can end before its last lines
+  /// are written), only one period in [restEvery] reads: what then changes with no event, as `/clear` or a
+  /// rewind on the computer, shows that much later.
+  static const settleTicks = 3, restEvery = 8;
+
+  /// Periods since anything new, or since a read was asked for.
+  int _ticks = 0;
+  bool _resting = false;
+  int? _turn;
+
+  /// The agent's status and turns, as they change: a change reads at once, and often again.
+  void agentIs(String? status, int? turn) {
+    final resting = status == 'idle' || status == 'done';
+    if (resting == _resting && turn == _turn) return;
+    _resting = resting;
+    _turn = turn;
+    _ticks = 0;
+    if (running) poll();
+  }
+
+  bool get _slow =>
+      _resting && state == ChatState.ready && !_resetting && !pending.any((p) => !p.queued && p.error == null);
+
+  void _tick() {
+    _ticks++;
+    if (_slow && _ticks > settleTicks && (_ticks - settleTicks) % restEvery != 0) return;
+    _read();
+  }
+
   ChatState state = ChatState.loading;
 
   /// Why there's no chat, while [state] is unavailable.
@@ -149,7 +178,7 @@ class ChatFeed extends ChangeNotifier {
 
   void start() {
     if (_timer != null || _disposed) return;
-    _timer = Timer.periodic(period, (_) => poll());
+    _timer = Timer.periodic(period, (_) => _tick());
     poll();
   }
 
@@ -205,8 +234,14 @@ class ChatFeed extends ChangeNotifier {
     super.dispose();
   }
 
-  /// Reads what's new. One at a time: a read asked for meanwhile follows.
-  Future<void> poll() async {
+  /// Reads what's new now, and often for a while.
+  Future<void> poll() {
+    _ticks = 0;
+    return _read();
+  }
+
+  /// One at a time: a read asked for meanwhile follows.
+  Future<void> _read() async {
     if (_busy) {
       _again = true;
       return;
@@ -251,6 +286,7 @@ class ChatFeed extends ChangeNotifier {
       if (r.reset || r.lines.isNotEmpty) _unsaved = true;
       _save(now: false);
       if (changed) {
+        _ticks = 0;
         _parse();
       } else if (wasStale || pending.any((p) => !p.queued)) {
         notifyListeners();
@@ -305,6 +341,7 @@ class ChatFeed extends ChangeNotifier {
   void _failed(Object e) {
     debugPrint('Reading the transcript failed: $e');
     _failures++;
+    _ticks = 0;
     if (state == ChatState.loading && _failures >= 3) return _unavailable('The transcript could not be read: $e');
     if (_failures >= 2 && !stale) {
       stale = true;
