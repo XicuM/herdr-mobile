@@ -944,11 +944,12 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
         final fab = assistant
             ? (!settingUp && !searching && !selecting && client.isConnected(home) ? _newChatButton() : null)
             : (!searching && !selecting
-                ? FloatingActionButton(
+                ? FloatingActionButton.extended(
                     heroTag: null,
                     tooltip: 'Workspaces',
                     onPressed: _openMachines,
-                    child: const Icon(Icons.view_sidebar_outlined),
+                    icon: const Icon(Icons.menu),
+                    label: const Text('Spaces'),
                   )
                 : null);
 

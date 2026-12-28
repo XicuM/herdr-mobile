@@ -621,6 +621,8 @@ void main() {
       expect(find.descendant(of: find.byType(AppBar), matching: find.byTooltip('Workspaces')), findsNothing);
       final fab = find.descendant(of: find.byType(FloatingActionButton), matching: find.byTooltip('Workspaces'));
       expect(fab, findsOneWidget);
+      expect(find.descendant(of: fab, matching: find.byIcon(Icons.menu)), findsOneWidget);
+      expect(find.descendant(of: fab, matching: find.text('Spaces')), findsOneWidget);
       await tester.tap(fab);
       await settle();
       final scaffold = tester.state<ScaffoldState>(find.byType(Scaffold).first);
