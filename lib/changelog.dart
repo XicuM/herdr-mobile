@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
-    '2.7.0',
+    '3.0.0',
     [
       'Assistant mode: only your chats, on one computer, with no machines, spaces, tabs or git. Turn it on in Settings, and back whenever you like: your agents keep running.',
       'Codex agents open as a chat too.',
@@ -16,8 +16,8 @@ const changelog = <(String, List<String>)>[
       'The keyboard comes back after you attach a file.',
       'A message that ends with a file is sent, instead of staying in Claude\'s prompt.',
       'Images and files you sent show in your messages in the chat, several images as tiles, and open with a tap.',
-      'An agent\'s to-do list shows in the chat as a checklist.',
-      'With alerts on, the app talks to your computers far less while it\'s in the background, to save battery.',
+      'An agent\'s to-do list is a count beside the model, under the message box: tap it to see the tasks.',
+      'With alerts on, the app talks to your computers far less while it\'s in the background, to save battery. A chat whose agent is idle is checked less often too.',
       'Alerts come back by themselves after the phone has been without a signal, or the computer asleep.',
       'Projects show their logo as GitLab does, or their initial, in the list of agents too.',
       'At the end of a chat, the marks on the right point to your latest message.',
@@ -36,6 +36,10 @@ const changelog = <(String, List<String>)>[
       'Removing a computer from the search results no longer leaves an empty screen.',
       'The workspaces open from a button at the bottom right, within reach of your thumb, on the right side of the screen.',
       'The Undo bar no longer stays in the middle of the screen after the keyboard closes.',
+      'The list of agents shows what each is about first, and its space under it.',
+      'Spaces show their project\'s icon in place of a colour.',
+      'Antigravity tabs are named after their conversation.',
+      'A file being downloaded shows how far it is, and can be cancelled.',
     ]
   ),
   (
