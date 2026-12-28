@@ -52,7 +52,10 @@ class Delivery {
   }
 
   /// Where it was saved locally, so opening it again doesn't fetch it again.
-  String? path;
+  final localPath = ValueNotifier<String?>(null);
+
+  String? get path => localPath.value;
+  set path(String? value) => localPath.value = value;
 
   bool get isApk => mime == 'application/vnd.android.package-archive';
 

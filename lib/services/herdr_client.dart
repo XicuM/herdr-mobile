@@ -191,6 +191,7 @@ class HerdrClientService extends ChangeNotifier {
 
   /// Files agents sent (via [deliverLabel]) or binary paths tapped in the terminal, oldest first.
   final _deliveries = <Delivery>[];
+  final _downloads = <Delivery, Completer<void>>{};
   final _seenDeliveries = <String>{};
 
   /// Test hook overriding file downloads in [openDelivery].
@@ -3947,36 +3948,74 @@ fi
     return rawPath;
   }
 
+  /// Downloads [d] (without opening it), returning its local path or null if cancelled/failed.
+  Future<String?> downloadDelivery(Delivery d) async {
+    if (d.progress.value != null) return null;
+    if (d.path != null && File(d.path!).existsSync()) return d.path;
+    final cancel = Completer<void>();
+    _downloads[d] = cancel;
+    d.progress.value = 0;
+    d.gone.value = false;
+    try {
+      final path = await _downloadDelivery(d, cancel: cancel);
+      if (cancel.isCompleted) {
+        final f = File(path);
+        if (f.existsSync()) f.deleteSync();
+        return null;
+      }
+      d.path = path;
+      return path;
+    } on _DownloadCancelled {
+      return null;
+    } catch (e) {
+      if (cancel.isCompleted) return null;
+      if (RegExp('no such file|file not found', caseSensitive: false).hasMatch('$e')) {
+        d.gone.value = true;
+        onError?.call('${d.name} is no longer on ${nameOf(d.machine)}.');
+        return null;
+      }
+      onError?.call('Could not download ${d.name}: ${e is PlatformException ? e.message : _parseError(e)}');
+      return null;
+    } finally {
+      if (identical(_downloads[d], cancel)) {
+        _downloads.remove(d);
+      }
+      d.progress.value = null;
+    }
+  }
+
+  /// Cancels an in-flight download of [d], if any.
+  void cancelDelivery(Delivery d) {
+    final cancel = _downloads[d];
+    if (cancel != null && !cancel.isCompleted) {
+      cancel.complete();
+    }
+    d.progress.value = null;
+  }
+
   /// Downloads [d] (once) and opens it (or shares it on Android when [share] is true).
   Future<void> openDelivery(Delivery d, {bool share = false}) async {
-    if (d.progress.value != null) return;
+    var path = d.path;
+    if (path == null || !File(path).existsSync()) {
+      path = await downloadDelivery(d);
+      if (path == null) return;
+    }
     try {
-      var path = d.path;
-      if (path == null || !File(path).existsSync()) {
-        d.progress.value = 0;
-        d.gone.value = false;
-        path = d.path = await _downloadDelivery(d);
-      }
       if (Platform.isAndroid) {
         await _android.invokeMethod(share ? 'shareFile' : 'openFile', {'path': path, 'mime': d.mime});
       } else {
         await Process.run('xdg-open', [path]);
       }
     } catch (e) {
-      if (RegExp('no such file|file not found', caseSensitive: false).hasMatch('$e')) {
-        d.gone.value = true;
-        return onError?.call('${d.name} is no longer on ${nameOf(d.machine)}.');
-      }
       onError?.call('Could not open ${d.name}: ${e is PlatformException ? e.message : _parseError(e)}');
-    } finally {
-      d.progress.value = null;
     }
   }
 
   static String _deliveryDir(String all, Delivery d) =>
       '$all/${SavedChats.hash(_fileKey(d))}';
 
-  Future<String> _downloadDelivery(Delivery d) async {
+  Future<String> _downloadDelivery(Delivery d, {Completer<void>? cancel}) async {
+    if (cancel?.isCompleted == true) throw const _DownloadCancelled();
     final String dir;
     if (Platform.isAndroid) {
       final all = (await _android.invokeMethod<String>('deliveriesDir'))!;
@@ -3995,6 +4034,7 @@ fi
       final xdg = await Process.run('xdg-user-dir', ['DOWNLOAD']).then((r) => (r.stdout as String).trim(), onError: (_) => '');
       dir = xdg.isNotEmpty ? xdg : '${Platform.environment['HOME']}/Downloads';
     }
+    if (cancel?.isCompleted == true) throw const _DownloadCancelled();
     final name = d.name.replaceAll('/', '_');
     var file = File('$dir/$name');
     final dot = name.lastIndexOf('.');
@@ -4004,13 +4044,22 @@ fi
     final sink = file.openWrite();
     try {
       if (onDownload != null) {
-        await onDownload!(d, sink);
+        final task = onDownload!(d, sink);
+        if (cancel != null) {
+          await Future.any([
+            task,
+            cancel.future.then((_) => throw const _DownloadCancelled()),
+          ]);
+        } else {
+          await task;
+        }
       } else if (d.machine == 'local') {
         final localPath = _resolveRemotePath(d.machine, d.paneId, d.remotePath, forSftp: false);
         final src = File(localPath);
         final total = await src.length();
         var got = 0;
         await for (final chunk in src.openRead()) {
+          if (cancel?.isCompleted == true) throw const _DownloadCancelled();
           sink.add(chunk);
           got += chunk.length;
           d.progress.value = total > 0 ? (got / total).clamp(0.0, 1.0) : 1.0;
@@ -4028,24 +4077,29 @@ fi
                 final denom = (total != null && total > 0) ? total : d.size;
                 d.progress.value = denom > 0 ? (got / denom).clamp(0.0, 1.0) : 0.0;
               },
+              cancel: cancel?.future,
             );
+            if (cancel?.isCompleted == true) throw const _DownloadCancelled();
           }
         }
         if (!streamed) {
-          await _downloadViaExec(d, sink);
+          await _downloadViaExec(d, sink, cancel: cancel);
         }
       }
+      if (cancel?.isCompleted == true) throw const _DownloadCancelled();
       await sink.close();
     } catch (_) {
       await sink.close().catchError((_) {});
       if (file.existsSync()) file.deleteSync();
+      if (cancel?.isCompleted == true) throw const _DownloadCancelled();
       rethrow;
     }
     return file.path;
   }
 
   /// Streams [d] in 512 KB base64 chunks through `machine.exec` (used for sub-machines without direct SSH).
-  Future<void> _downloadViaExec(Delivery d, IOSink sink) async {
+  Future<void> _downloadViaExec(Delivery d, IOSink sink, {Completer<void>? cancel}) async {
+    if (cancel?.isCompleted == true) throw const _DownloadCancelled();
     final (link, prefix) = _route(d.machine);
     if (link == null) throw '${nameOf(d.machine)} is not connected';
     final on = prefix.isNotEmpty ? prefix.substring(0, prefix.length - 1) : null;
@@ -4055,6 +4109,7 @@ fi
       if (on != null) 'on': on,
       'timeout': 30,
     }) as Map;
+    if (cancel?.isCompleted == true) throw const _DownloadCancelled();
     final sizeCode = sizeRes['code'] as int? ?? -1;
     final sizeOut = utf8.decode(base64.decode('${sizeRes['stdout'] ?? ''}'), allowMalformed: true).trim();
     final total = int.tryParse(sizeOut) ?? d.size;
@@ -4062,6 +4117,7 @@ fi
     const chunkBytes = 512 * 1024;
     var got = 0;
     for (var i = 0; ; i++) {
+      if (cancel?.isCompleted == true) throw const _DownloadCancelled();
       final res = await link.call('machine.exec', {
         'argv': [
           'sh',
@@ -4073,6 +4129,7 @@ fi
         if (on != null) 'on': on,
         'timeout': 60,
       }) as Map;
+      if (cancel?.isCompleted == true) throw const _DownloadCancelled();
       final code = res['code'] as int? ?? -1;
       if (code != 0) throw 'Could not read $rawPath (exit $code)';
       final bytes = base64.decode('${res['stdout'] ?? ''}');
@@ -4423,4 +4480,8 @@ Future<void> warmAlertSounds() async {
       }
     } catch (_) {}
   }
+}
+
+class _DownloadCancelled implements Exception {
+  const _DownloadCancelled();
 }

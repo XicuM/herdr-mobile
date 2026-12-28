@@ -364,12 +364,20 @@ class HcLink {
     String remotePath,
     StreamSink<List<int>> destination, {
     void Function(int bytesRead, int? totalBytes)? onProgress,
+    Future<void>? cancel,
   }) async {
     final ssh = _ssh;
     if (ssh == null) return false;
     final sftp = await ssh.sftp();
+    var finished = false;
     try {
       final file = await sftp.open(remotePath, mode: SftpFileOpenMode.read);
+      cancel?.then((_) {
+        if (!finished) {
+          file.close().ignore();
+          sftp.close().ignore();
+        }
+      });
       try {
         final total = (await file.stat()).size;
         await file.downloadTo(
@@ -379,10 +387,12 @@ class HcLink {
           onProgress: onProgress == null ? null : (n) => onProgress(n, total),
         );
       } finally {
+        finished = true;
         await file.close();
       }
       return true;
     } finally {
+      finished = true;
       await sftp.close();
     }
   }

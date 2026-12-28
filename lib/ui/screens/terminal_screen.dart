@@ -1876,8 +1876,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     ];
   }
 
-  /// A file the agent sent: its name and what it is, and Install (an APK, on Android) or Open, which
-  /// downloads it first, showing how far.
+  /// A file the agent sent: its name and what it is, and a download button (or Install/Open once here).
   Widget _deliveryCard(Delivery d, ColorScheme scheme) {
     final text = Theme.of(context).textTheme;
     return Container(
@@ -1885,7 +1884,10 @@ class _TerminalScreenState extends State<TerminalScreen> {
       padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
       child: Row(
         children: [
-          Icon(d.isApk ? Icons.android : Icons.insert_drive_file_outlined, color: scheme.onSurfaceVariant),
+          Icon(
+            d.isApk ? Icons.android : isImageName(d.name) ? Icons.image_outlined : Icons.insert_drive_file_outlined,
+            color: scheme.onSurfaceVariant,
+          ),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -1901,7 +1903,12 @@ class _TerminalScreenState extends State<TerminalScreen> {
             ),
           ),
           const SizedBox(width: 8),
-          FileActions(d, open: widget.client.openDelivery),
+          FileActions(
+            d,
+            download: widget.client.downloadDelivery,
+            cancel: widget.client.cancelDelivery,
+            open: widget.client.openDelivery,
+          ),
           IconButton(
             tooltip: 'Dismiss',
             icon: const Icon(Icons.close, size: 20),
@@ -3083,12 +3090,35 @@ class _TerminalScreenState extends State<TerminalScreen> {
                           onOpenAttachment: _openChatAttachment,
                           files: ChatFiles(
                             _sentFiles(pane.id),
+                            download: client.downloadDelivery,
+                            cancel: client.cancelDelivery,
                             open: client.openDelivery,
                             seen: client.dismissDelivery,
                             cached: client.cachedPreview,
                             load: client.loadPreview,
                             measure: client.measure,
-                            view: (d, bytes) => _openChatAttachment(ChatAttachment(name: d.name), bytes),
+                            view: (d, bytes) {
+                              if (!mounted) return;
+                              Navigator.of(context).push(MaterialPageRoute(
+                                fullscreenDialog: true,
+                                builder: (_) => AttachedImageView(
+                                  file: (name: d.name, bytes: bytes),
+                                  actions: [
+                                    if (Platform.isAndroid)
+                                      IconButton(
+                                        tooltip: 'Share',
+                                        icon: const Icon(Icons.share_outlined),
+                                        onPressed: () => client.openDelivery(d, share: true),
+                                      ),
+                                    IconButton(
+                                      tooltip: 'Open',
+                                      icon: const Icon(Icons.open_in_new),
+                                      onPressed: () => client.openDelivery(d),
+                                    ),
+                                  ],
+                                ),
+                              ));
+                            },
                           ),
                         ),
                       ),

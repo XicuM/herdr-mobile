@@ -143,13 +143,14 @@ class AttachmentPreviews extends StatelessWidget {
 
 /// An attached image, whole, to pinch and drag.
 class AttachedImageView extends StatelessWidget {
-  const AttachedImageView({super.key, required this.file});
+  const AttachedImageView({super.key, required this.file, this.actions});
 
   final AttachedFile file;
+  final List<Widget>? actions;
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: Text(file.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+        appBar: AppBar(title: Text(file.name, maxLines: 1, overflow: TextOverflow.ellipsis), actions: actions),
         body: SizedBox.expand(
           child: InteractiveViewer(
             maxScale: 8,
