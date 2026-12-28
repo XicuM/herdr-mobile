@@ -7,6 +7,7 @@ import 'package:material_color_utilities/material_color_utilities.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../models/model_switch.dart';
 import 'attached_image.dart';
 import '../models/delivery.dart';
 import '../models/session.dart';
@@ -1042,7 +1043,7 @@ class HerdrClientService extends ChangeNotifier {
   /// Sends a pending (or queued) chat message [p] to [paneId] on [m], updating any open [ChatFeed]s.
   Future<void> sendPending(String m, String paneId, PendingMessage p) async {
     final key = '$m/$paneId';
-    if (_sending[key]?.contains(p) != true) return;
+    if (_sending[key]?.contains(p) != true || _switches.containsKey(key)) return;
     final feeds = _feeds[key]?.toList();
     if (feeds != null && feeds.isNotEmpty) {
       for (final f in feeds) {
@@ -1093,7 +1094,7 @@ class HerdrClientService extends ChangeNotifier {
   void _drainQueues(String m, SessionSnapshot? before, SessionSnapshot now) {
     final prefix = '$m/';
     for (final entry in _sending.entries.toList()) {
-      if (!entry.key.startsWith(prefix)) continue;
+      if (!entry.key.startsWith(prefix) || _switches.containsKey(entry.key)) continue;
       final list = entry.value;
       if ((_flushing[entry.key] ?? 0) > 0 || list.any((p) => p.error != null)) continue;
       final next = list.where((p) => p.queued).firstOrNull;
@@ -1119,6 +1120,7 @@ class HerdrClientService extends ChangeNotifier {
   /// refuses when the agent is asking something, so a message never answers a permission prompt. Null once
   /// it's in, else why it isn't.
   Future<String?> sendChat(String m, String paneId, String text) async {
+    text = AttachedImage.closeReference(text);
     try {
       if (chatSend != null) {
         await chatSend!(text);
@@ -1194,8 +1196,9 @@ class HerdrClientService extends ChangeNotifier {
     return formatted.isEmpty ? null : formatted;
   }
 
-  /// Sends the harness's switch command for [choice] to [paneId] on [m].
-  /// Returns null on success, else an error message.
+  /// Switches the model of the agent in [paneId] on [m] to [choice]. Null once its command is in, else why
+  /// it isn't. Claude Code may ask about it first ([modelSwitch]), and its model is what it says it set;
+  /// the others' is taken to be [choice] until their transcript says more.
   Future<String?> switchModel(
     String m,
     String paneId,
@@ -1203,13 +1206,152 @@ class HerdrClientService extends ChangeNotifier {
     ModelChoice choice, {
     String? transcriptModel,
   }) async {
+    final key = '$m/$paneId';
+    if (_switches.containsKey(key)) return null;
     final cmd = HarnessModels.configFor(harness).switchCommand(choice.id);
-    final error = await sendChat(m, paneId, cmd);
-    if (error == null) {
-      _pickedModels['$m/$paneId'] = (label: choice.label, baseline: transcriptModel);
-      notifyListeners();
+    if (HarnessModels.normalize(harness) != 'claude') {
+      final error = await sendChat(m, paneId, cmd);
+      if (error == null) {
+        _pickedModels[key] = (label: choice.label, baseline: transcriptModel);
+        notifyListeners();
+      }
+      return error;
     }
-    return error;
+    final sw = _switches[key] = ModelSwitch(choice, transcriptModel);
+    notifyListeners();
+    _watchSwitch(m, paneId, sw).ignore(); // at once: sending returns only seconds after Claude asks
+    final error = await sendChat(m, paneId, cmd);
+    if (error != null) {
+      _endSwitch(m, paneId, sw);
+      return error;
+    }
+    sw
+      ..sent = true
+      ..quiet = 0;
+    return null;
+  }
+
+  final _switches = <String, ModelSwitch>{};
+
+  /// The switch of [paneId]'s model on its way. Nothing else may be sent to it meanwhile: a message's Enter
+  /// would answer what Claude asks.
+  ModelSwitch? modelSwitch(String m, String paneId) => _switches['$m/$paneId'];
+
+  /// Stands in for herdr-core in tests: the screen's text, and the keys pressed.
+  @visibleForTesting
+  Future<String> Function()? screenText;
+  @visibleForTesting
+  Future<void> Function(List<String> keys)? pressKeys;
+
+  Future<Object?> _terminalCall(String m, String paneId, String method, [Map<String, Object?> more = const {}]) {
+    final link = linkOf(m);
+    if (link == null) throw '${nameOf(m)} is not connected';
+    return link.call(method, {'terminal': addressOf(m, paneId), ...more}).timeout(const Duration(seconds: 15));
+  }
+
+  Future<String> _screenOf(String m, String paneId) async {
+    if (screenText != null) return screenText!();
+    return '${(await _terminalCall(m, paneId, 'terminal.read') as Map)['text'] ?? ''}';
+  }
+
+  Future<void> _press(String m, String paneId, List<String> keys) async {
+    if (pressKeys != null) return pressKeys!(keys);
+    await _terminalCall(m, paneId, 'terminal.keys', {'keys': keys});
+  }
+
+  /// Reads the screen until it says how [sw] went, keeping [ModelSwitch.prompt] as what it asks: it may be
+  /// answered on the computer too.
+  Future<void> _watchSwitch(String m, String paneId, ModelSwitch sw) async {
+    final key = '$m/$paneId';
+    while (true) {
+      await Future.delayed(Duration(milliseconds: sw.prompt == null ? 500 : 2000));
+      if (_disposed || _switches[key] != sw) return;
+      final state = WidgetsBinding.instance.lifecycleState;
+      if (sw.answering || (state != null && state != AppLifecycleState.resumed && state != AppLifecycleState.inactive)) {
+        continue;
+      }
+      final turn = sw.turn;
+      String? screen;
+      try {
+        screen = await _screenOf(m, paneId);
+      } catch (e) {
+        debugPrint('Reading the screen of $key failed: $e');
+      }
+      if (_disposed || _switches[key] != sw) return;
+      if (sw.answering || turn != sw.turn) continue;
+      if (snapshotOf(m)?.panes.any((p) => p.id == paneId) == false) return _endSwitch(m, paneId, sw);
+      if (screen == null && sw.prompt != null) continue; // still there, as far as is known
+      final prompt = screen == null ? null : ModelPrompt.parse(screen);
+      if (prompt != null) {
+        final news = !prompt.sameAs(sw.prompt);
+        sw
+          ..prompt = prompt
+          ..asked = true
+          ..quiet = 0;
+        if (news) notifyListeners();
+        continue;
+      }
+      if (sw.prompt != null) {
+        sw.prompt = null;
+        notifyListeners();
+      }
+      if (!sw.sent && !sw.asked) continue;
+      sw.quiet++;
+      // Not on the first look: the words of a switch before this one may still be on the screen.
+      final outcome = screen == null || sw.quiet < (sw.asked ? 2 : 3) ? null : sw.outcome(screen);
+      if (outcome != null) {
+        if (outcome.isNotEmpty) _pickedModels[key] = (label: outcome, baseline: sw.baseline);
+        return _endSwitch(m, paneId, sw);
+      }
+      if (sw.quiet >= 16) {
+        _endSwitch(m, paneId, sw);
+        onError?.call("Couldn't tell whether the model changed. Check the terminal.");
+        return;
+      }
+    }
+  }
+
+  void _endSwitch(String m, String paneId, ModelSwitch sw) {
+    if (_switches['$m/$paneId'] != sw) return;
+    _switches.remove('$m/$paneId');
+    if (_disposed) return;
+    if (snapshotOf(m) case final now? when isConnected(m)) _drainQueues(m, now, now); // what waited for it
+    notifyListeners();
+  }
+
+  /// Answers what Claude asks about the switch in [paneId] with [option]. Enter is pressed only with that
+  /// option seen marked on the screen. Null once it is, else why not.
+  Future<String?> answerModelPrompt(String m, String paneId, String option) async {
+    final sw = _switches['$m/$paneId'], asked = sw?.prompt;
+    if (sw == null || asked == null || sw.answering) return null;
+    sw.answering = true;
+    notifyListeners();
+    try {
+      var now = ModelPrompt.parse(await _screenOf(m, paneId));
+      if (now == null) return null; // answered on the computer
+      final at = now.options.indexOf(option);
+      if (!asked.sameAs(now) || at < 0) return 'Claude is asking something else now. Check the terminal.';
+      if (at != now.selected) {
+        await _press(m, paneId, List.filled((at - now.selected).abs(), at > now.selected ? 'down' : 'up'));
+        for (var i = 0; i < 5 && now?.selected != at; i++) {
+          await Future.delayed(const Duration(milliseconds: 200));
+          now = ModelPrompt.parse(await _screenOf(m, paneId));
+        }
+        if (now == null || !asked.sameAs(now) || now.selected != at) return "Couldn't pick that. Answer in the terminal.";
+      }
+      await _press(m, paneId, ['enter']);
+      sw
+        ..prompt = null
+        ..quiet = 0;
+      return null;
+    } catch (e) {
+      return 'Not answered: $e';
+    } finally {
+      sw
+        ..answering = false
+        ..turn += 1;
+      if (!_disposed) notifyListeners();
+    }
   }
 
   /// Whether the agent in [paneId] on [machine] (or the active machine) is pinned: its `herdr.pinned`

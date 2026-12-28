@@ -11,6 +11,7 @@ import 'package:xterm/xterm.dart';
 // ignore: implementation_imports
 import 'package:xterm/src/ui/palette_builder.dart'; // the palette xterm paints with, to resolve a cell's colour
 import '../../models/agent_status.dart';
+import '../../models/model_switch.dart';
 import '../../models/session.dart';
 import '../../models/transcript.dart';
 import '../../services/attached_image.dart';
@@ -23,9 +24,9 @@ import 'agents_home_screen.dart';
 import '../widgets/agent_avatar.dart';
 import '../widgets/attachment_preview.dart';
 import '../widgets/chat_view.dart';
+import '../widgets/composer_panel.dart';
 import '../widgets/file_card.dart';
 import '../widgets/keyboard_accessory_bar.dart';
-import '../widgets/model_selector.dart';
 import '../widgets/workspaces.dart';
 
 class TerminalScreen extends StatefulWidget {
@@ -184,7 +185,10 @@ class _TerminalScreenState extends State<TerminalScreen> {
     widget.client.addListener(_onClientUpdate);
     HardwareKeyboard.instance.addHandler(_onHardwareKey);
     // The app now keeps running in the background (for alerts), so the pane is attached only while shown.
-    _lifecycle = AppLifecycleListener(onStateChange: (_) => _connectTerminal());
+    _lifecycle = AppLifecycleListener(onStateChange: (state) {
+      _connectTerminal();
+      if (state == AppLifecycleState.resumed) _reopenKeyboard();
+    });
     _connectTerminal();
     if (widget.client.selectedPaneId case final paneId?) _swapDraft('${widget.client.machine}/$paneId');
     _takeSharedFile();
@@ -611,21 +615,31 @@ class _TerminalScreenState extends State<TerminalScreen> {
   /// Sends the message box as one paste (so multi-line text doesn't submit line by line), then Enter.
   /// Its files' `@`-references follow the text. An empty box just sends Enter. A [command] is sent in its
   /// place, leaving the box, its files and history be.
-  void _sendMessage([String? command]) {
+  /// False when it didn't go.
+  bool _sendMessage([String? command]) {
     final typed = command ?? _message.text;
     final files = command == null ? _attached : const <Attachment>[];
-    if (files.any((a) => a.path == null)) return; // still uploading: it would go without it
+    if (files.any((a) => a.path == null)) return false; // still uploading: it would go without it
     final text = _withReferences(typed, files);
-    if (_ptyChannel == null || !widget.client.connected) return;
+    if (_ptyChannel == null || !widget.client.connected) return false;
+    // Its Enter would answer what Claude asks about the switch; a chat message waits for it instead.
+    final pane = widget.client.selectedPaneId;
+    if (pane != null &&
+        widget.client.modelSwitch(widget.client.machine, pane) != null &&
+        (!_chat || typed.trim().startsWith('/'))) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Wait until the model has been switched')));
+      return false;
+    }
     // Slash commands often open a menu, which only the terminal shows.
     if (_chat && typed.trim().startsWith('/') && !_isNewChatCommand(typed)) _setChat(false, visit: true);
     final chat = _chat;
-    if (chat && (text.trim().isEmpty || _currentAgent()?.status == 'blocked')) return;
+    if (chat && (text.trim().isEmpty || _currentAgent()?.status == 'blocked')) return false;
     // A new conversation would take the messages meant for this one.
     if (chat && _isNewChatCommand(text) && (_feed?.pending.any((p) => p.queued || p.error != null) ?? false)) {
       ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Send or dismiss the messages still waiting first')));
-      return;
+      return false;
     }
     if (!chat) _toLive();
     final channel = _ptyChannel;
@@ -634,8 +648,9 @@ class _TerminalScreenState extends State<TerminalScreen> {
     } else if (text.isEmpty) {
       channel?.sendInput('\r');
     } else {
+      final paste = AttachedImage.closeReference(text, attached: files.isNotEmpty);
       // Bracketed only for a program that asked for it: others would get the markers as text.
-      channel?.sendInput(_terminal.bracketedPasteMode ? '\x1b[200~$text\x1b[201~' : text);
+      channel?.sendInput(_terminal.bracketedPasteMode ? '\x1b[200~$paste\x1b[201~' : paste);
       // An Enter in the same read as the paste is taken as part of it (Claude Code), so send it apart.
       // Dropped if the pane was switched meanwhile: its channel is closed.
       Future.delayed(const Duration(milliseconds: 150), () {
@@ -647,11 +662,11 @@ class _TerminalScreenState extends State<TerminalScreen> {
     final trimmed = typed.trim();
     final wsId = widget.client.selectedPane?.workspaceId;
     if (trimmed.startsWith('/')) _rememberCommand(trimmed, wsId);
-    if (command != null) return;
+    if (command != null) return true;
     _message.clear();
     if (files.isNotEmpty) setState(() => TerminalScreen._attachments.remove(_draftKey));
-    if (text.trim().isEmpty) return;
-    _rememberHistory(text, wsId);
+    if (text.trim().isNotEmpty) _rememberHistory(text, wsId);
+    return true;
   }
 
   /// Keeps the latest sent slash commands (`/models`…) for one-tap resend, newest first, prioritized by workspace.
@@ -768,6 +783,9 @@ class _TerminalScreenState extends State<TerminalScreen> {
   /// Picks a file of any kind and uploads it to go with the message ([_upload]).
   Future<void> _attachFile() async {
     if (_uploading) return;
+    // The picker is another activity: Android closes the keyboard for it, and as the box never loses its
+    // focus, nothing opens it again.
+    _keyboardAfterPick = Platform.isAndroid && _messageFocus.hasFocus && MediaQuery.viewInsetsOf(context).bottom > 0;
     late final AttachedFile? file;
     try {
       if (Platform.isAndroid) {
@@ -779,9 +797,26 @@ class _TerminalScreenState extends State<TerminalScreen> {
       }
     } catch (e) {
       return _attachError('Could not attach that file (${e is PlatformException ? e.message : e}).');
+    } finally {
+      // Its answer comes before the app is back in front, or after, with a file that had to be downloaded.
+      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) _reopenKeyboard();
     }
     if (file == null || !mounted) return; // picked nothing
     await _upload(file, failure: 'Could not attach that file');
+  }
+
+  bool _keyboardAfterPick = false; // the picker closed it
+
+  /// Opens the keyboard again after the file picker, now that the app is in front.
+  Future<void> _reopenKeyboard() async {
+    if (!_keyboardAfterPick) return;
+    _keyboardAfterPick = false;
+    // Android may not have given the window its input back yet: ask once more if it didn't open.
+    for (final wait in const [Duration.zero, Duration(milliseconds: 300)]) {
+      await Future.delayed(wait);
+      if (!mounted || !_messageFocus.hasFocus || MediaQuery.viewInsetsOf(context).bottom > 0) return;
+      SystemChannels.textInput.invokeMethod<void>('TextInput.show').ignore();
+    }
   }
 
   /// A file shared to the app ([HerdrClientService.sharedFile]) attaches to this pane's box, once
@@ -1991,43 +2026,86 @@ class _TerminalScreenState extends State<TerminalScreen> {
     }
   }
 
-  Future<void> _openCommandSheet(AgentModel agent, String paneId, {required bool chat}) async {
-    final client = widget.client;
-    final m = client.machine;
-    final rawModel = _feed?.model;
+  /// The pane (`machine/pane`) whose models show above the box.
+  String? _modelsFor;
+
+  /// Shows or hides the models above the box, or opens the agent's own picker when they aren't known here.
+  void _toggleModels(AgentModel agent) {
     final config = HarnessModels.configFor(agent.name);
-    final result = await showCommandSheet(
-      context,
-      harness: agent.name,
-      currentRaw: rawModel,
-      activeModelLabel: client.activeModelFor(m, paneId, agent.name, rawModel),
-      initialModels: client.cachedModels(m, agent.name),
-      fetchModels: ({bool force = false}) => client.fetchModels(m, agent.name, force: force),
-      recentCommands: _contextualItems(_recentCommands, 'recent_commands'),
-    );
-    if (!mounted || result == null) return;
-    switch (result) {
-      case SelectedModel(:final choice):
-        if (agent.status == 'blocked') {
-          client.onError?.call('Answer in the terminal first.');
-          return;
-        }
-        final feed = _feed;
-        final err = await client.switchModel(m, paneId, agent.name, choice, transcriptModel: rawModel);
-        if (!mounted) return;
-        if (err != null) {
-          client.onError?.call(err);
-        } else if (feed != null) {
-          Future.delayed(const Duration(milliseconds: 1500), () {
-            if (mounted && _feed == feed) feed.poll();
-          });
-        }
-      case OpenTerminalPicker():
-        if (chat) _setChat(false, visit: true);
-        _sendMessage(config.pickerCommand);
-      case RunSlashCommand(:final command):
-        _sendMessage(command);
+    if (HarnessModels.staticChoices(agent.name).isEmpty && !config.supportsDynamicList) return _openModelPicker(agent);
+    setState(() => _modelsFor = _modelsFor == _draftKey ? null : _draftKey);
+  }
+
+  void _openModelPicker(AgentModel agent) {
+    setState(() => _modelsFor = null);
+    _sendMessage(HarnessModels.configFor(agent.name).pickerCommand);
+  }
+
+  Future<void> _pickModel(AgentModel agent, String paneId, ModelChoice? choice) async {
+    setState(() => _modelsFor = null);
+    if (choice == null) return; // the one in use
+    final client = widget.client, feed = _feed;
+    if (agent.status == 'blocked') return client.onError?.call('Answer in the terminal first.');
+    final error = await client.switchModel(client.machine, paneId, agent.name, choice, transcriptModel: feed?.model);
+    if (error != null) client.onError?.call(error);
+    if (mounted && feed != null && _feed == feed) feed.poll();
+  }
+
+  /// What shows above the box, if anything: what Claude asks about a switch, the models, or the slash
+  /// commands being typed.
+  Widget _composerPanel(AgentModel agent, String paneId) {
+    final client = widget.client, m = client.machine;
+    final maxHeight = ((MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom) * 0.4)
+        .clamp(96.0, 280.0);
+    if (client.modelSwitch(m, paneId) case ModelSwitch(:final prompt?, :final answering)) {
+      return ComposerPanel(
+        maxHeight: maxHeight,
+        child: ModelPromptCard(
+          prompt: prompt,
+          answering: answering || !client.connected,
+          onAnswer: (option) async {
+            final error = await client.answerModelPrompt(m, paneId, option);
+            if (error != null) client.onError?.call(error);
+          },
+        ),
+      );
     }
+    if (_modelsFor != null && _modelsFor == _draftKey && client.connected) {
+      return TapRegion(
+        groupId: _modelsFor,
+        onTapOutside: (_) => setState(() => _modelsFor = null),
+        child: ComposerPanel(
+          maxHeight: maxHeight,
+          child: ModelList(
+            key: ValueKey(_modelsFor),
+            harness: agent.name,
+            current: client.activeModelFor(m, paneId, agent.name, _feed?.model),
+            initial: client.cachedModels(m, agent.name),
+            fetch: ({bool force = false}) => client.fetchModels(m, agent.name, force: force),
+            onPick: (choice) => _pickModel(agent, paneId, choice),
+            onTerminal: () => _openModelPicker(agent),
+          ),
+        ),
+      );
+    }
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: _message,
+      builder: (context, value, _) {
+        final commands = client.connected
+            ? HarnessModels.suggest(agent.name, value.text, _contextualItems(_recentCommands, 'recent_commands'))
+            : const <HarnessCommand>[];
+        if (commands.isEmpty) return const SizedBox.shrink();
+        return ComposerPanel(
+          maxHeight: maxHeight,
+          child: CommandSuggestions(
+            commands: commands,
+            onPick: (command) {
+              if (_sendMessage(command)) _message.clear();
+            },
+          ),
+        );
+      },
+    );
   }
 
   /// Follows the transcript only while its chat is on screen.
@@ -2088,7 +2166,9 @@ class _TerminalScreenState extends State<TerminalScreen> {
       }
       return;
     }
-    if (_currentAgent()?.status == 'working' || feed.pending.any((p) => p.queued)) {
+    if (_currentAgent()?.status == 'working' ||
+        client.modelSwitch(client.machine, pane) != null ||
+        feed.pending.any((p) => p.queued)) {
       feed.queue(text);
       return;
     }
@@ -2923,6 +3003,14 @@ class _TerminalScreenState extends State<TerminalScreen> {
                   ],
                 ),
               ),
+            if (currentAgent != null && pane != null && (chat || (!client.hideMessageTerminal && !keyBar)))
+              ColoredBox(
+                color: background,
+                child: ListenableBuilder(
+                  listenable: Listenable.merge([_feed]),
+                  builder: (_, __) => _composerPanel(currentAgent, pane.id),
+                ),
+              ),
             // The chat always has its box: it's the only way to write there.
             if (chat || (!client.hideMessageTerminal && !keyBar))
               Container(
@@ -3032,34 +3120,51 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                             _feed?.model,
                                           );
                                           final color = client.connected ? scheme.onSurfaceVariant : scheme.outline;
-                                          return Tooltip(
-                                            message: 'Model & commands',
-                                            child: InkWell(
-                                              borderRadius: BorderRadius.circular(16),
-                                              onTap: client.connected
-                                                  ? () => _openCommandSheet(currentAgent, pane.id, chat: chat)
-                                                  : null,
-                                              child: Padding(
-                                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                                child: Row(
-                                                  mainAxisSize: MainAxisSize.min,
-                                                  children: [
-                                                    Flexible(
-                                                      child: Text(
-                                                        activeModel ?? 'Model',
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow.ellipsis,
-                                                        style: Theme.of(context)
-                                                            .textTheme
-                                                            .labelMedium
-                                                            ?.copyWith(color: color),
+                                          final switching = client.modelSwitch(client.machine, pane.id) != null;
+                                          return TapRegion(
+                                            groupId: _draftKey,
+                                            child: Tooltip(
+                                              message: 'Model',
+                                              child: InkWell(
+                                                canRequestFocus: false,
+                                                borderRadius: BorderRadius.circular(16),
+                                                onTap: client.connected && !switching
+                                                    ? () => _toggleModels(currentAgent)
+                                                    : null,
+                                                child: Padding(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                                  child: Row(
+                                                    mainAxisSize: MainAxisSize.min,
+                                                    children: [
+                                                      Flexible(
+                                                        child: Text(
+                                                          activeModel ?? 'Model',
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow.ellipsis,
+                                                          style: Theme.of(context)
+                                                              .textTheme
+                                                              .labelMedium
+                                                              ?.copyWith(color: color),
+                                                        ),
                                                       ),
-                                                    ),
-                                                    const SizedBox(width: 2),
-                                                    Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: color),
-                                                  ],
+                                                      const SizedBox(width: 4),
+                                                      if (switching)
+                                                        const SizedBox.square(
+                                                          dimension: 12,
+                                                          child: CircularProgressIndicator(strokeWidth: 2),
+                                                        )
+                                                      else
+                                                        Icon(
+                                                          _modelsFor != null && _modelsFor == _draftKey
+                                                              ? Icons.keyboard_arrow_down_rounded
+                                                              : Icons.keyboard_arrow_up_rounded,
+                                                          size: 16,
+                                                          color: color,
+                                                        ),
+                                                    ],
+                                                  ),
                                                 ),
-                                              ),
+                                            ),
                                             ),
                                           );
                                         }

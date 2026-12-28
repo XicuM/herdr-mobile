@@ -49,6 +49,15 @@ void main() {
     expect(AttachedImage.pickClipboardType(''), isNull);
   });
 
+  test('closeReference puts a space after a reference that ends the message', () {
+    expect(AttachedImage.closeReference('see @/a/img.png'), 'see @/a/img.png ');
+    expect(AttachedImage.closeReference('@"/a/my img.png"'), '@"/a/my img.png" ');
+    expect(AttachedImage.closeReference('see @/a/my img.png', attached: true), 'see @/a/my img.png ');
+    expect(AttachedImage.closeReference('see @/a/img.png please'), 'see @/a/img.png please');
+    expect(AttachedImage.closeReference('mail me@x.org'), 'mail me@x.org');
+    expect(AttachedImage.closeReference('/compact'), '/compact');
+  });
+
   test('formatReference formats for each agent', () {
     expect(AttachedImage.formatReference('codex', 'img.png'), 'img.png ');
     expect(AttachedImage.formatReference('codex', 'my img.png'), '"my img.png" ');

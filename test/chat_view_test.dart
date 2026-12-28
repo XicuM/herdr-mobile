@@ -17,6 +17,7 @@ import 'package:herdr_mobile/ui/screens/terminal_screen.dart';
 import 'package:herdr_mobile/ui/widgets/agent_avatar.dart';
 import 'package:herdr_mobile/ui/widgets/attachment_preview.dart';
 import 'package:herdr_mobile/ui/widgets/chat_view.dart';
+import 'package:herdr_mobile/ui/widgets/composer_panel.dart';
 import 'package:herdr_mobile/ui/widgets/keyboard_accessory_bar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xterm/xterm.dart';
@@ -355,7 +356,7 @@ void main() {
     expect(TerminalScreen.hasDraft('p1', m), isTrue);
     await tester.tap(find.byTooltip('Send'));
     await tester.pump();
-    expect(sent, ['Look @/f/shot.png @/f/notes.txt']);
+    expect(sent, ['Look @/f/shot.png @/f/notes.txt ']);
     expect(find.byType(AttachmentPreviews), findsNothing);
     expect(TerminalScreen.hasDraft('p1', m), isFalse);
     await close(tester);
@@ -384,7 +385,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.byTooltip('Send'));
     await tester.pump();
-    expect(sent, ['@/f/shot.png']);
+    expect(sent, ['@/f/shot.png ']);
     await close(tester);
   });
 
@@ -1498,7 +1499,7 @@ void main() {
     });
   });
 
-  group('Model selector and commands sheet', () {
+  group('Models and commands above the box', () {
     testWidgets('Claude chat shows model in composer chip and switches without leaving chat', (tester) async {
       await open(tester, agent: 'claude');
       log.add(jsonEncode({
@@ -1517,22 +1518,33 @@ void main() {
 
       expect(find.text('Opus 5.6'), findsOneWidget);
 
-      await tester.tap(find.byTooltip('Model & commands'));
+      await tester.tap(find.byTooltip('Model'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Recent messages'), findsNothing);
-      expect(find.text('/compact'), findsOneWidget);
-
-      await tester.tap(find.text('Model'));
-      await tester.pumpAndSettle();
-
+      expect(find.byType(BottomSheet), findsNothing);
       expect(find.text('Sonnet'), findsOneWidget);
-      await tester.tap(find.text('Sonnet'));
+      expect(find.text('Fable'), findsOneWidget);
+      // The one in use is ticked, and tapping it only closes the list.
+      expect(find.descendant(of: find.byType(ModelList), matching: find.byIcon(Icons.check)), findsOneWidget);
+      await tester.tap(find.text('Opus'));
       await tester.pumpAndSettle();
+      expect(find.byType(ModelList), findsNothing);
+      expect(sent, isEmpty);
 
+      var screen = '';
+      client.screenText = () async => screen;
+      await tester.tap(find.byTooltip('Model'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sonnet'));
+      await tester.pump();
       expect(sent, ['/model sonnet']);
       expect(find.byType(ChatView), findsOneWidget);
-      expect(find.text('Sonnet'), findsOneWidget);
+      expect(find.text('Opus 5.6'), findsOneWidget); // until Claude says so
+      screen = '❯ /model sonnet\n  ⎿  Set model to Sonnet 5.6 and saved as your default for\n     new sessions\n';
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('Sonnet 5.6'), findsOneWidget);
       await close(tester);
     });
 
@@ -1588,10 +1600,7 @@ void main() {
 
       expect(find.text('Gemini Neon (Medium)'), findsOneWidget);
 
-      await tester.tap(find.byTooltip('Model & commands'));
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.text('Model'));
+      await tester.tap(find.byTooltip('Model'));
       await tester.pumpAndSettle();
 
       expect(find.text('Gemini Carbon (High)'), findsOneWidget);
@@ -1604,51 +1613,100 @@ void main() {
       await close(tester);
     });
 
-    testWidgets('Commands sheet runs slash command and Open picker in terminal leaves chat', (tester) async {
+    testWidgets('What Claude asks about a switch shows above the box, and messages wait for it', (tester) async {
       await open(tester, agent: 'claude');
-      expect(find.byType(ChatView), findsOneWidget);
-
-      await tester.tap(find.byTooltip('Model & commands'));
+      var selected = 0;
+      String asks() => """
+❯ /model opus
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Switch model?
+  Your next response will be slower and use
+  more tokens
+  ${selected == 0 ? '❯' : ' '} 1. Yes, switch to Opus 5.6
+  ${selected == 1 ? '❯' : ' '} 2. No, go back
+  enter to confirm · esc to cancel
+""";
+      var screen = '';
+      final pressed = <String>[];
+      client
+        ..screenText = (() async => screen)
+        ..pressKeys = (keys) async {
+          pressed.addAll(keys);
+          if (keys.first == 'down') {
+            selected = 1;
+            screen = asks();
+          } else {
+            screen = '❯ /model opus\n  ⎿  Kept model as Haiku 5.5\n';
+          }
+        };
+      await tester.tap(find.byTooltip('Model'));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('Opus'));
+      screen = asks();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump();
+      expect(find.text('Switch model?'), findsOneWidget);
+      expect(find.text('Your next response will be slower and use more tokens'), findsOneWidget);
 
-      await tester.tap(find.descendant(of: find.byType(BottomSheet), matching: find.text('Model')));
+      await tester.enterText(find.byType(TextField), 'hello');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pump();
+      expect(sent, ['/model opus']); // its Enter would have answered
+
+      await tester.tap(find.text('No, go back'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(pressed, ['down', 'enter']);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      expect(find.text('Switch model?'), findsNothing);
+      expect(sent, ['/model opus', 'hello']);
+      await close(tester);
+    });
+
+    testWidgets('More in terminal leaves the chat for the agent\'s own picker', (tester) async {
+      await open(tester, agent: 'claude');
+      await tester.tap(find.byTooltip('Model'));
       await tester.pumpAndSettle();
-
-      expect(find.text('Open picker in terminal'), findsOneWidget);
-      await tester.tap(find.text('Open picker in terminal'));
+      await tester.drag(find.byType(ModelList), const Offset(0, -300));
+      await tester.pump();
+      await tester.tap(find.text('More in terminal…'));
       await tester.pump(const Duration(milliseconds: 250));
       await tester.pumpAndSettle();
-
       expect(find.byType(ChatView), findsNothing);
       await close(tester);
     });
 
-    testWidgets('Commands sheet runs /compact and leaves chat for terminal', (tester) async {
+    testWidgets('Typing / suggests commands, and tapping one sends it', (tester) async {
       await open(tester, agent: 'claude');
-      expect(find.byType(ChatView), findsOneWidget);
-
-      await tester.tap(find.byTooltip('Model & commands'));
-      await tester.pumpAndSettle();
-
+      expect(find.byType(CommandSuggestions), findsNothing);
+      await tester.enterText(find.byType(TextField), '/');
+      await tester.pump();
+      expect(find.text('/compact'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), '/comp');
+      await tester.pump();
+      expect(find.text('/plan'), findsNothing);
+      await tester.enterText(find.byType(TextField), '/compact now');
+      await tester.pump();
+      expect(find.byType(CommandSuggestions), findsNothing);
+      await tester.enterText(find.byType(TextField), '/comp');
+      await tester.pump();
       await tester.tap(find.text('/compact'));
       await tester.pump(const Duration(milliseconds: 250));
       await tester.pumpAndSettle();
-
-      expect(find.byType(ChatView), findsNothing);
+      expect(find.byType(ChatView), findsNothing); // its menu shows only in the terminal
+      expect(TerminalScreen.hasDraft('p1', m), isFalse);
       await close(tester);
     });
 
-    testWidgets('Non-chat harness shows Model & commands chip with /models row', (tester) async {
+    testWidgets('An agent whose models are not known opens its own picker', (tester) async {
       await open(tester, agent: 'opencode', chat: false);
-      expect(find.byType(ChatView), findsNothing);
-
-      await tester.tap(find.byTooltip('Model & commands'));
+      await tester.tap(find.byTooltip('Model'));
       await tester.pumpAndSettle();
-
-      expect(find.descendant(of: find.byType(BottomSheet), matching: find.text('Model')), findsOneWidget);
-      expect(find.text('/models'), findsOneWidget);
-      expect(find.text('/compact'), findsOneWidget);
-      expect(find.text('Recent messages'), findsNothing);
+      expect(find.byType(ModelList), findsNothing);
       await close(tester);
     });
   });

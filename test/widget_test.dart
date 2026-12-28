@@ -2409,7 +2409,7 @@ void main() {
 
       expect(find.byTooltip('History and recent commands'), findsNothing);
       expect(find.text('Recent messages'), findsNothing);
-      expect(find.byTooltip('Model & commands'), findsNothing);
+      expect(find.byTooltip('Model'), findsNothing);
       expect(find.byTooltip('Attach file'), findsOneWidget);
       expect(find.byTooltip('Control keys'), findsOneWidget);
       TerminalScreen.clearDraftsForTesting();

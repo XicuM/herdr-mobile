@@ -4,6 +4,7 @@ import "dart:typed_data";
 import 'package:flutter_test/flutter_test.dart';
 import 'package:herdr_mobile/models/transcript.dart';
 import 'package:herdr_mobile/services/chat_feed.dart';
+import 'package:herdr_mobile/services/harness_models.dart';
 import 'package:herdr_mobile/services/hc.dart';
 import 'package:herdr_mobile/services/herdr_client.dart';
 import 'package:herdr_mobile/services/pty_channel.dart';
@@ -154,4 +155,46 @@ void main() {
       client.dispose();
     }
   }, skip: !local || Platform.environment['HC_BLOCKED_TEST'] != '1');
+
+  // Only with HC_MODEL_TEST=1: it runs a Claude Code of its own and has it answer once. Run it after Claude
+  // Code updates, since what it asks is read off its screen. It answers no, so no default changes.
+  test('What Claude Code asks about a switch is read and answered', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    SharedPreferences.setMockInitialValues({});
+    final link = await HcLink.local();
+    final client = HerdrClientService()..setMachines(['local'], [], ['local']);
+    await client.connectForTesting('local', link);
+    final run = await link.call('terminal.run', {
+      'argv': ['claude', '--model', 'haiku'],
+      'cwd': Directory.current.path,
+      'bg': true,
+      'labels': {'herdr-mobile-test': '1'},
+    }) as Map;
+    final address = (run['terminal'] ?? run)['address'] as String;
+    try {
+      await Future.delayed(const Duration(seconds: 8));
+      await link.call('terminal.send', {'terminal': address, 'text': 'Reply only: ok', 'wait': true, 'timeout': 30});
+      expect(await client.switchModel('local', address, 'claude', const ModelChoice(id: 'opus', label: 'Opus')), isNull);
+      Future<void> until(bool Function() done) async {
+        for (var i = 0; i < 80 && !done(); i++) {
+          await Future.delayed(const Duration(milliseconds: 100));
+        }
+      }
+
+      await until(() => client.modelSwitch('local', address)?.prompt != null);
+      final prompt = client.modelSwitch('local', address)!.prompt!;
+      // ignore: avoid_print
+      print('${prompt.title} ${prompt.body} ${prompt.options}');
+      expect(prompt.options, hasLength(2));
+      final no = prompt.options.firstWhere((o) => o.startsWith('No'));
+      expect(await client.answerModelPrompt('local', address, no), isNull);
+      await until(() => client.modelSwitch('local', address) == null);
+      expect(client.modelSwitch('local', address), isNull);
+      expect('${await link.call('terminal.read', {'terminal': address})}', contains('Kept model as'));
+      expect(client.activeModelFor('local', address, 'claude', null), isNull);
+    } finally {
+      await link.call('terminal.kill', {'terminal': address}).catchError((_) => null);
+      client.dispose();
+    }
+  }, skip: !local || Platform.environment['HC_MODEL_TEST'] != '1', timeout: const Timeout(Duration(seconds: 90)));
 }

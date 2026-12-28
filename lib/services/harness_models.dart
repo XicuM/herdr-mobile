@@ -54,6 +54,7 @@ class HarnessModels {
     ModelChoice(id: 'opus', label: 'Opus'),
     ModelChoice(id: 'sonnet', label: 'Sonnet'),
     ModelChoice(id: 'haiku', label: 'Haiku'),
+    ModelChoice(id: 'fable', label: 'Fable'),
   ];
 
   static String normalize(String harness) {
@@ -161,6 +162,19 @@ class HarnessModels {
       'opencode' => _opencodeCommands,
       _ => _defaultCommands,
     };
+  }
+
+  /// The slash commands [typed] may become, [recent] ones first: none once it has a space, or isn't one.
+  static List<HarnessCommand> suggest(String harness, String typed, List<String> recent) {
+    if (!typed.startsWith('/') || typed.contains(RegExp(r'\s'))) return const [];
+    final known = [...commandsFor(harness), HarnessCommand(configFor(harness).pickerCommand, 'Choose a model')];
+    final lower = typed.toLowerCase();
+    final seen = <String>{};
+    return [
+      for (final c in recent)
+        if (c.startsWith('/')) known.where((k) => k.command == c).firstOrNull ?? HarnessCommand(c, ''),
+      ...known,
+    ].where((c) => c.command.toLowerCase().startsWith(lower) && seen.add(c.command)).toList();
   }
 
   static Future<List<ModelChoice>> fetch(

@@ -97,6 +97,13 @@ class AttachedImage {
     return safe.replaceAll('.', '').isEmpty ? 'file' : safe;
   }
 
+  static final _endsInReference = RegExp(r'(^|\s)@("[^"]*"|\S+)$');
+
+  /// [text] with a space after it when it ends in an `@`-reference, its own or an [attached] file's: with
+  /// none, Claude Code's file menu stays open and Enter picks from it instead of sending.
+  static String closeReference(String text, {bool attached = false}) =>
+      attached || _endsInReference.hasMatch(text) ? '$text ' : text;
+
   /// Formats [path] in [agent]'s own mention syntax. Mirrors what each harness's
   /// @ completion inserts (and herdr-obsidian / herdr-companion).
   static String formatReference(String? agent, String path) {

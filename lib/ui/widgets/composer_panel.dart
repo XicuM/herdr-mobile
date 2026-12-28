@@ -1,0 +1,245 @@
+import 'package:flutter/material.dart';
+
+import '../../models/model_switch.dart';
+import '../../services/harness_models.dart';
+
+const _mono = 'MesloLGS Nerd Font Mono';
+
+/// What shows just above the message box, in the page rather than over it, so the keyboard stays up: the
+/// models, the slash commands being typed, or what Claude asks about a switch.
+class ComposerPanel extends StatelessWidget {
+  const ComposerPanel({super.key, required this.maxHeight, required this.child});
+
+  final double maxHeight;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+        child: Material(
+          color: Theme.of(context).colorScheme.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(16),
+          clipBehavior: Clip.antiAlias,
+          child: ConstrainedBox(constraints: BoxConstraints(maxHeight: maxHeight), child: child),
+        ),
+      );
+}
+
+/// A 44dp line of the panel.
+class _Row extends StatelessWidget {
+  const _Row({required this.child, this.trailing, this.selected = false, required this.onTap});
+
+  final Widget child;
+  final Widget? trailing;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        selected: selected,
+        child: InkWell(
+          onTap: onTap,
+          canRequestFocus: false, // the box keeps it, and with it the keyboard
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(children: [
+                Expanded(child: child),
+                if (trailing != null) ...[const SizedBox(width: 12), trailing!],
+              ]),
+            ),
+          ),
+        ),
+      );
+}
+
+/// The models [harness] can switch to, a line each, the [current] one ticked.
+class ModelList extends StatefulWidget {
+  const ModelList({
+    super.key,
+    required this.harness,
+    required this.current,
+    required this.initial,
+    required this.fetch,
+    required this.onPick,
+    required this.onTerminal,
+  });
+
+  final String harness;
+  final String? current;
+  final List<ModelChoice>? initial;
+  final Future<List<ModelChoice>> Function({bool force}) fetch;
+
+  /// The model tapped, or null for the one already in use.
+  final void Function(ModelChoice? choice) onPick;
+  final VoidCallback onTerminal;
+
+  @override
+  State<ModelList> createState() => _ModelListState();
+}
+
+class _ModelListState extends State<ModelList> {
+  late final _dynamic = HarnessModels.configFor(widget.harness).supportsDynamicList;
+  late List<ModelChoice> _models = widget.initial ?? const [];
+  bool _loading = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_dynamic && _models.isEmpty) _load();
+  }
+
+  Future<void> _load({bool force = false}) async {
+    _loading = true;
+    _error = null;
+    try {
+      _models = await widget.fetch(force: force);
+    } catch (e) {
+      _error = '$e';
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context), scheme = theme.colorScheme;
+    final current = widget.current?.trim() ?? '';
+    final known = _models.any((c) => HarnessModels.matchesChoice(current, c));
+    return ListView(
+      shrinkWrap: true,
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      children: [
+        if (HarnessModels.normalize(widget.harness) == 'claude')
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
+            child: Text('Also sets the default for new sessions there',
+                style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+          ),
+        // In use, but not one of those offered.
+        if (current.isNotEmpty && !known) _model(context, ModelChoice(id: current, label: current), true),
+        for (final c in _models) _model(context, c, HarnessModels.matchesChoice(current, c)),
+        if (_loading)
+          const SizedBox(
+            height: 44,
+            child: Center(child: SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))),
+          ),
+        if (_error != null)
+          _Row(
+            onTap: () => setState(() => _load(force: true)),
+            trailing: const Text('Retry'),
+            child: Text(_error!,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(color: scheme.error)),
+          ),
+        _Row(
+          onTap: widget.onTerminal,
+          trailing: _dynamic && !_loading && _error == null
+              ? IconButton(
+                  tooltip: 'Refresh models',
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.refresh, size: 18),
+                  onPressed: () => setState(() => _load(force: true)),
+                )
+              : null,
+          child: Text('More in terminal…',
+              style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant)),
+        ),
+      ],
+    );
+  }
+
+  Widget _model(BuildContext context, ModelChoice choice, bool selected) {
+    final scheme = Theme.of(context).colorScheme;
+    return _Row(
+      selected: selected,
+      onTap: () => widget.onPick(selected ? null : choice),
+      trailing: selected ? Icon(Icons.check, size: 18, color: scheme.primary) : null,
+      child: Text(choice.label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: selected ? scheme.primary : null)),
+    );
+  }
+}
+
+/// The slash commands that what's typed may become; a tap sends one.
+class CommandSuggestions extends StatelessWidget {
+  const CommandSuggestions({super.key, required this.commands, required this.onPick});
+
+  final List<HarnessCommand> commands;
+  final void Function(String command) onPick;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return ListView(
+      shrinkWrap: true,
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      children: [
+        for (final c in commands)
+          _Row(
+            onTap: () => onPick(c.command),
+            child: Row(children: [
+              Flexible(
+                child: Text(c.command,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(fontFamily: _mono)),
+              ),
+              if (c.description.isNotEmpty) ...[
+                const SizedBox(width: 12),
+                Flexible(
+                  child: Text(c.description,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                ),
+              ],
+            ]),
+          ),
+      ],
+    );
+  }
+}
+
+/// What Claude asks before it switches, in its own words, with its own answers.
+class ModelPromptCard extends StatelessWidget {
+  const ModelPromptCard({super.key, required this.prompt, required this.answering, required this.onAnswer});
+
+  final ModelPrompt prompt;
+  final bool answering;
+  final void Function(String option) onAnswer;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(prompt.title, style: theme.textTheme.titleSmall),
+          if (prompt.body.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(prompt.body,
+                style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+          ],
+          const SizedBox(height: 4),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
+            children: [
+              for (final o in prompt.options)
+                TextButton(onPressed: answering ? null : () => onAnswer(o), child: Text(o)),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
