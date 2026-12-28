@@ -1030,6 +1030,10 @@ mkdir -p "$d" && cd "$d" && pwd''',
               }
             },
       onPending: () => _keepPending(m, paneId),
+      screenModel: () async {
+        final harness = snapshotOf(m)?.agentOf(paneId)?.name ?? '';
+        return HarnessModels.showsModel(harness) ? HarnessModels.modelOnScreen(harness, await _screenOf(m, paneId)) : null;
+      },
       onDispose: () {
         final feeds = _feeds[key];
         feeds?.remove(feed);

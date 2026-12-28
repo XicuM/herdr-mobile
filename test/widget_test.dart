@@ -3754,6 +3754,75 @@ void main() {
       expect(find.byIcon(Icons.attach_file), findsOneWidget);
       expect(find.textContaining('app.apk'), findsOneWidget);
     });
+
+    testWidgets('closeWithUndo tracks its LayerLink target on the same frame the keyboard closes', (tester) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final link = LayerLink();
+      final barKey = GlobalKey();
+      final client = HerdrClientService();
+      var closed = false;
+      final viewInsets = ValueNotifier(const EdgeInsets.only(bottom: 300));
+      late BuildContext scaffoldContext;
+
+      await tester.pumpWidget(
+        ValueListenableBuilder<EdgeInsets>(
+          valueListenable: viewInsets,
+          builder: (_, insets, __) => MediaQuery(
+            data: MediaQueryData(size: const Size(400, 800), viewInsets: insets),
+            child: MaterialApp(
+              home: Scaffold(
+                body: Builder(
+                  builder: (ctx) {
+                    scaffoldContext = ctx;
+                    return Column(
+                      children: [
+                        const Expanded(child: SizedBox()),
+                        CompositedTransformTarget(
+                          link: link,
+                          child: SizedBox(key: barKey, width: 400, height: 80),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      closeWithUndo(scaffoldContext, client, 'Tab closed', ['m/t1'], () async {
+        closed = true;
+      }, above: link);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      final barTopOpen = tester.getTopLeft(find.byKey(barKey)).dy;
+      final snackMaterial = find.ancestor(
+        of: find.text('Tab closed'),
+        matching: find.byType(Material),
+      ).first;
+      expect(barTopOpen, 420);
+      expect(tester.getBottomLeft(snackMaterial).dy, closeTo(barTopOpen - 8, 0.5));
+
+      // Dismiss the keyboard in a single frame and verify the banner moves down immediately.
+      viewInsets.value = EdgeInsets.zero;
+      await tester.pump();
+
+      final barTopClosed = tester.getTopLeft(find.byKey(barKey)).dy;
+      expect(barTopClosed, 720);
+      expect(tester.getBottomLeft(snackMaterial).dy, closeTo(barTopClosed - 8, 0.5));
+
+      // Tapping Undo still hits the moved banner and cancels the close.
+      await tester.tap(find.text('Undo'));
+      await tester.pump();
+      expect(find.text('Tab closed'), findsNothing);
+      expect(closed, isFalse);
+    });
   });
 }
 

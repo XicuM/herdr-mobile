@@ -11,6 +11,7 @@ const changelog = <(String, List<String>)>[
       'Agents can send files to your phone: turn it on when the app offers it, or on the page of a machine, then ask for one. Open, install or share it from the chat.',
       'A file an agent sends stays in the chat where it was sent, and a picture shows there.',
       'See and change the agent\'s model from the message box: the list opens just above it. When Claude asks before it switches, answer there too.',
+      'The message box is one row, with the terminal button and the model under it, and a new conversation shows its model too.',
       'Type / in the message box to see the agent\'s commands, with your own and your skills in Claude Code and OpenCode.',
       'The keyboard comes back after you attach a file.',
       'A message that ends with a file is sent, instead of staying in Claude\'s prompt.',
@@ -33,6 +34,8 @@ const changelog = <(String, List<String>)>[
       'The terminal\'s colours can be read in the light theme.',
       'Turning down the notification permission no longer makes the app ask again and again.',
       'Removing a computer from the search results no longer leaves an empty screen.',
+      'The workspaces open from a button at the bottom right, within reach of your thumb, on the right side of the screen.',
+      'The Undo bar no longer stays in the middle of the screen after the keyboard closes.',
     ]
   ),
   (

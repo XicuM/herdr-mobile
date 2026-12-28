@@ -46,6 +46,7 @@ class ChatFeed extends ChangeNotifier {
     this.save,
     this.onPending,
     this.onDispose,
+    this.screenModel,
   }) : pending = pending ?? [] {
     // One of another agent's, that ran in the same terminal before, isn't this one's.
     if (saved == null || saved.format != format) return;
@@ -71,6 +72,9 @@ class ChatFeed extends ChangeNotifier {
   final VoidCallback? onPending;
   final VoidCallback? onDispose;
 
+  /// The model the agent's screen names, asked while the transcript names none.
+  final Future<String?> Function()? screenModel;
+
   /// While it changes, it's kept this often, and once more when it's left.
   static const saveEvery = Duration(seconds: 15);
   DateTime? _savedAt;
@@ -85,8 +89,40 @@ class ChatFeed extends ChangeNotifier {
   String reason = '';
   List<ChatItem> items = const [];
 
-  /// The latest active model reported in the loaded transcript lines, if any.
-  String? model;
+  /// The latest active model reported in the loaded transcript lines; while they report none, as in a new
+  /// conversation, the one on the agent's screen, or the one before `/clear`.
+  String? get model => _said ?? _onScreen;
+  String? _said, _onScreen;
+  bool _readingScreen = false;
+  int _screenReads = 0;
+
+  void _setSaid(String? now) {
+    if (now == null && _said != null) {
+      _onScreen = _said;
+      _screenReads = 0;
+    }
+    _said = now;
+  }
+
+  /// A new conversation's is asked for each time, since `/model` changes it there with nothing written; one
+  /// with messages only a few times, until its first reply names it.
+  Future<void> _readScreen() async {
+    final read = screenModel;
+    if (read == null || !running || _readingScreen || _said != null) return;
+    if (state != ChatState.empty && (state != ChatState.ready || _onScreen != null || _screenReads >= 5)) return;
+    _readingScreen = true;
+    _screenReads++;
+    try {
+      final now = await read();
+      if (_disposed || _said != null || now == null || now == _onScreen) return;
+      _onScreen = now;
+      notifyListeners();
+    } catch (e) {
+      debugPrint('Reading the model off the screen failed: $e');
+    } finally {
+      _readingScreen = false;
+    }
+  }
 
   /// Sent and not in the transcript yet. The caller's list outlives this, so leaving the chat loses none.
   final List<PendingMessage> pending;
@@ -184,6 +220,7 @@ class ChatFeed extends ChangeNotifier {
     } finally {
       _busy = false;
     }
+    _readScreen().ignore(); // the chat doesn't wait for it
   }
 
   Future<void> _poll() async {
@@ -259,7 +296,7 @@ class ChatFeed extends ChangeNotifier {
       TranscriptFormat.codex => parseCodexTranscript(_lines),
       TranscriptFormat.opencode => parseOpenCodeTranscript(_lines),
     };
-    model = extractModel(format, _lines);
+    _setSaid(extractModel(format, _lines));
     state = items.isEmpty && !hasEarlier ? ChatState.empty : ChatState.ready;
     _settle();
     notifyListeners();
@@ -280,6 +317,7 @@ class ChatFeed extends ChangeNotifier {
     state = ChatState.unavailable;
     reason = why;
     _forget();
+    _onScreen = null;
     notifyListeners();
   }
 
@@ -289,7 +327,7 @@ class ChatFeed extends ChangeNotifier {
     _first = 1;
     _lines.clear();
     items = const [];
-    model = null;
+    _setSaid(null);
   }
 
   static String _words(String s) => s.replaceAll(RegExp(r'\s+'), ' ').trim();

@@ -419,7 +419,7 @@ ListTileThemeData drawerTiles(ThemeData theme) => ListTileThemeData(
       subtitleTextStyle: theme.textTheme.bodyMedium,
     );
 
-/// The workspaces panel, as the home screen's ☰ and the terminal's header open it: every machine that's on
+/// The workspaces panel, as the home screen's button and the terminal's header open it: every machine that's on
 /// with its workspaces. [open] runs once one is picked, to show it.
 class WorkspacesDrawer extends StatefulWidget {
   final HerdrClientService client;
@@ -626,11 +626,11 @@ Future<void> showWorkspaceContextMenu(
 OverlayEntry? _activeUndoEntry;
 Completer<bool>? _activeUndoCompleter;
 
-/// Shows [message] and an Undo action in a snackbar just above the bar whose key is [above] (the message bar),
+/// Shows [message] and an Undo action in a snackbar just above the bar linked by [above] (the message bar),
 /// or at the bottom of the screen when there is none, as Gmail's undo bars do, for four seconds or until
 /// another replaces it.
 Future<bool> _showUndoSnackBar(
-    BuildContext context, String message, GlobalKey? above) {
+    BuildContext context, String message, LayerLink? above) {
   _activeUndoCompleter?.complete(false);
   _activeUndoEntry?.remove();
   _activeUndoEntry = null;
@@ -659,66 +659,79 @@ Future<bool> _showUndoSnackBar(
   entry = OverlayEntry(
     builder: (ctx) {
       final scheme = Theme.of(ctx).colorScheme;
-      final bar = above?.currentContext?.findRenderObject() as RenderBox?;
-      final overlayBox = overlay.context.findRenderObject() as RenderBox?;
-      // Without a message bar, keep clear of the keyboard and the system's own bar.
+      // Without a message bar (or while unlinked), keep clear of the keyboard and the system's own bar.
       final systemInset = MediaQuery.paddingOf(ctx).bottom;
       final keyboard = MediaQuery.viewInsetsOf(ctx).bottom;
-      var bottom = 16.0 + (keyboard > systemInset ? keyboard : systemInset);
-      if (bar != null &&
-          bar.attached &&
-          overlayBox != null &&
-          overlayBox.attached) {
-        bottom = overlayBox.size.height -
-            bar.localToGlobal(Offset.zero, ancestor: overlayBox).dy +
-            8;
-      }
-      return Align(
-        alignment: Alignment.bottomCenter,
-        child: Padding(
-          padding: EdgeInsets.only(left: 12, right: 12, bottom: bottom),
-          // M3's widest snackbar, centred on a tablet.
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 640),
-            child: TweenAnimationBuilder<double>(
-              duration: const Duration(milliseconds: 200),
-              curve: Curves.easeOut,
-              tween: Tween(begin: 0, end: 1),
-              builder: (_, t, child) => Opacity(
-                  opacity: t,
-                  child: Transform.translate(
-                      offset: Offset(0, (1 - t) * 16), child: child)),
-              child: Material(
-                // M3's snackbar roles, as Gmail's: near white in a dark theme, charcoal in a light one.
-                color: scheme.inverseSurface,
-                elevation: 6,
-                borderRadius: BorderRadius.circular(8),
-                clipBehavior: Clip.antiAlias,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(message,
-                            style: TextStyle(
-                                color: scheme.onInverseSurface, fontSize: 14)),
-                      ),
-                      TextButton(
-                        style: TextButton.styleFrom(
-                          foregroundColor: scheme.inversePrimary,
-                          visualDensity: VisualDensity.compact,
-                        ),
-                        onPressed: () => dismiss(true),
-                        child: const Text('Undo',
-                            style: TextStyle(fontWeight: FontWeight.bold)),
-                      ),
-                    ],
-                  ),
+      final bottom = 16.0 + (keyboard > systemInset ? keyboard : systemInset);
+      final card = TweenAnimationBuilder<double>(
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOut,
+        tween: Tween(begin: 0, end: 1),
+        builder: (_, t, child) => Opacity(
+            opacity: t,
+            child: Transform.translate(
+                offset: Offset(0, (1 - t) * 16), child: child)),
+        child: Material(
+          // M3's snackbar roles, as Gmail's: near white in a dark theme, charcoal in a light one.
+          color: scheme.inverseSurface,
+          elevation: 6,
+          borderRadius: BorderRadius.circular(8),
+          clipBehavior: Clip.antiAlias,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(message,
+                      style: TextStyle(
+                          color: scheme.onInverseSurface, fontSize: 14)),
                 ),
-              ),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    foregroundColor: scheme.inversePrimary,
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  onPressed: () => dismiss(true),
+                  child: const Text('Undo',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                ),
+              ],
             ),
           ),
         ),
+      );
+      if (above == null) {
+        return Align(
+          alignment: Alignment.bottomCenter,
+          child: Padding(
+            padding: EdgeInsets.only(left: 12, right: 12, bottom: bottom),
+            // M3's widest snackbar, centred on a tablet.
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 640),
+              child: card,
+            ),
+          ),
+        );
+      }
+      final screenWidth = MediaQuery.sizeOf(ctx).width;
+      final maxBarWidth = above.leaderSize?.width ?? screenWidth;
+      final width = (maxBarWidth - 24).clamp(0.0, 640.0);
+      return Stack(
+        children: [
+          Positioned(
+            left: (screenWidth - width) / 2,
+            bottom: bottom,
+            width: width,
+            child: CompositedTransformFollower(
+              link: above,
+              targetAnchor: Alignment.topCenter,
+              followerAnchor: Alignment.bottomCenter,
+              offset: const Offset(0, -8),
+              showWhenUnlinked: true,
+              child: card,
+            ),
+          ),
+        ],
       );
     },
   );
@@ -743,7 +756,7 @@ Future<void> renameChatDialog(BuildContext context, HerdrClientService client, S
 /// when the screen has one.
 void closeWithUndo(BuildContext context, HerdrClientService client,
     String message, List<String> keys, Future<void> Function() close,
-    {GlobalKey? above}) {
+    {LayerLink? above}) {
   final undone = _showUndoSnackBar(context, message, above);
   client.closeUnlessUndone(keys, undone, close);
 }

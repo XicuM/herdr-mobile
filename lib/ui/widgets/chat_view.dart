@@ -237,7 +237,7 @@ class _ChatViewState extends State<ChatView> {
         return _notice(context, const Icon(Icons.speaker_notes_off_outlined), "Can't show this chat", feed.reason);
       case ChatState.empty when sending.isEmpty && !feed.resetting && widget.status != 'blocked':
         return _notice(context, AgentIcon(name: feed.format.displayName, size: 48), 'New conversation',
-            'What you and ${feed.format.displayName} say will show here.');
+            'What you and ${feed.format.displayName} say will show here.', terminal: false);
       case ChatState.empty || ChatState.ready:
         break;
     }
@@ -423,7 +423,7 @@ class _ChatViewState extends State<ChatView> {
     );
   }
 
-  Widget _notice(BuildContext context, Widget icon, String title, String text) => Center(
+  Widget _notice(BuildContext context, Widget icon, String title, String text, {bool terminal = true}) => Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: Column(
@@ -437,9 +437,11 @@ class _ChatViewState extends State<ChatView> {
               Text(title, style: Theme.of(context).textTheme.titleMedium),
               const SizedBox(height: 8),
               Text(text, textAlign: TextAlign.center),
-              const SizedBox(height: 16),
-              FilledButton.tonalIcon(
-                  onPressed: widget.onTerminal, icon: const Icon(Icons.terminal), label: const Text('Open terminal')),
+              if (terminal) ...[
+                const SizedBox(height: 16),
+                FilledButton.tonalIcon(
+                    onPressed: widget.onTerminal, icon: const Icon(Icons.terminal), label: const Text('Open terminal')),
+              ],
             ],
           ),
         ),

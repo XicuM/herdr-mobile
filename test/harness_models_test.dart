@@ -269,4 +269,19 @@ void main() {
       expect(extractModel(TranscriptFormat.opencode, lines), 'gemini-2.5-pro');
     });
   });
+
+  test('The model is read off an agent\'s screen', () {
+    String? claude(String s) => HarnessModels.modelOnScreen('claude', s);
+    expect(claude(' ▐▛███▛█   Claude Code v2.1.358\n▝▜██████▀  Opus 5.6 · Claude Team'), 'Opus 5.6');
+    expect(claude('Claude Code v2.1\n  Opus 5.6 (1M context) with high effort · Claude Max'), 'Opus 5.6');
+    expect(claude('╭─── Claude Code v2.1 ───╮\n│ Welcome back!  │\n│ Haiku 5.5 · Claude Max │'), 'Haiku 5.5');
+    const top = 'Claude Code v2.1\n Opus 5.6 · Claude Max\n';
+    expect(claude('$top  ⎿  Set model to `Sonnet 5.6` and saved'), 'Sonnet 5.6');
+    expect(claude('$top  ⎿  Set model to Default (Fable 5.2)'), 'Fable 5.2');
+    expect(claude('  ⎿  Set model to Haiku 5.5\n$top'), 'Opus 5.6'); // cleared since
+    expect(claude('❯ use Opus 5.6 · please'), isNull);
+    expect(HarnessModels.modelOnScreen('agy', '? for shortcuts    auto · Orchestrator · Gemini Neon · medium\n'),
+        'Gemini Neon (Medium)');
+    expect(HarnessModels.modelOnScreen('agy', 'Sign in'), isNull);
+  });
 }

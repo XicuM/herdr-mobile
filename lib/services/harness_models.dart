@@ -375,6 +375,38 @@ printf '%s\n' "$now"
     return trimmed;
   }
 
+  static final _claudeBanner = RegExp(r'Claude Code v\d');
+  static final _claudeOnBanner = RegExp(r'((?:Opus|Sonnet|Haiku|Fable) \d+(?:\.\d+)?|claude-[a-z0-9.-]+)[^·]* · ');
+  static final _claudeSet = RegExp(r'(?:Set model to|Kept model as) `?(?:Default \()?((?:Opus|Sonnet|Haiku|Fable)(?: \d+(?:\.\d+)?)?|claude-[a-z0-9.-]+)');
+  static final _agyFoot = RegExp(r' · ((?:Gemini|Claude|GPT)[^·]*?) · (low|medium|high|xhigh)\s*$');
+
+  /// Whether [modelOnScreen] can read [harness]'s screen.
+  static bool showsModel(String harness) => const {'claude', 'antigravity'}.contains(normalize(harness));
+
+  /// The model [harness]'s [screen] names, for a conversation whose transcript names none yet: Claude Code's
+  /// start screen, or what it said of a `/model` since; Antigravity's last row. Null when it isn't there.
+  static String? modelOnScreen(String harness, String screen) {
+    final rows = screen.split('\n');
+    switch (normalize(harness)) {
+      case 'claude':
+        final top = rows.lastIndexWhere(_claudeBanner.hasMatch);
+        for (final row in rows.skip(top + 1).toList().reversed) {
+          if (_claudeSet.firstMatch(row) case final m?) return m.group(1);
+        }
+        if (top < 0) return null;
+        // Under its title, a few rows down in the boxed one.
+        for (final row in rows.skip(top + 1).take(12)) {
+          if (_claudeOnBanner.firstMatch(row) case final m?) return m.group(1);
+        }
+        return null;
+      case 'antigravity':
+        final m = rows.reversed.map(_agyFoot.firstMatch).nonNulls.firstOrNull;
+        return m == null ? null : '${m.group(1)} (${_effort(m.group(2)!)})';
+      default:
+        return null;
+    }
+  }
+
   static bool matchesChoice(String? currentRaw, ModelChoice choice) {
     if (currentRaw == null || currentRaw.trim().isEmpty) return false;
     final cur = currentRaw.trim().toLowerCase();

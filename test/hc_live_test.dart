@@ -228,6 +228,9 @@ void main() {
     final address = (run['terminal'] ?? run)['address'] as String;
     try {
       await Future.delayed(const Duration(seconds: 8));
+      // Before any message, its model is read off its start screen.
+      final start = await link.call('terminal.read', {'terminal': address}) as Map;
+      expect(HarnessModels.modelOnScreen('claude', '${start['text']}'), startsWith('Haiku '));
       await link.call('terminal.send', {'terminal': address, 'text': 'Reply only: ok', 'wait': true, 'timeout': 30});
       expect(await client.switchModel('local', address, 'claude', const ModelChoice(id: 'opus', label: 'Opus')), isNull);
       Future<void> until(bool Function() done) async {

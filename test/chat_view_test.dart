@@ -468,6 +468,7 @@ void main() {
     final agentIcon = tester.widget<AgentIcon>(agentIconFinder);
     expect(agentIcon.name, 'Claude');
     expect(agentIcon.size, 48);
+    expect(find.text('Open terminal'), findsNothing);
     expect(find.descendant(of: find.byType(ChatView), matching: find.byIcon(Icons.forum_outlined)), findsNothing);
     await close(tester);
   });
@@ -1596,6 +1597,49 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       await tester.pumpAndSettle();
       expect(find.text('Sonnet 5.6'), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('A new conversation shows the model on Claude\'s screen, then its transcript\'s', (tester) async {
+      await open(tester, chat: false);
+      final read = client.chatExec!;
+      var started = false;
+      var screen = ' ▐▛███▛█   Claude Code v2.1.358\n▝▜██████▀  Opus 5.6 · Claude Team\n';
+      client
+        ..screenText = (() async => screen)
+        ..chatExec = (argv) async =>
+            started || argv.length < 7 ? read(argv) : (code: 0, out: 'none transcript\n', err: '', truncated: false);
+      await tester.tap(find.byTooltip('Show as chat'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Opus 5.6'), findsOneWidget);
+      // Switched on the computer, before any message.
+      screen += '  ⎿  Set model to Sonnet 5.6 and saved as your default\n';
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      expect(find.text('Sonnet 5.6'), findsOneWidget);
+      log.add(jsonEncode({
+        'type': 'assistant',
+        'uuid': 'n1',
+        'message': {'id': 'n1', 'model': 'claude-haiku-5-5', 'content': [{'type': 'text', 'text': 'Hi'}]},
+      }));
+      started = true;
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      expect(find.text('Haiku 5.5'), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('The box is one row, with the terminal and the model under it', (tester) async {
+      await open(tester);
+      final field = tester.getRect(find.byType(TextField));
+      expect(field.height, lessThanOrEqualTo(48));
+      for (final beside in ['Attach file', 'Send']) {
+        expect(tester.getCenter(find.byTooltip(beside)).dy, closeTo(field.center.dy, 1), reason: beside);
+      }
+      for (final under in ['Show terminal', 'Model']) {
+        expect(tester.getRect(find.byTooltip(under)).top, greaterThanOrEqualTo(field.bottom), reason: under);
+      }
       await close(tester);
     });
 
