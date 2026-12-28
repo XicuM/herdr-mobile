@@ -111,6 +111,12 @@ class _Conn {
   /// Each space's project icon, by root folder (null: none found), and the folders being asked now.
   final icons = <String, Uint8List?>{};
   final askingIcons = <String>{};
+
+  /// Each Antigravity pane's conversation title from `conversation_summaries.db`, by local address,
+  /// the `(pid, turn)` it was last queried for, and the addresses currently being queried.
+  final agyTitles = <String, String?>{};
+  final agyTitleKey = <String, (int, int)>{};
+  final askingAgyTitles = <String>{};
 }
 
 /// Every saved machine keeps its own connection, so several can be connected at once; each can be
@@ -2088,6 +2094,8 @@ mkdir -p "$d" && cd "$d" && pwd''',
             _syncDeliveries(m, notifyNew: true);
           case 'removed' || 'finished':
             c.terminals.remove(local);
+            c.agyTitles.remove(local);
+            c.agyTitleKey.remove(local);
             saved?.deleteChat(m, local);
             _sending.remove('$m/$local');
             _keepPending(m, local);
@@ -2170,21 +2178,23 @@ mkdir -p "$d" && cd "$d" && pwd''',
     void add(String address, String space, String tab, [String? name]) {
       final t = live[address]!;
       final fg = t['foreground'] as Map?;
+      final status = t['status'];
+      final app = status is Map ? '${status['app'] ?? fg?['name'] ?? ''}' : '';
+      final agentName = app.split('-').first;
+      final isAgy = agentName == 'antigravity' || agentName == 'agy';
+      final agyTitle = isAgy ? (c.agyTitles[address] ?? '') : '';
       panes.add(PaneModel.fromJson({
         'pane_id': address,
         'workspace_id': space,
         'tab_id': tab,
-        'title': t['title'] ?? '',
+        'title': agyTitle.isNotEmpty ? agyTitle : (t['title'] ?? ''),
         'cwd': fg?['cwd'] ?? t['cwd'] ?? '',
         'agent_status': _statusOf(t),
         'name': name,
       }));
-      final status = t['status'];
       if (status is Map) {
-        final app = '${status['app'] ?? fg?['name'] ?? ''}';
-        final name = app.split('-').first;
         agents.add(AgentModel.fromJson({
-          'agent': name,
+          'agent': agentName,
           'usage': _conns[parentOf(m) ?? m]?.usage[_providerOf(app) ?? _providerOf(fg?['name'])],
           'pane_id': address,
           'status': _statusOf(t),
@@ -2316,6 +2326,16 @@ mkdir -p "$d" && cd "$d" && pwd''',
             root,
     };
     if (unknownIcons.isNotEmpty && c.connected) _fetchIcons(m, unknownIcons);
+    final agyToAsk = <String, (int, int)>{};
+    for (final a in agents) {
+      if (a.name != 'antigravity' && a.name != 'agy') continue;
+      final t = live[a.paneId];
+      final pid = (t?['foreground'] as Map?)?['pid'] as int?;
+      if (pid == null) continue;
+      final key = (pid, (t?['turn'] as int?) ?? 0);
+      if (c.agyTitleKey[a.paneId] != key) agyToAsk[a.paneId] = key;
+    }
+    if (agyToAsk.isNotEmpty && c.connected && terminalLinkOf(m) != null) _fetchAgyTitles(m, agyToAsk);
     _keep(m);
   }
 
@@ -2422,6 +2442,163 @@ done''';
     for (final m in _machines) {
       final spaces = _conns[m]?.raw?.workspaces;
       if (spaces != null && isConnected(m)) _fetchGit(m, {for (final w in spaces) w.folder});
+    }
+  }
+
+  /// Looks up the conversation title (`title`, else `preview`) for each Antigravity process PID given as an
+  /// argument by matching its open fd on `*/presence/*.lock` or `*/conversations/*.db` against
+  /// `<appDataDir>/conversation_summaries.db`. Prints one line per PID, empty when unavailable.
+  static const agyTitlesScript = r'''
+export LC_ALL=C
+resolve_one() {
+  pid=$1
+  match=
+  scan_proc() {
+    for fd in "/proc/$1"/fd/*; do
+      t=$(readlink "$fd" 2>/dev/null) || continue
+      case "$t" in
+        */presence/*.lock) match=$t; return 0 ;;
+        */conversations/*.db) [ -n "$match" ] || match=$t ;;
+      esac
+    done
+    return 1
+  }
+  if [ -d "/proc/$pid/fd" ] && [ -r "/proc/$pid/fd" ]; then
+    scan_proc "$pid" || {
+      for p in $(ps -eo pid=,pgid= 2>/dev/null | awk -v g="$pid" '$2==g{print $1}'); do
+        [ "$p" = "$pid" ] && continue
+        scan_proc "$p" && break
+      done
+    }
+  elif [ ! -d /proc ] && command -v lsof >/dev/null 2>&1 && kill -0 "$pid" 2>/dev/null; then
+    for t in $(lsof -Fn -p "$pid" 2>/dev/null | sed -n 's/^n//p'); do
+      case "$t" in
+        */presence/*.lock) match=$t; break ;;
+        */conversations/*.db) [ -n "$match" ] || match=$t ;;
+      esac
+    done
+  fi
+  case "$match" in
+    */presence/*.lock)
+      d=${match%/presence/*}
+      id=${match##*/}; id=${id%.lock}
+      printf '%s\t%s\n' "$d" "$id"
+      ;;
+    */conversations/*.db)
+      d=${match%/conversations/*}
+      id=${match##*/}; id=${id%.db}
+      printf '%s\t%s\n' "$d" "$id"
+      ;;
+    *)
+      printf '\t\n'
+      ;;
+  esac
+}
+for pid; do
+  resolve_one "$pid"
+done | if command -v python3 >/dev/null 2>&1; then
+  python3 -c '
+import os, sqlite3, sys
+conns = {}
+try:
+    for line in sys.stdin:
+        parts = line.rstrip("\n").split("\t", 1)
+        if len(parts) != 2 or not parts[0] or not parts[1]:
+            print()
+            continue
+        d, cid = parts
+        db = os.path.join(d, "conversation_summaries.db")
+        out = ""
+        try:
+            con = conns.get(db)
+            if con is None:
+                if os.path.isfile(db):
+                    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=2)
+                    conns[db] = con
+            if con is not None:
+                row = con.execute(
+                    "SELECT COALESCE(NULLIF(title, \x27\x27), preview) FROM conversation_summaries WHERE conversation_id = ? LIMIT 1",
+                    (cid,),
+                ).fetchone()
+                if row and row[0]:
+                    out = " ".join(str(row[0]).split())
+        except Exception:
+            pass
+        print(out)
+finally:
+    for con in conns.values():
+        try:
+            con.close()
+        except Exception:
+            pass
+'
+elif command -v sqlite3 >/dev/null 2>&1; then
+  while IFS="$(printf '\t')" read -r d cid; do
+    db="$d/conversation_summaries.db"
+    if [ -n "$d" ] && [ -n "$cid" ] && [ -f "$db" ] && printf '%s' "$cid" | grep -Eq '^[A-Za-z0-9_-]+$'; then
+      val=$(sqlite3 -readonly "$db" "SELECT COALESCE(NULLIF(title, ''), preview) FROM conversation_summaries WHERE conversation_id = '$cid' LIMIT 1;" 2>/dev/null | tr '\r\n\t' '   ' | sed 's/  */ /g; s/^ //; s/ $//')
+      printf '%s\n' "$val"
+    else
+      echo
+    fi
+  done
+else
+  while IFS= read -r _; do echo; done
+fi
+''';
+
+  /// Fetches and caches Antigravity conversation titles for [targets] (`address -> (pid, turn)`) on [m].
+  Future<void> _fetchAgyTitles(String m, Map<String, (int, int)> targets) async {
+    final c = _conns[m];
+    final entries = targets.entries.where((e) => !(c?.askingAgyTitles.contains(e.key) ?? true)).toList();
+    if (c == null || entries.isEmpty || terminalLinkOf(m) == null) return;
+    c.askingAgyTitles.addAll(entries.map((e) => e.key));
+    var changed = false;
+    try {
+      final res = await _exec(
+        m,
+        ['sh', '-c', agyTitlesScript, 'sh', for (final e in entries) '${e.value.$1}'],
+        timeout: 15,
+      );
+      final lines = res.out.split('\n');
+      for (final (i, entry) in entries.indexed) {
+        final prevPid = c.agyTitleKey[entry.key]?.$1;
+        c.agyTitleKey[entry.key] = entry.value;
+        final title = i < lines.length ? lines[i].trim() : '';
+        final next = title.isNotEmpty ? title : (prevPid == entry.value.$1 ? c.agyTitles[entry.key] : null);
+        if (c.agyTitles[entry.key] != next) {
+          c.agyTitles[entry.key] = next;
+          changed = true;
+        }
+      }
+    } catch (e) {
+      debugPrint('agy titles on $m failed: $e');
+      for (final entry in entries) {
+        c.agyTitleKey[entry.key] = entry.value;
+      }
+    } finally {
+      c.askingAgyTitles.removeAll(entries.map((e) => e.key));
+      if (changed) _rebuild(m);
+    }
+  }
+
+  /// Re-queries live Antigravity panes on connected full links to pick up generated or renamed titles.
+  void refreshAgyTitles() {
+    for (final m in _machines) {
+      final c = _conns[m];
+      if (c == null || !isConnected(m) || terminalLinkOf(m) == null) continue;
+      final snap = c.raw;
+      if (snap == null) continue;
+      final targets = <String, (int, int)>{};
+      for (final a in snap.agents) {
+        if (a.name != 'antigravity' && a.name != 'agy') continue;
+        final t = c.terminals[a.paneId];
+        if (t == null || t['state'] == 'finished') continue;
+        final pid = (t['foreground'] as Map?)?['pid'] as int?;
+        if (pid == null) continue;
+        targets[a.paneId] = (pid, (t['turn'] as int?) ?? 0);
+      }
+      if (targets.isNotEmpty) _fetchAgyTitles(m, targets);
     }
   }
 
@@ -2926,6 +3103,7 @@ done''';
           _fetchUsage(r);
         }
         refreshGit();
+        refreshAgyTitles();
       }
     });
   }
