@@ -2104,8 +2104,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
             key: ValueKey(_modelsFor),
             harness: agent.name,
             current: client.activeModelFor(m, paneId, agent.name, _feed?.model),
-            initial: client.cachedModels(m, agent.name),
-            fetch: ({bool force = false}) => client.fetchModels(m, agent.name, force: force),
+            initial: client.cachedModels(m, paneId, agent.name),
+            fetch: ({bool force = false}) => client.fetchModels(m, paneId, agent.name, force: force),
             onPick: (choice) => _pickModel(agent, paneId, choice),
             onTerminal: () => _openModelPicker(agent),
           ),
@@ -2115,8 +2115,9 @@ class _TerminalScreenState extends State<TerminalScreen> {
     return ValueListenableBuilder<TextEditingValue>(
       valueListenable: _message,
       builder: (context, value, _) {
-        final commands = client.connected
-            ? HarnessModels.suggest(agent.name, value.text, _contextualItems(_recentCommands, 'recent_commands'))
+        final commands = client.connected && value.text.startsWith('/')
+            ? HarnessModels.suggest(agent.name, value.text, _contextualItems(_recentCommands, 'recent_commands'),
+                discovered: client.commandsOf(m, paneId, agent.name))
             : const <HarnessCommand>[];
         if (commands.isEmpty) return const SizedBox.shrink();
         return ComposerPanel(
@@ -2124,7 +2125,12 @@ class _TerminalScreenState extends State<TerminalScreen> {
           child: CommandSuggestions(
             commands: commands,
             onPick: (command) {
-              if (_sendMessage(command)) _message.clear();
+              if (command.needsArgument) {
+                final text = '${command.command} ';
+                _message.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
+              } else if (_sendMessage(command.command)) {
+                _message.clear();
+              }
             },
           ),
         );

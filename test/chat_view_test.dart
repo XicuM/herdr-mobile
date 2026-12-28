@@ -65,6 +65,7 @@ void main() {
   late List<String> log;
   late List<String> sent;
   late HerdrClientService client;
+  String? listing; // what the agent says it has, when asked
 
   Future<void> open(WidgetTester tester, {String agent = 'claude', String status = 'idle', bool chat = true, HerdrClientService? on}) async {
     TerminalScreen.clearDraftsForTesting();
@@ -96,6 +97,7 @@ void main() {
       ..selectPane('p1')
       ..chatSend = ((text) async => sent.add(text))
       ..chatExec = (argv) async {
+        if (argv.length < 7) return (code: listing == null ? 1 : 0, out: listing ?? '', err: '', truncated: false);
         final have = int.parse(argv[6]);
         final more = argv[5] == 's1' ? log.sublist(have) : log;
         final first = argv[5] == 's1' ? have + 1 : 1;
@@ -1701,6 +1703,51 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(ChatView), findsNothing); // its menu shows only in the terminal
       expect(TerminalScreen.hasDraft('p1', m), isFalse);
+      await close(tester);
+    });
+
+    testWidgets('Commands and models are those Claude Code says it has', (tester) async {
+      listing = jsonEncode({
+        'type': 'control_response',
+        'response': {
+          'response': {
+            'commands': [
+              {'name': 'my-skill', 'description': 'Of this project'},
+              {'name': 'batch', 'description': 'A large change', 'argumentHint': '<instruction>'},
+            ],
+            'models': [
+              {'value': 'opus', 'resolvedModel': 'claude-opus-5-6', 'displayName': 'Opus 5.6'},
+              {'value': 'claude-opus-5-5', 'resolvedModel': 'claude-opus-5-5', 'displayName': 'Opus 5.5'},
+            ],
+          },
+        },
+      });
+      addTearDown(() => listing = null);
+      await open(tester, agent: 'claude');
+      await tester.enterText(find.byType(TextField), '/');
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('/my-skill'), findsOneWidget);
+      expect(find.text('Of this project'), findsOneWidget);
+      // One that needs more waits in the box for it.
+      await tester.tap(find.text('/batch'));
+      await tester.pump();
+      expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, '/batch ');
+      expect(find.byType(CommandSuggestions), findsNothing);
+      expect(find.byType(ChatView), findsOneWidget);
+      await tester.enterText(find.byType(TextField), '');
+      await tester.tap(find.byTooltip('Model'));
+      await tester.pumpAndSettle();
+      expect(find.text('Sonnet'), findsNothing);
+      client.screenText = () async => '';
+      await tester.tap(find.text('Opus 5.5'));
+      await tester.pump();
+      expect(sent, ['/model claude-opus-5-5']);
+      client.screenText = () async => '  ⎿  Set model to Opus 5.5\n';
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(client.modelSwitch(m, 'p1'), isNull);
       await close(tester);
     });
 

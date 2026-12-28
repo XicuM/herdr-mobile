@@ -89,7 +89,7 @@ class _ModelListState extends State<ModelList> {
   @override
   void initState() {
     super.initState();
-    if (_dynamic && _models.isEmpty) _load();
+    if (_dynamic) _load(); // [initial] may be the built-in ones, or old
   }
 
   Future<void> _load({bool force = false}) async {
@@ -171,7 +171,7 @@ class CommandSuggestions extends StatelessWidget {
   const CommandSuggestions({super.key, required this.commands, required this.onPick});
 
   final List<HarnessCommand> commands;
-  final void Function(String command) onPick;
+  final void Function(HarnessCommand command) onPick;
 
   @override
   Widget build(BuildContext context) {
@@ -182,7 +182,7 @@ class CommandSuggestions extends StatelessWidget {
       children: [
         for (final c in commands)
           _Row(
-            onTap: () => onPick(c.command),
+            onTap: () => onPick(c),
             child: Row(children: [
               Flexible(
                 child: Text(c.command,

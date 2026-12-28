@@ -1359,43 +1359,69 @@ mkdir -p "$d" && cd "$d" && pwd''',
   @visibleForTesting
   Future<void> Function(String text)? chatSend;
 
-  final _modelsCache = <String, ({DateTime at, List<ModelChoice> models})>{};
+  /// What each harness said it has ([HarnessModels.discover]), by machine, harness and folder.
+  final _listings = <String, ({DateTime at, HarnessListing listing})>{};
+  final _listing = <String, Future<HarnessListing>>{}; // on their way
+  final _listingFailed = <String, DateTime>{};
   final _pickedModels = <String, ({String label, String? baseline})>{};
-  static const _modelsTtl = Duration(minutes: 10);
+  static const _listingTtl = Duration(minutes: 10);
 
-  /// Cached model choices for [harness] on [m], or static choices if defined.
-  List<ModelChoice>? cachedModels(String m, String harness) {
-    final norm = HarnessModels.normalize(harness);
-    final entry = _modelsCache['$m/$norm'];
-    if (entry != null && DateTime.now().difference(entry.at) < _modelsTtl) {
-      return entry.models;
-    }
+  String _listingKey(String m, String paneId, String harness) =>
+      '$m/${HarnessModels.normalize(harness)}/${cwdOf(m, paneId) ?? ''}';
+
+  /// The models [paneId]'s [harness] said it has, else the built-in ones, if any.
+  List<ModelChoice>? cachedModels(String m, String paneId, String harness) {
+    final models = _listings[_listingKey(m, paneId, harness)]?.listing.models;
+    if (models != null) return models;
     final statics = HarnessModels.staticChoices(harness);
     return statics.isEmpty ? null : statics;
   }
 
-  /// Fetches available model choices for [harness] on [m].
-  Future<List<ModelChoice>> fetchModels(String m, String harness, {bool force = false}) async {
-    final norm = HarnessModels.normalize(harness);
-    final key = '$m/$norm';
-    final entry = _modelsCache[key];
-    if (!force && entry != null && DateTime.now().difference(entry.at) < _modelsTtl) {
-      return entry.models;
+  /// Asks which models [paneId]'s [harness] has, unless it said so lately.
+  Future<List<ModelChoice>> fetchModels(String m, String paneId, String harness, {bool force = false}) async =>
+      (await _fetchListing(m, paneId, harness, force: force)).models ?? HarnessModels.staticChoices(harness);
+
+  /// The slash commands [paneId]'s [harness] said it has in its folder: null until it has, when this asks,
+  /// and again once they're old. One that failed is left alone for a minute, since this runs on every key.
+  List<HarnessCommand>? commandsOf(String m, String paneId, String harness) {
+    if (!HarnessModels.listsCommands(harness)) return null;
+    final key = _listingKey(m, paneId, harness);
+    final failed = _listingFailed[key];
+    if (failed == null || DateTime.now().difference(failed) > const Duration(minutes: 1)) {
+      _fetchListing(m, paneId, harness).then((_) {}, onError: (Object e) => debugPrint('commands of $harness on $m: $e'));
     }
-    final models = await HarnessModels.fetch(
-      harness,
-      chatExec ?? (argv) => _exec(m, argv, timeout: 15),
-    );
-    _modelsCache[key] = (at: DateTime.now(), models: models);
-    notifyListeners();
-    return models;
+    return _listings[key]?.listing.commands;
+  }
+
+  Future<HarnessListing> _fetchListing(String m, String paneId, String harness, {bool force = false}) async {
+    final key = _listingKey(m, paneId, harness);
+    final had = _listings[key];
+    if (!force && had != null && DateTime.now().difference(had.at) < _listingTtl) return had.listing;
+    return _listing[key] ??= () async {
+      try {
+        final listing = await HarnessModels.discover(
+          harness,
+          cwdOf(m, paneId) ?? '.',
+          chatExec ?? (argv) => _exec(m, argv, timeout: 20),
+        );
+        _listings[key] = (at: DateTime.now(), listing: listing);
+        _listingFailed.remove(key);
+        notifyListeners();
+        return listing;
+      } catch (_) {
+        _listingFailed[key] = DateTime.now();
+        rethrow;
+      } finally {
+        _listing.remove(key)?.ignore();
+      }
+    }();
   }
 
   /// Display label for the active model of [paneId] on [m], preferring an optimistic pick until
   /// [transcriptModel] changes past the baseline recorded when it was picked.
   String? activeModelFor(String m, String paneId, String harness, String? transcriptModel) {
     final key = '$m/$paneId';
-    final known = cachedModels(m, harness) ?? const <ModelChoice>[];
+    final known = cachedModels(m, paneId, harness) ?? const <ModelChoice>[];
     final picked = _pickedModels[key];
     if (picked != null) {
       if (transcriptModel == picked.baseline) {

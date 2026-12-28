@@ -11,7 +11,7 @@ const changelog = <(String, List<String>)>[
       'Agents can send files to your phone: turn it on when the app offers it, or on the page of a machine, then ask for one. Open, install or share it from the chat.',
       'A file an agent sends stays in the chat where it was sent, and a picture shows there.',
       'See and change the agent\'s model from the message box: the list opens just above it. When Claude asks before it switches, answer there too.',
-      'Type / in the message box to see the agent\'s commands.',
+      'Type / in the message box to see the agent\'s commands, with your own and your skills in Claude Code and OpenCode.',
       'The keyboard comes back after you attach a file.',
       'A message that ends with a file is sent, instead of staying in Claude\'s prompt.',
       'Images and files you sent show in your messages in the chat, and open with a tap.',

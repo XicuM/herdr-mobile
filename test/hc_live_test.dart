@@ -1,4 +1,5 @@
 // Talks to this machine's herdr-core (`herdr-core connect`), so it's skipped where there is none.
+import "dart:convert";
 import "dart:io";
 import "dart:typed_data";
 import 'package:flutter_test/flutter_test.dart';
@@ -188,6 +189,27 @@ void main() {
       await dir.delete(recursive: true);
     }
   }, skip: !local);
+
+  // What each agent installed here answers, since those forms are its own and may change. No turn is run.
+  for (final (agent, program) in const [('claude', '.local/bin/claude'), ('opencode', '.opencode/bin/opencode')]) {
+    test('$agent says which commands it has', () async {
+      final link = await HcLink.local();
+      try {
+        final listing = await HarnessModels.discover(agent, Directory.current.path, (argv) async {
+          final r = await link.call('machine.exec', {'argv': argv, 'timeout': 20}) as Map;
+          String text(Object? b) => utf8.decode(base64.decode('${b ?? ''}'));
+          return (code: r['code'] as int, out: text(r['stdout']), err: text(r['stderr']), truncated: r['truncated'] == true);
+        });
+        expect(listing.commands, isNotEmpty);
+        if (agent == 'claude') {
+          expect(listing.commands!.map((c) => c.command), containsAll(['/compact', '/clear']));
+          expect(listing.models!.map((c) => c.id), containsAll(['default', 'opus', 'sonnet', 'haiku']));
+        }
+      } finally {
+        link.dispose();
+      }
+    }, skip: !local || !File('${Platform.environment['HOME']}/$program').existsSync());
+  }
 
   // Only with HC_MODEL_TEST=1: it runs a Claude Code of its own and has it answer once. Run it after Claude
   // Code updates, since what it asks is read off its screen. It answers no, so no default changes.

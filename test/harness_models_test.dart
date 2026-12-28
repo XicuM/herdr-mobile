@@ -73,11 +73,88 @@ void main() {
     });
   });
 
+  group('what a harness says it has', () {
+    // As Claude Code 2.1.358 answers, cut down.
+    final claude = HarnessModels.parseClaudeListing('${jsonEncode({'type': 'system'})}\n${jsonEncode({
+          'type': 'control_response',
+          'response': {
+            'subtype': 'success',
+            'request_id': '1',
+            'response': {
+              'commands': [
+                {'name': 'compact', 'description': 'Free up context', 'argumentHint': '<optional custom instructions>'},
+                {'name': 'clear', 'description': 'Start a new session', 'argumentHint': '[name]', 'aliases': ['reset', 'new']},
+                {'name': 'usage', 'description': 'Show session cost', 'argumentHint': '', 'aliases': ['cost', 'stats']},
+                {'name': 'loop', 'description': 'Long, for the model', 'menuDescription': 'Repeat a prompt'},
+                {'name': 'batch', 'description': 'Plan a large change', 'argumentHint': '<instruction>'},
+                {'name': 'config', 'description': 'Set a setting by key', 'argumentHint': 'key=value'},
+                {'name': 'model', 'description': 'Set the AI model', 'argumentHint': '<model>'},
+                {'name': 'agents', 'description': '(removed) Ask Claude'},
+                {'name': 'extra-usage', 'description': 'Renamed to /usage-credits'},
+                {'name': '__remote-workflow', 'description': 'Run the workflow'},
+              ],
+              'models': [
+                {'value': 'default', 'resolvedModel': 'claude-opus-5-6', 'displayName': 'Default (recommended)'},
+                {'value': 'opus', 'resolvedModel': 'claude-opus-5-6', 'displayName': 'Opus 5.6'},
+                {'value': 'claude-opus-5-5', 'resolvedModel': 'claude-opus-5-5', 'displayName': 'Opus 5.5'},
+                {'value': 'claude-haiku-4-5-20251001', 'resolvedModel': 'claude-haiku-4-5-20251001', 'displayName': 'Haiku 4.5'},
+                {'value': 'claude-opus-5', 'resolvedModel': 'claude-opus-5', 'displayName': 'Opus 5'},
+              ],
+            },
+          },
+        })}\n')!;
+
+    test('Claude Code: its commands, less its internal and retired ones', () {
+      expect(claude.commands!.map((c) => c.command),
+          ['/compact', '/clear', '/usage', '/loop', '/batch', '/config', '/model']);
+      expect(claude.commands![3].description, 'Repeat a prompt');
+      expect(claude.commands!.where((c) => c.needsArgument).map((c) => c.command), ['/batch', '/config', '/model']);
+      expect(HarnessModels.parseClaudeListing('error: unknown option'), isNull);
+      expect(HarnessModels.parseClaudeListing(''), isNull);
+    });
+
+    test('Claude Code: exactly one model is the one in use', () {
+      List<String> inUse(String name) =>
+          claude.models!.where((c) => HarnessModels.matchesChoice(name, c)).map((c) => c.id).toList();
+      expect(claude.models!.first.label, 'Default');
+      expect(inUse('claude-opus-5-6'), ['opus']);
+      expect(inUse('claude-opus-5-6[1m]'), ['opus']);
+      expect(inUse('Opus 5.6'), ['opus']);
+      expect(inUse('Opus 5.6 with high effort'), ['opus']);
+      expect(inUse('claude-opus-5-5'), ['claude-opus-5-5']);
+      expect(inUse('Opus 5'), ['claude-opus-5']);
+      expect(inUse('claude-haiku-4-5'), ['claude-haiku-4-5-20251001']);
+      expect(HarnessModels.formatModelName('claude-opus-5-6', known: claude.models!), 'Opus 5.6');
+    });
+
+    test('are suggested with the terminal-only ones it leaves out, by any of their names', () {
+      List<String> of(String typed, [List<String> recent = const []]) =>
+          HarnessModels.suggest('claude', typed, recent, discovered: claude.commands).map((c) => c.command).toList();
+      expect(of('/'), containsAll(['/loop', '/plan', '/resume', '/help']));
+      expect(of('/'), isNot(contains('/cost'))); // /usage's other name
+      expect(of('/cost'), ['/usage']);
+      expect(of('/new'), ['/clear']);
+      expect(of('/', ['/cost', '/mine']).take(2), ['/usage', '/mine']);
+      final model = HarnessModels.suggest('claude', '/mod', [], discovered: claude.commands).single;
+      expect(model.needsArgument, isFalse); // alone, it opens the picker
+    });
+
+    test('OpenCode: its commands, and none while it is still loading', () {
+      expect(
+          HarnessModels.parseOpenCodeCommands('{"location":{"directory":"/x"},"data":[{"name":"init","description":"setup"}]}')!
+              .single
+              .command,
+          '/init');
+      expect(HarnessModels.parseOpenCodeCommands('{"location":{"directory":"/x"},"data":[]}'), isNull);
+      expect(HarnessModels.parseOpenCodeCommands('<!doctype html>'), isNull);
+    });
+  });
+
   group('HarnessModels.configFor', () {
     test('returns expected picker and switch behavior per harness', () {
       expect(HarnessModels.configFor('claude').pickerCommand, '/model');
       expect(HarnessModels.configFor('claude').supportsDirectSwitch, isTrue);
-      expect(HarnessModels.configFor('claude').supportsDynamicList, isFalse);
+      expect(HarnessModels.configFor('claude').supportsDynamicList, isTrue);
 
       expect(HarnessModels.configFor('agy').harness, 'antigravity');
       expect(HarnessModels.configFor('antigravity').supportsDirectSwitch, isTrue);

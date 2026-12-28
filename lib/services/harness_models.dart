@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'chat_feed.dart';
 
 /// A selectable model for a coding agent harness.
@@ -6,20 +8,35 @@ class ModelChoice {
     required this.id,
     required this.label,
     this.detail,
+    this.resolved,
   });
 
   final String id;
   final String label;
   final String? detail;
+
+  /// The full id of the model this one stands for now (`opus` → `claude-opus-5-6`), when the harness says.
+  final String? resolved;
 }
 
-/// A built-in slash command offered for a coding agent harness.
+/// A slash command offered for a coding agent harness.
 class HarnessCommand {
-  const HarnessCommand(this.command, this.description);
+  const HarnessCommand(this.command, this.description, {this.aliases = const [], this.needsArgument = false});
 
   final String command;
   final String description;
+
+  /// Its other names, with their slash.
+  final List<String> aliases;
+
+  /// It does nothing alone, so picking it leaves it in the box to finish.
+  final bool needsArgument;
+
+  bool answersTo(String name) => command == name || aliases.contains(name);
 }
+
+/// What a harness says it has in a folder. Null for what it doesn't say.
+typedef HarnessListing = ({List<ModelChoice>? models, List<HarnessCommand>? commands});
 
 /// How a harness lists and switches models.
 class HarnessModelConfig {
@@ -49,12 +66,13 @@ class HarnessModels {
   static final _agyGemini = RegExp(r'^gemini-(?:\d+-)?(neon|carbon|helium|hydrogen|argon)-(low|medium|high|xhigh)$');
   static final _agyClaude = RegExp(r'^claude-(opus|sonnet|haiku)-(\d+)-(\d+)-(low|medium|high|xhigh)$');
 
+  /// Shown until Claude Code has said which it has, in its order.
   static const _claudeChoices = [
     ModelChoice(id: 'default', label: 'Default'),
     ModelChoice(id: 'opus', label: 'Opus'),
     ModelChoice(id: 'sonnet', label: 'Sonnet'),
-    ModelChoice(id: 'haiku', label: 'Haiku'),
     ModelChoice(id: 'fable', label: 'Fable'),
+    ModelChoice(id: 'haiku', label: 'Haiku'),
   ];
 
   static String normalize(String harness) {
@@ -73,7 +91,7 @@ class HarnessModels {
           harness: norm,
           pickerCommand: '/model',
           supportsDirectSwitch: true,
-          supportsDynamicList: false,
+          supportsDynamicList: true,
         ),
       'antigravity' => HarnessModelConfig(
           harness: norm,
@@ -165,35 +183,135 @@ class HarnessModels {
   }
 
   /// The slash commands [typed] may become, [recent] ones first: none once it has a space, or isn't one.
-  static List<HarnessCommand> suggest(String harness, String typed, List<String> recent) {
+  /// [discovered] are the harness's own ([discover]); the built-in ones it left out, which work only in its
+  /// terminal, come after them.
+  static List<HarnessCommand> suggest(String harness, String typed, List<String> recent,
+      {List<HarnessCommand>? discovered}) {
     if (!typed.startsWith('/') || typed.contains(RegExp(r'\s'))) return const [];
-    final known = [...commandsFor(harness), HarnessCommand(configFor(harness).pickerCommand, 'Choose a model')];
+    final picker = HarnessCommand(configFor(harness).pickerCommand, 'Choose a model');
+    final known = [
+      for (final c in discovered ?? const <HarnessCommand>[])
+        if (c.command != picker.command) c,
+      for (final c in commandsFor(harness))
+        if (discovered == null || !discovered.any((d) => d.answersTo(c.command))) c,
+      picker,
+    ];
     final lower = typed.toLowerCase();
     final seen = <String>{};
     return [
       for (final c in recent)
-        if (c.startsWith('/')) known.where((k) => k.command == c).firstOrNull ?? HarnessCommand(c, ''),
+        if (c.startsWith('/')) known.where((k) => k.answersTo(c)).firstOrNull ?? HarnessCommand(c, ''),
       ...known,
-    ].where((c) => c.command.toLowerCase().startsWith(lower) && seen.add(c.command)).toList();
+    ]
+        .where((c) => [c.command, ...c.aliases].any((n) => n.toLowerCase().startsWith(lower)) && seen.add(c.command))
+        .toList();
   }
 
-  static Future<List<ModelChoice>> fetch(
+  /// Whether [discover] can ask [harness] for its commands.
+  static bool listsCommands(String harness) => const {'claude', 'opencode'}.contains(normalize(harness));
+
+  /// Claude Code answers the SDK's `initialize` with its commands and models, and with no prompt it ends
+  /// there, with no turn. Without the person's hooks or MCP servers, which it would start each time.
+  static const _claudeScript = r"""
+cd "$1" || exit
+PATH="$PATH:$HOME/.local/bin"
+printf '%s\n' '{"type":"control_request","request_id":"1","request":{"subtype":"initialize"}}' |
+  claude -p --input-format stream-json --output-format stream-json --verbose --no-session-persistence \
+    --strict-mcp-config --settings '{"disableAllHooks":true}'
+""";
+
+  /// OpenCode's server loads a folder's commands after its first answers, so this asks until two agree.
+  static const _openCodeScript = r"""
+PATH="$PATH:$HOME/.opencode/bin"
+last= i=0
+while [ $i -lt 6 ]; do
+  now=$(opencode api GET "/api/command?location%5Bdirectory%5D=$1") || exit
+  case "$now" in *'"data":[]'*) ;; "$last") break ;; esac
+  last=$now i=$((i + 1))
+  sleep 0.5
+done
+printf '%s\n' "$now"
+""";
+
+  /// Asks [harness] what it has in [cwd]. Throws when it can't say.
+  static Future<HarnessListing> discover(
     String harness,
+    String cwd,
     Future<ExecResult> Function(List<String> argv) exec,
   ) async {
-    final norm = normalize(harness);
-    if (norm == 'antigravity') {
-      final r = await exec(['agy', 'models']);
-      final models = parseAgyModels(r.out);
-      if (r.code != 0 && models.isEmpty) {
-        final msg = r.err.trim().isNotEmpty ? r.err.trim() : 'exit ${r.code}';
-        throw 'Could not list Antigravity models: $msg';
-      }
-      return models;
+    switch (normalize(harness)) {
+      case 'antigravity':
+        final r = await exec(['agy', 'models']);
+        final models = parseAgyModels(r.out);
+        if (r.code != 0 && models.isEmpty) throw 'Could not list Antigravity models: ${_why(r)}';
+        return (models: models, commands: null);
+      case 'claude':
+        final r = await exec(['sh', '-c', _claudeScript, 'sh', cwd]);
+        final listing = r.truncated ? null : parseClaudeListing(r.out);
+        if (listing == null) throw 'Could not list Claude\'s models: ${_why(r)}';
+        return listing;
+      case 'opencode':
+        final r = await exec(['sh', '-c', _openCodeScript, 'sh', Uri.encodeComponent(cwd)]);
+        final commands = r.truncated ? null : parseOpenCodeCommands(r.out);
+        if (commands == null) throw 'Could not list OpenCode\'s commands: ${_why(r)}';
+        return (models: null, commands: commands);
+      default:
+        return (models: null, commands: null);
     }
-    if (norm == 'claude') return staticChoices('claude');
-    return const [];
   }
+
+  static String _why(ExecResult r) {
+    if (r.truncated) return 'its answer was cut short';
+    final err = r.err.trim();
+    if (err.isNotEmpty) return err;
+    return r.code == 0 ? 'its answer was not understood' : 'exit ${r.code}';
+  }
+
+  /// Claude Code's answer to `initialize`, among whatever else it printed; null when it isn't there.
+  static HarnessListing? parseClaudeListing(String stdout) {
+    for (final line in const LineSplitter().convert(stdout)) {
+      if (!line.contains('"control_response"')) continue;
+      try {
+        final d = jsonDecode(line);
+        if (d case {'type': 'control_response', 'response': {'response': final Map r}}) {
+          final models = [
+            for (final m in r['models'] as List? ?? const [])
+              if (m case {'value': final String id, 'displayName': final String name})
+                id == 'default'
+                    ? ModelChoice(id: id, label: 'Default', detail: m['description'] as String?)
+                    : ModelChoice(id: id, label: name, resolved: m['resolvedModel'] as String? ?? id),
+          ];
+          final commands = _commands(r['commands']);
+          if (models.isEmpty && commands.isEmpty) return null;
+          return (models: models.isEmpty ? null : models, commands: commands.isEmpty ? null : commands);
+        }
+      } catch (_) {} // not the line, or not a form known here
+    }
+    return null;
+  }
+
+  /// OpenCode's `GET /api/command`; null when it isn't one, or it has loaded none yet.
+  static List<HarnessCommand>? parseOpenCodeCommands(String stdout) {
+    try {
+      final commands = _commands((jsonDecode(stdout) as Map)['data']);
+      return commands.isEmpty ? null : commands;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static List<HarnessCommand> _commands(Object? list) => [
+        for (final c in list as List? ?? const [])
+          if (c case {'name': final String name})
+            // Claude Code lists its internal and retired ones too.
+            if (!name.startsWith('__') && !RegExp(r'^(\(removed\)|Renamed to )').hasMatch('${c['description']}'))
+              HarnessCommand(
+                '/$name',
+                '${c['menuDescription'] ?? c['description'] ?? ''}'.replaceAll(RegExp(r'\s+'), ' ').trim(),
+                aliases: [for (final a in c['aliases'] as List? ?? const []) '/$a'],
+                needsArgument: RegExp(r'^<(?!optional)|^\w+=').hasMatch('${c['argumentHint'] ?? ''}'),
+              ),
+      ];
 
   /// Parses `agy models` stdout, stripping ANSI codes and spinner carriage returns.
   static List<ModelChoice> parseAgyModels(String stdout) {
@@ -263,6 +381,11 @@ class HarnessModels {
     final id = choice.id.toLowerCase();
     final label = choice.label.toLowerCase();
     if (cur == id || cur == label) return true;
+    // Known exactly, so Opus 5.5 isn't taken for the Opus of now.
+    if (choice.resolved case final resolved?) {
+      String bare(String s) => s.replaceFirst(RegExp(r'\[[^\]]*\]$'), '').replaceFirst(_dateSuffix, '');
+      return bare(cur) == bare(resolved.toLowerCase()) || cur.startsWith('$label ');
+    }
     if (id == 'opus' || id == 'sonnet' || id == 'haiku' || id == 'fable') {
       return RegExp('(?:^|[^a-z])$id(?:[^a-z]|\$)').hasMatch(cur);
     }
