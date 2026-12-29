@@ -1045,7 +1045,9 @@ mkdir -p "$d" && cd "$d" && pwd''',
       onPending: () => _keepPending(m, paneId),
       screenModel: () async {
         final harness = snapshotOf(m)?.agentOf(paneId)?.name ?? '';
-        return HarnessModels.showsModel(harness) ? HarnessModels.modelOnScreen(harness, await _screenOf(m, paneId)) : null;
+        if (!HarnessModels.showsModel(harness)) return null;
+        final screen = await _screenOf(m, paneId);
+        return (model: HarnessModels.modelOnScreen(harness, screen), effort: HarnessModels.effortOnScreen(harness, screen));
       },
       onDispose: () {
         final feeds = _feeds[key];
@@ -1414,6 +1416,7 @@ mkdir -p "$d" && cd "$d" && pwd''',
   final _listing = <String, Future<HarnessListing>>{}; // on their way
   final _listingFailed = <String, DateTime>{};
   final _pickedModels = <String, ({String label, String? baseline})>{};
+  final _pickedEfforts = <String, ({String level, String? baseline})>{};
   static const _listingTtl = Duration(minutes: 10);
 
   String _listingKey(String m, String paneId, String harness) =>
@@ -1486,6 +1489,24 @@ mkdir -p "$d" && cd "$d" && pwd''',
     return formatted.isEmpty ? null : formatted;
   }
 
+  /// The reasoning effort of [paneId] on [m], as [activeModelFor] gives its model: the one picked until
+  /// [transcriptEffort] says another. [model] is what [activeModelFor] gave, whose name has Antigravity's.
+  String? activeEffortFor(String m, String paneId, String harness, {String? model, String? transcriptEffort}) {
+    if (HarnessModels.normalize(harness) == 'antigravity') {
+      return model == null ? null : HarnessModels.splitEffort(model).effort;
+    }
+    final key = '$m/$paneId';
+    if (_pickedEfforts[key] case final picked?) {
+      if (transcriptEffort == picked.baseline) return picked.level;
+      _pickedEfforts.remove(key);
+    }
+    return transcriptEffort;
+  }
+
+  /// Sets the effort of the Claude Code in [paneId] on [m] to [level], watched as [switchModel]'s is.
+  Future<String?> switchEffort(String m, String paneId, String level, {String? transcriptEffort}) =>
+      _switch(m, paneId, EffortSwitch(level, transcriptEffort), '/effort $level');
+
   /// Switches the model of the agent in [paneId] on [m] to [choice]. Null once its command is in, else why
   /// it isn't. Claude Code may ask about it first ([modelSwitch]), and its model is what it says it set;
   /// the others' is taken to be [choice] until their transcript says more.
@@ -1507,7 +1528,13 @@ mkdir -p "$d" && cd "$d" && pwd''',
       }
       return error;
     }
-    final sw = _switches[key] = ModelSwitch(choice, transcriptModel);
+    return _switch(m, paneId, ModelSwitch(choice, transcriptModel), cmd);
+  }
+
+  Future<String?> _switch(String m, String paneId, ModelSwitch sw, String cmd) async {
+    final key = '$m/$paneId';
+    if (_switches.containsKey(key)) return null;
+    _switches[key] = sw;
     notifyListeners();
     _watchSwitch(m, paneId, sw).ignore(); // at once: sending returns only seconds after Claude asks
     final error = await sendChat(m, paneId, cmd);
@@ -1590,12 +1617,19 @@ mkdir -p "$d" && cd "$d" && pwd''',
       // Not on the first look: the words of a switch before this one may still be on the screen.
       final outcome = screen == null || sw.quiet < (sw.asked ? 2 : 3) ? null : sw.outcome(screen);
       if (outcome != null) {
-        if (outcome.isNotEmpty) _pickedModels[key] = (label: outcome, baseline: sw.baseline);
+        if (outcome.isNotEmpty) {
+          if (sw is EffortSwitch) {
+            _pickedEfforts[key] = (level: outcome, baseline: sw.baseline);
+          } else {
+            _pickedModels[key] = (label: outcome, baseline: sw.baseline);
+            _pickedEfforts.remove(key); // each model has its own
+          }
+        }
         return _endSwitch(m, paneId, sw);
       }
       if (sw.quiet >= 16) {
         _endSwitch(m, paneId, sw);
-        onError?.call("Couldn't tell whether the model changed. Check the terminal.");
+        onError?.call("Couldn't tell whether the ${sw.what} changed. Check the terminal.");
         return;
       }
     }

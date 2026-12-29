@@ -63,19 +63,27 @@ class ModelList extends StatefulWidget {
     super.key,
     required this.harness,
     required this.current,
+    this.effort,
     required this.initial,
     required this.fetch,
     required this.onPick,
+    required this.onEffort,
     required this.onTerminal,
   });
 
   final String harness;
   final String? current;
+
+  /// The effort [current] is used with, when it's known.
+  final String? effort;
   final List<ModelChoice>? initial;
   final Future<List<ModelChoice>> Function({bool force}) fetch;
 
   /// The model tapped, or null for the one already in use.
   final void Function(ModelChoice? choice) onPick;
+
+  /// Another effort tapped, for [model], the one in use.
+  final void Function(ModelChoice model, String level) onEffort;
   final VoidCallback onTerminal;
 
   @override
@@ -122,7 +130,10 @@ class _ModelListState extends State<ModelList> {
           ),
         // In use, but not one of those offered.
         if (current.isNotEmpty && !known) _model(context, ModelChoice(id: current, label: current), true),
-        for (final c in _models) _model(context, c, HarnessModels.matchesChoice(current, c)),
+        for (final c in _models) ...[
+          _model(context, c, HarnessModels.matchesChoice(current, c)),
+          if (c.efforts.isNotEmpty && HarnessModels.matchesChoice(current, c)) _efforts(c),
+        ],
         if (_loading)
           const SizedBox(
             height: 44,
@@ -153,6 +164,24 @@ class _ModelListState extends State<ModelList> {
       ],
     );
   }
+
+  /// The efforts of [choice], the model in use, under it.
+  Widget _efforts(ModelChoice choice) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+        child: ExcludeFocus(
+          // The box keeps it, and with it the keyboard.
+          child: Wrap(spacing: 8, children: [
+            for (final e in choice.efforts)
+              ChoiceChip(
+                label: Text(HarnessModels.effortLabel(e.level)),
+                tooltip: '${HarnessModels.effortLabel(e.level)} effort',
+                showCheckmark: false,
+                selected: e.level == widget.effort,
+                onSelected: (_) => e.level == widget.effort ? widget.onPick(null) : widget.onEffort(choice, e.level),
+              ),
+          ]),
+        ),
+      );
 
   Widget _model(BuildContext context, ModelChoice choice, bool selected) {
     final scheme = Theme.of(context).colorScheme;

@@ -49,6 +49,66 @@ void main() {
     });
   });
 
+  group('Efforts', () {
+    test('Antigravity\'s variants are one model with its efforts, each its own id', () {
+      final models = HarnessModels.groupEfforts(HarnessModels.parseAgyModels(
+          'n-high\tGemini Neon (High)\nn-xhigh\tGemini Neon (XHigh)\nn-low\tGemini Neon (Low)\n'
+          'orch\tOrchestrator (Neon)\nc-high\tClaude Opus 5.5 (High)\nn-medium\tGemini Neon (Medium)\n'));
+      expect(models.map((m) => m.label), ['Gemini Neon', 'Orchestrator (Neon)', 'Claude Opus 5.5']);
+      expect(models.first.efforts.map((e) => e.id), ['n-low', 'n-medium', 'n-high', 'n-xhigh']);
+      expect(models[1].efforts, isEmpty);
+      expect(models.first.at('xhigh').id, 'n-xhigh');
+      expect(models.first.at('xhigh').label, 'Gemini Neon (XHigh)');
+      expect(models.first.at(null).id, 'n-medium');
+      expect(models.last.at('low').id, 'c-high');
+      expect(models[1].at('low').id, 'orch');
+      expect(HarnessModels.formatModelName('n-high', known: models), 'Gemini Neon (High)');
+      expect(HarnessModels.formatModelName('n-low', known: models), 'Gemini Neon (Low)');
+    });
+
+    test('Claude Code\'s are as it lists them, and none for a model without', () {
+      final models = HarnessModels.parseClaudeListing(jsonEncode({
+        'type': 'control_response',
+        'response': {
+          'response': {
+            'models': [
+              {'value': 'opus', 'displayName': 'Opus 5.6', 'supportedEffortLevels': ['low', 'max']},
+              {'value': 'claude-haiku-4-5', 'displayName': 'Haiku 4.5'},
+            ],
+          },
+        },
+      }))!
+          .models!;
+      expect(models.first.efforts.map((e) => e.level), ['low', 'max']);
+      expect(models.first.at('max').id, 'opus'); // set with /effort
+      expect(models.last.efforts, isEmpty);
+    });
+
+    test('Claude Code\'s is read off its screen', () {
+      String? on(String s) => HarnessModels.effortOnScreen('claude', s);
+      const top = ' ▐▛███▛█   Claude Code v2.1.358\n▝▜██████▀  ';
+      expect(on('${top}Haiku 5.5 with high effort · Claude Team\n'), 'high');
+      expect(on('${top}Haiku 5.5 · Claude Team\n      ◐ medium · /effort\n───'), 'medium');
+      expect(on('${top}Haiku 5.5 · Claude Team\n  ⎿  Set effort level to low (saved as'), 'low');
+      expect(on('${top}Haiku 5.5 · Claude Team\n  ⎿  Effort level set to auto'), isNull);
+      expect(on('${top}Haiku 5.5 · Claude Team\n'), isNull);
+    });
+
+    test('Claude Code\'s is read from its transcript, until its model changes', () {
+      String? of(List<Map> entries) => extractEffort(TranscriptFormat.claude, entries.map(jsonEncode));
+      Map said(String s) =>
+          {'type': 'user', 'message': {'content': '<local-command-stdout>$s</local-command-stdout>'}};
+      const reply = {'type': 'assistant', 'effort': 'medium', 'message': {'content': []}};
+      expect(of([]), isNull);
+      expect(of([reply]), 'medium');
+      expect(of([reply, {...reply, 'effort': 'low', 'isSidechain': true}]), 'medium');
+      expect(of([reply, said('Set effort level to high (saved as your default): Compre')]), 'high');
+      expect(of([reply, said('Effort level set to auto')]), '');
+      expect(of([reply, said('Set model to Sonnet 5.6 and saved')]), '');
+      expect(of([reply, said('Set model to Sonnet 5.6 and saved'), reply]), 'medium');
+    });
+  });
+
   group('HarnessModels.discover', () {
     test('agy parses tab-separated output and uses ~/.local/bin in PATH', () async {
       List<String>? seenArgv;

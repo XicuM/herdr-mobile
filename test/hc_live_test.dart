@@ -232,13 +232,20 @@ void main() {
       final start = await link.call('terminal.read', {'terminal': address}) as Map;
       expect(HarnessModels.modelOnScreen('claude', '${start['text']}'), startsWith('Haiku '));
       await link.call('terminal.send', {'terminal': address, 'text': 'Reply only: ok', 'wait': true, 'timeout': 30});
-      expect(await client.switchModel('local', address, 'claude', const ModelChoice(id: 'opus', label: 'Opus')), isNull);
       Future<void> until(bool Function() done) async {
         for (var i = 0; i < 80 && !done(); i++) {
           await Future.delayed(const Duration(milliseconds: 100));
         }
       }
 
+      // Its effort: max, the one it keeps for the session only.
+      expect(await client.switchEffort('local', address, 'max'), isNull);
+      await until(() => client.modelSwitch('local', address) == null);
+      expect(client.activeEffortFor('local', address, 'claude'), 'max');
+      final max = await link.call('terminal.read', {'terminal': address}) as Map;
+      expect(HarnessModels.effortOnScreen('claude', '${max['text']}'), 'max');
+
+      expect(await client.switchModel('local', address, 'claude', const ModelChoice(id: 'opus', label: 'Opus')), isNull);
       await until(() => client.modelSwitch('local', address)?.prompt != null);
       final prompt = client.modelSwitch('local', address)!.prompt!;
       // ignore: avoid_print

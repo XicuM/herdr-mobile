@@ -61,6 +61,16 @@ void main() {
     expect(to('opus').outcome('❯ '), isNull);
   });
 
+  test('an effort switch goes by its own words', () {
+    EffortSwitch to(String level, {bool asked = false}) => EffortSwitch(level, null)..asked = asked;
+    expect(to('high').outcome('  ⎿  Set effort level to high (saved as your default for new sessions): Compre'), 'high');
+    expect(to('max').outcome('  ⎿  Set effort level to max (this session only): Maximum'), 'max');
+    expect(to('low').outcome('  ⎿  Set effort level to high (saved'), isNull);
+    expect(to('low').outcome('  ⎿  Set model to Opus 5.6'), isNull);
+    expect(to('low', asked: true).outcome('  ⎿  Kept effort level as high'), '');
+    expect(to('low').outcome('  ⎿  Kept effort level as high'), isNull);
+  });
+
   test('suggests commands by what is typed, recent ones first', () {
     List<String> of(String typed) =>
         HarnessModels.suggest('claude', typed, ['/review', '/clear']).map((c) => c.command).toList();

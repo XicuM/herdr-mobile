@@ -12,7 +12,7 @@ class ModelPrompt {
   final List<String> options;
   final int selected;
 
-  static final _title = RegExp(r'^\s*(Switch (?:model|to \S.*)\?)\s*$');
+  static final _title = RegExp(r'^\s*(Switch (?:model|effort(?: level)?|to \S.*)\?|Change effort(?: level)?\?)\s*$');
   static final _foot = RegExp(r'^\s*enter to confirm\b', caseSensitive: false);
   // The box's own rows are indented by two; an answer by four, or two and the marker.
   static final _option = RegExp(r'^  (❯ |  )(?:\d+\. )?(\S.*?)\s*$');
@@ -85,4 +85,28 @@ class ModelSwitch {
     final name = m.group(2)!;
     return choice.id == 'default' || HarnessModels.matchesChoice(name, choice) ? name : null;
   }
+
+  /// What it changes, in a word.
+  String get what => 'model';
+}
+
+/// A change of Claude Code's effort to [level]. It's watched as a model's is: Claude has words for keeping the
+/// one it had, so it may ask first.
+class EffortSwitch extends ModelSwitch {
+  EffortSwitch(this.level, String? baseline) : super(const ModelChoice(id: '', label: ''), baseline);
+
+  final String level;
+
+  static final _outcome = RegExp(r'(Set effort level to|Kept effort level as) `?(\w+)');
+
+  @override
+  String? outcome(String screen) {
+    final m = screen.split('\n').map(_outcome.firstMatch).nonNulls.lastOrNull;
+    if (m == null) return null;
+    if (m.group(1) == 'Kept effort level as') return asked ? '' : null;
+    return m.group(2) == level ? level : null;
+  }
+
+  @override
+  String get what => 'effort';
 }

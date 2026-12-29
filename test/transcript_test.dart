@@ -49,6 +49,18 @@ List<String> say(List<ChatItem> items) => [
     ];
 
 void main() {
+  test('plans, edits in lists and messages are told from other input', () {
+    expect(planOf(ChatCommand('1', null, 'exit_plan_mode', {'plan': ' # Do it '})), '# Do it');
+    expect(planOf(ChatCommand('1', null, 'ExitPlanMode', {'plan': ''})), isNull);
+    expect(planOf(ChatCommand('1', null, 'Bash', {'plan': 'x'})), isNull);
+    expect(editPairs([{'Target': 'a', 'Replacement': 'b'}, {'old_string': 'c', 'new_string': 'd'}]),
+        [(before: 'a', after: 'b'), (before: 'c', after: 'd')]);
+    expect(editPairs([{'TargetContent': 'a', 'ReplacementContent': 'b', 'StartLine': 3}]), [(before: 'a', after: 'b')]);
+    expect(editPairs([{'Target': 'a', 'Replacement': 'b'}, {'other': 1}]), isNull);
+    expect(editPairs('x'), isNull);
+    expect(ChatCommand('1', null, 'SendMessage', {'to': 'x', 'message': 'Hi there'}).summary, 'Hi there');
+  });
+
   test('Parallel calls each get their own result, on or off the last branch', () {
     expect(
         say(parseTranscript([

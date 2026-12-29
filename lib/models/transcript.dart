@@ -183,6 +183,8 @@ class ChatCommand extends ChatItem {
       'Role',
       'prompt',
       'Prompt',
+      'message',
+      'Message',
     ]) {
       if (input[key] case final String s when s.trim().isNotEmpty) return s.trim();
     }
@@ -253,7 +255,7 @@ class ChatOptions {
     for (final i in items) {
       if (i is ChatNote && ((!thinking && i.kind == NoteKind.thinking) || (!events && i.kind == NoteKind.event))) continue;
       if (i is ChatCommand && isTaskCommand(i)) continue;
-      if (i is ChatCommand && isQuestionCommand(i)) {
+      if (i is ChatCommand && (isQuestionCommand(i) || planOf(i) != null)) {
         flush();
         out.add(i);
       } else if (i is ChatCommand) {
@@ -1461,6 +1463,34 @@ String _formatAnswerValue(Object? v) {
   return v == null ? '' : '$v';
 }
 
+/// The plan [c] puts to the person, in Markdown: Claude Code's `ExitPlanMode`, Antigravity's `exit_plan_mode`.
+/// Null when it's no plan, or came without its text.
+String? planOf(ChatCommand c) {
+  if (!const {'ExitPlanMode', 'exit_plan_mode'}.contains(c.name)) return null;
+  return switch (c.input['plan']) {
+    final String s when s.trim().isNotEmpty => s.trim(),
+    _ => null,
+  };
+}
+
+/// One replacement of an edit.
+typedef EditPair = ({String before, String after});
+
+/// The replacements in [value], an edit's list of them (`edits`, Antigravity's `Edits` and `ReplacementChunks`).
+/// Null when it's no such list, or any of it isn't understood, so it shows as it is.
+List<EditPair>? editPairs(Object? value) {
+  if (value is! List || value.isEmpty) return null;
+  final out = <EditPair>[];
+  for (final e in value) {
+    if (e is! Map) return null;
+    final before = e['old_string'] ?? e['oldString'] ?? e['Target'] ?? e['TargetContent'];
+    final after = e['new_string'] ?? e['newString'] ?? e['Replacement'] ?? e['ReplacementContent'];
+    if (before is! String || after is! String) return null;
+    out.add((before: before, after: after));
+  }
+  return out;
+}
+
 enum TaskStatus { pending, inProgress, done, skipped, failed }
 
 /// One step inside a [TaskList].
@@ -1792,6 +1822,34 @@ String? extractModel(TranscriptFormat format, Iterable<String> lines) => switch 
       TranscriptFormat.codex => _extractCodexModel(lines),
       TranscriptFormat.opencode => _extractOpenCodeModel(lines),
     };
+
+final _claudeSetEffort = RegExp(r'^\s*(?:Set effort level to|Effort level set to) (\w+)');
+final _claudeModelEffort = RegExp(r'^\s*Set model to .*? with (\w+) effort');
+
+/// The reasoning effort last in use in [lines]: null when they never say, '' when it changed to one they don't
+/// name (`/effort auto`, or another model's own). Antigravity's is part of its model's name.
+String? extractEffort(TranscriptFormat format, Iterable<String> lines) {
+  if (format != TranscriptFormat.claude) return null;
+  String? effort;
+  for (final line in lines) {
+    if (!line.contains('"effort"') && !line.contains('<local-command-stdout>')) continue;
+    final e = _decodeJsonMap(line);
+    if (e == null || e['isSidechain'] == true) continue;
+    final message = e['message'];
+    if (e['type'] == 'assistant') {
+      if (e['effort'] case final String s when s.isNotEmpty) effort = s;
+    } else if (e['type'] == 'user' && message is Map && message['content'] is String) {
+      final said = _tag(message['content'] as String, 'local-command-stdout');
+      if (said == null) continue;
+      if (_claudeSetEffort.firstMatch(said) case final m?) {
+        effort = m.group(1) == 'auto' ? '' : m.group(1);
+      } else if (_claudeSetModel.hasMatch(said)) {
+        effort = _claudeModelEffort.firstMatch(said)?.group(1) ?? ''; // each model has its own
+      }
+    }
+  }
+  return effort;
+}
 
 Map<String, dynamic>? _decodeJsonMap(String line) {
   if (line.trim().isEmpty) return null;

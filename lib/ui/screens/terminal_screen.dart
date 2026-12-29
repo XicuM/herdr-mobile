@@ -2166,10 +2166,30 @@ class _TerminalScreenState extends State<TerminalScreen> {
     if (choice == null) return; // the one in use
     final client = widget.client, feed = _feed;
     if (agent.status == 'blocked') return client.onError?.call('Answer in the terminal first.');
-    final error = await client.switchModel(client.machine, paneId, agent.name, choice, transcriptModel: feed?.model);
+    final m = client.machine;
+    final model = client.activeModelFor(m, paneId, agent.name, feed?.model);
+    final effort = client.activeEffortFor(m, paneId, agent.name, model: model, transcriptEffort: feed?.effort);
+    final error = await client.switchModel(m, paneId, agent.name, choice.at(effort), transcriptModel: feed?.model);
     if (error != null) client.onError?.call(error);
     if (mounted && feed != null && _feed == feed) feed.poll();
   }
+
+  /// Uses [model], the one in use, at [level]: another model where each effort is one, else `/effort`.
+  Future<void> _pickEffort(AgentModel agent, String paneId, ModelChoice model, String level) async {
+    if (model.efforts.any((e) => e.id != null)) return _pickModel(agent, paneId, model.at(level));
+    setState(() => _modelsFor = null);
+    final client = widget.client, feed = _feed;
+    if (agent.status == 'blocked') return client.onError?.call('Answer in the terminal first.');
+    final error = await client.switchEffort(client.machine, paneId, level, transcriptEffort: feed?.effort);
+    if (error != null) client.onError?.call(error);
+    if (mounted && feed != null && _feed == feed) feed.poll();
+  }
+
+  /// [model]'s name alone, where the agent puts its effort in it.
+  static String? _withoutEffort(AgentModel agent, String? model) =>
+      model == null || HarnessModels.normalize(agent.name) != 'antigravity'
+          ? model
+          : HarnessModels.splitEffort(model).model;
 
   /// What shows above the box, if anything: what Claude asks about a switch, the models, or the slash
   /// commands being typed.
@@ -2191,6 +2211,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
       );
     }
     if (_modelsFor != null && _modelsFor == _draftKey && client.connected) {
+      final model = client.activeModelFor(m, paneId, agent.name, _feed?.model);
+      final effort = client.activeEffortFor(m, paneId, agent.name, model: model, transcriptEffort: _feed?.effort);
       return TapRegion(
         groupId: _modelsFor,
         onTapOutside: (_) => setState(() => _modelsFor = null),
@@ -2199,10 +2221,12 @@ class _TerminalScreenState extends State<TerminalScreen> {
           child: ModelList(
             key: ValueKey(_modelsFor),
             harness: agent.name,
-            current: client.activeModelFor(m, paneId, agent.name, _feed?.model),
+            current: _withoutEffort(agent, model),
+            effort: effort,
             initial: client.cachedModels(m, paneId, agent.name),
             fetch: ({bool force = false}) => client.fetchModels(m, paneId, agent.name, force: force),
             onPick: (choice) => _pickModel(agent, paneId, choice),
+            onEffort: (model, level) => _pickEffort(agent, paneId, model, level),
             onTerminal: () => _openModelPicker(agent),
           ),
         ),
@@ -3356,12 +3380,19 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                               currentAgent.name,
                                               _feed?.model,
                                             );
+                                            final effort = client.activeEffortFor(
+                                              client.machine,
+                                              pane.id,
+                                              currentAgent.name,
+                                              model: activeModel,
+                                              transcriptEffort: _feed?.effort,
+                                            );
                                             final color = client.connected ? scheme.onSurfaceVariant : scheme.outline;
                                             final switching = client.modelSwitch(client.machine, pane.id) != null;
                                             return TapRegion(
                                               groupId: _draftKey,
                                               child: Tooltip(
-                                                message: 'Model',
+                                                message: effort == null ? 'Model' : 'Model and effort',
                                                 child: InkWell(
                                                   canRequestFocus: false,
                                                   borderRadius: BorderRadius.circular(16),
@@ -3375,7 +3406,10 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                                       children: [
                                                         Flexible(
                                                           child: Text(
-                                                            activeModel ?? 'Model',
+                                                            [
+                                                              _withoutEffort(currentAgent, activeModel) ?? 'Model',
+                                                              if (effort != null) HarnessModels.effortLabel(effort),
+                                                            ].join(' · '),
                                                             maxLines: 1,
                                                             overflow: TextOverflow.ellipsis,
                                                             style: Theme.of(context)

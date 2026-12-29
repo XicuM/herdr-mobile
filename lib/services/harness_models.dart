@@ -10,6 +10,7 @@ class ModelChoice {
     required this.label,
     this.detail,
     this.resolved,
+    this.efforts = const [],
   });
 
   final String id;
@@ -18,7 +19,24 @@ class ModelChoice {
 
   /// The full id of the model this one stands for now (`opus` → `claude-opus-5-6`), when the harness says.
   final String? resolved;
+
+  /// The reasoning efforts it can be used with, as the harness lists them, from the least. None when it has none,
+  /// or the harness hasn't said.
+  final List<EffortChoice> efforts;
+
+  /// This model at [level], for a harness where each level is a model of its own; at the nearest thing to it when
+  /// it hasn't that one: medium, else its first.
+  ModelChoice at(String? level) {
+    if (!efforts.any((e) => e.id != null)) return this;
+    final effort = efforts.where((e) => e.level == level).firstOrNull ??
+        efforts.where((e) => e.level == 'medium').firstOrNull ??
+        efforts.first;
+    return ModelChoice(id: effort.id!, label: '$label (${HarnessModels.effortLabel(effort.level)})');
+  }
 }
+
+/// A reasoning effort: its [level] (`medium`) and, where each is a model of its own, that model's [id].
+typedef EffortChoice = ({String level, String? id});
 
 /// A slash command offered for a coding agent harness.
 class HarnessCommand {
@@ -244,7 +262,7 @@ printf '%s\n' "$now"
         final r = await exec(['sh', '-c', 'PATH="\$PATH:\$HOME/.local/bin" exec agy models']);
         final models = r.truncated ? const <ModelChoice>[] : parseAgyModels(r.out);
         if (models.isEmpty) throw 'Could not list Antigravity models: ${_why(r)}';
-        return (models: models, commands: null);
+        return (models: groupEfforts(models), commands: null);
       case 'claude':
         final r = await exec(['sh', '-c', _claudeScript, 'sh', cwd]);
         final listing = r.truncated ? null : parseClaudeListing(r.out);
@@ -278,8 +296,9 @@ printf '%s\n' "$now"
             for (final m in r['models'] as List? ?? const [])
               if (m case {'value': final String id, 'displayName': final String name})
                 id == 'default'
-                    ? ModelChoice(id: id, label: 'Default', detail: m['description'] as String?)
-                    : ModelChoice(id: id, label: name, resolved: m['resolvedModel'] as String? ?? id),
+                    ? ModelChoice(id: id, label: 'Default', detail: m['description'] as String?, efforts: _levels(m))
+                    : ModelChoice(
+                        id: id, label: name, resolved: m['resolvedModel'] as String? ?? id, efforts: _levels(m)),
           ];
           final commands = _commands(r['commands']);
           if (models.isEmpty && commands.isEmpty) return null;
@@ -288,6 +307,48 @@ printf '%s\n' "$now"
       } catch (_) {} // not the line, or not a form known here
     }
     return null;
+  }
+
+  static List<EffortChoice> _levels(Map m) => [
+        if (m['supportedEffortLevels'] case final List levels)
+          for (final l in levels)
+            if (l is String && l.isNotEmpty) (level: l, id: null),
+      ];
+
+  static const _effortOrder = ['low', 'medium', 'high', 'xhigh', 'max'];
+  static final _inName = RegExp(r'^(.+?) \((low|medium|high|xhigh|max)\)$', caseSensitive: false);
+
+  /// Antigravity's [name] of a model, `Gemini Neon (High)`, as the model and its effort; the effort is null
+  /// when it names none.
+  static ({String model, String? effort}) splitEffort(String name) {
+    final m = _inName.firstMatch(name.trim());
+    return m == null ? (model: name.trim(), effort: null) : (model: m.group(1)!, effort: m.group(2)!.toLowerCase());
+  }
+
+  /// Antigravity lists a model once per effort: each as one, with its efforts, where its first was.
+  static List<ModelChoice> groupEfforts(List<ModelChoice> models) {
+    final efforts = <String, List<EffortChoice>>{};
+    for (final m in models) {
+      final (:model, :effort) = splitEffort(m.label);
+      if (effort != null) (efforts[model] ??= []).add((level: effort, id: m.id));
+    }
+    final seen = <String>{};
+    return [
+      for (final m in models)
+        if (splitEffort(m.label) case (:final model, effort: _?))
+          if (seen.add(model))
+            ModelChoice(
+              id: m.id,
+              label: model,
+              detail: m.detail,
+              efforts: efforts[model]!
+                ..sort((a, b) => _effortOrder.indexOf(a.level).compareTo(_effortOrder.indexOf(b.level))),
+            )
+          else
+            ...const <ModelChoice>[]
+        else
+          m,
+    ];
   }
 
   /// OpenCode's `GET /api/command`; null when it isn't one, or it has loaded none yet.
@@ -335,13 +396,17 @@ printf '%s\n' "$now"
 
   static String _cap(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
 
-  static String _effort(String s) => s == 'xhigh' ? 'XHigh' : _cap(s);
+  static String effortLabel(String s) => s == 'xhigh' ? 'XHigh' : _cap(s);
 
   static String formatModelName(String raw, {List<ModelChoice> known = const []}) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return '';
     final lower = trimmed.toLowerCase();
     for (final choice in known) {
+      // Its efforts first: a model listed as one has the id of one of them.
+      for (final e in choice.efforts) {
+        if (e.id?.toLowerCase() == lower) return choice.at(e.level).label;
+      }
       if (choice.id.toLowerCase() == lower || choice.label.toLowerCase() == lower) {
         return choice.label;
       }
@@ -351,10 +416,10 @@ printf '%s\n' "$now"
     if (lower == 'gemini-pro-orchestrator') return 'Orchestrator (Carbon)';
 
     if (_agyGemini.firstMatch(lower) case final m?) {
-      return 'Gemini ${_cap(m.group(1)!)} (${_effort(m.group(2)!)})';
+      return 'Gemini ${_cap(m.group(1)!)} (${effortLabel(m.group(2)!)})';
     }
     if (_agyClaude.firstMatch(lower) case final m?) {
-      return 'Claude ${_cap(m.group(1)!)} ${m.group(2)}.${m.group(3)} (${_effort(m.group(4)!)})';
+      return 'Claude ${_cap(m.group(1)!)} ${m.group(2)}.${m.group(3)} (${effortLabel(m.group(4)!)})';
     }
 
     final noDate = lower.replaceFirst(_dateSuffix, '');
@@ -378,6 +443,9 @@ printf '%s\n' "$now"
   static final _claudeBanner = RegExp(r'Claude Code v\d');
   static final _claudeOnBanner = RegExp(r'((?:Opus|Sonnet|Haiku|Fable) \d+(?:\.\d+)?|claude-[a-z0-9.-]+)[^·]* · ');
   static final _claudeSet = RegExp(r'(?:Set model to|Kept model as) `?(?:Default \()?((?:Opus|Sonnet|Haiku|Fable)(?: \d+(?:\.\d+)?)?|claude-[a-z0-9.-]+)');
+  static final _claudeEffortSet = RegExp(r'(?:Set effort level to|Effort level set to) (\w+)');
+  static final _claudeEffortFoot = RegExp(r'\s\S (\w+) · /effort\s*$');
+  static final _claudeEffortBanner = RegExp(r' with (\w+) effort · ');
   static final _agyFoot = RegExp(r' · ((?:Gemini|Claude|GPT)[^·]*?) · (low|medium|high|xhigh)\s*$');
   static final _agyBanner = RegExp(r'Antigravity CLI \d');
   static final _agyOnBanner = RegExp(r'^\s*((?:Orchestrator|Gemini|Claude|GPT)\b.+?)\s*$');
@@ -404,7 +472,7 @@ printf '%s\n' "$now"
         return null;
       case 'antigravity':
         final m = rows.reversed.map(_agyFoot.firstMatch).nonNulls.firstOrNull;
-        if (m != null) return '${m.group(1)} (${_effort(m.group(2)!)})';
+        if (m != null) return '${m.group(1)} (${effortLabel(m.group(2)!)})';
         final top = rows.lastIndexWhere(_agyBanner.hasMatch);
         String? bannerModel;
         if (top >= 0) {
@@ -423,6 +491,20 @@ printf '%s\n' "$now"
       default:
         return null;
     }
+  }
+
+  /// The effort Claude Code's [screen] names, for a conversation whose transcript names none yet: what it said of
+  /// an `/effort` since it started, its hint by the box, or its start screen. Null when it isn't there.
+  static String? effortOnScreen(String harness, String screen) {
+    if (normalize(harness) != 'claude') return null;
+    final rows = screen.split('\n');
+    final top = rows.lastIndexWhere(_claudeBanner.hasMatch);
+    final since = rows.skip(top + 1).toList();
+    for (final pattern in [_claudeEffortFoot, _claudeEffortSet, _claudeEffortBanner]) {
+      final level = since.reversed.map(pattern.firstMatch).nonNulls.firstOrNull?.group(1);
+      if (level != null) return level == 'auto' ? null : level;
+    }
+    return null;
   }
 
   static bool matchesChoice(String? currentRaw, ModelChoice choice) {

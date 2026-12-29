@@ -1132,6 +1132,7 @@ class _Item extends StatelessWidget {
         if (parseQuestionPrompt(command) case final prompt?) {
           return _AnsweredQuestionCard(prompt: prompt);
         }
+        if (planOf(command) case final plan?) return _PlanCard(command, plan, onOpenUrl: onOpenUrl);
         return _Command(command, follows: follows, followed: followed);
       case final ChatCommands group:
         return _Group(group);
@@ -1481,11 +1482,19 @@ class _CommandState extends State<_Command> with AutomaticKeepAliveClientMixin {
 
   /// One of its arguments; an edit's old and new text as a diff's removed and added lines.
   List<Widget> _field(BuildContext context, String key, Object? value, TextStyle mono) {
+    if (editPairs(value) case final pairs?) {
+      return [
+        for (final p in pairs) ...[
+          ..._field(context, 'old_string', p.before, mono),
+          ..._field(context, 'new_string', p.after, mono),
+        ],
+      ];
+    }
     final text = value is String ? value : const JsonEncoder.withIndent('  ').convert(value);
     final dark = Theme.of(context).brightness == Brightness.dark;
     final (mark, color) = switch (key) {
-      'old_string' || 'Target' || 'TargetContent' => ('- ', dark ? const Color(0xFFF38BA8) : const Color(0xFFB3261E)),
-      'new_string' || 'Replacement' || 'ReplacementContent' => ('+ ', dark ? const Color(0xFFA6E3A1) : const Color(0xFF2E6B2B)),
+      'old_string' || 'oldString' || 'Target' || 'TargetContent' => ('- ', dark ? const Color(0xFFF38BA8) : const Color(0xFFB3261E)),
+      'new_string' || 'newString' || 'Replacement' || 'ReplacementContent' => ('+ ', dark ? const Color(0xFFA6E3A1) : const Color(0xFF2E6B2B)),
       _ => ('', null),
     };
     return [
@@ -1514,7 +1523,92 @@ const _toolNames = {
   'search_web': 'WebSearch',
   'read_url_content': 'WebFetch',
   'invoke_subagent': 'Agent',
+  'send_message': 'SendMessage',
 };
+
+/// A plan the agent put to the person: read as a reply is, cut short until opened when it's long. It's answered
+/// in the terminal.
+class _PlanCard extends StatefulWidget {
+  const _PlanCard(this.command, this.plan, {required this.onOpenUrl});
+  final ChatCommand command;
+  final String plan;
+  final void Function(String url) onOpenUrl;
+
+  @override
+  State<_PlanCard> createState() => _PlanCardState();
+}
+
+class _PlanCardState extends State<_PlanCard> with AutomaticKeepAliveClientMixin {
+  static const _cut = 280.0;
+  bool _open = false;
+
+  @override
+  bool get wantKeepAlive => _open;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final theme = Theme.of(context), scheme = theme.colorScheme;
+    final c = widget.command, plan = widget.plan;
+    final long = plan.length > 600 || '\n'.allMatches(plan).length > 12;
+    final text = ChatMarkdown(plan, onOpenUrl: widget.onOpenUrl);
+    final why = c.failed ? c.output!.trim() : '';
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Material(
+        color: scheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(16),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(children: [
+                Icon(Icons.assignment_outlined, color: scheme.onSurfaceVariant),
+                const SizedBox(width: 16),
+                Expanded(child: Text('Plan', style: theme.textTheme.titleMedium)),
+                if (c.failed) Text('Not accepted', style: theme.textTheme.labelLarge?.copyWith(color: scheme.error)),
+                _Copy(plan, tooltip: 'Copy plan'),
+              ]),
+              if (long && !_open)
+                ShaderMask(
+                  shaderCallback: (box) => const LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Colors.white, Colors.white, Colors.transparent],
+                    stops: [0, 0.8, 1],
+                  ).createShader(box),
+                  blendMode: BlendMode.dstIn,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: _cut),
+                    child: SingleChildScrollView(physics: const NeverScrollableScrollPhysics(), child: text),
+                  ),
+                )
+              else
+                text,
+              if (long)
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton.icon(
+                    onPressed: () => setState(() {
+                      _open = !_open;
+                      updateKeepAlive();
+                    }),
+                    icon: Icon(_open ? Icons.expand_less : Icons.expand_more, size: 20),
+                    label: Text(_open ? 'Collapse' : 'Show whole plan'),
+                  ),
+                ),
+              if (why.isNotEmpty) ...[
+                const Divider(),
+                _Long(why, style: theme.textTheme.bodyMedium),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 /// Commands in a row, folded to how many there are (or, only files read, which) and whether any failed.
 class _Group extends StatefulWidget {

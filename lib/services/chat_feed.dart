@@ -73,7 +73,7 @@ class ChatFeed extends ChangeNotifier {
   final VoidCallback? onDispose;
 
   /// The model the agent's screen names, asked while the transcript names none.
-  final Future<String?> Function()? screenModel;
+  final Future<({String? model, String? effort})?> Function()? screenModel;
 
   /// While it changes, it's kept this often, and once more when it's left.
   static const saveEvery = Duration(seconds: 15);
@@ -125,6 +125,10 @@ class ChatFeed extends ChangeNotifier {
   /// conversation, the one on the agent's screen, or the one before `/clear`.
   String? get model => _said ?? _onScreen;
   String? _said, _onScreen;
+
+  /// The reasoning effort in use, by the transcript, else by the agent's screen; null when neither names it.
+  String? get effort => switch (_saidEffort ?? _effortOnScreen) { '' => null, final e => e };
+  String? _saidEffort, _effortOnScreen;
   bool _readingScreen = false;
   int _screenReads = 0;
 
@@ -146,8 +150,10 @@ class ChatFeed extends ChangeNotifier {
     _screenReads++;
     try {
       final now = await read();
-      if (_disposed || _said != null || now == null || now == _onScreen) return;
-      _onScreen = now;
+      if (_disposed || _said != null || now?.model == null) return;
+      if (now!.model == _onScreen && now.effort == _effortOnScreen) return;
+      _onScreen = now.model;
+      _effortOnScreen = now.effort;
       notifyListeners();
     } catch (e) {
       debugPrint('Reading the model off the screen failed: $e');
@@ -347,6 +353,7 @@ class ChatFeed extends ChangeNotifier {
     }
     latestTaskList = latest;
     _setSaid(extractModel(format, _lines));
+    _saidEffort = extractEffort(format, _lines);
     state = items.isEmpty && !hasEarlier ? ChatState.empty : ChatState.ready;
     _settle();
     notifyListeners();
@@ -368,7 +375,7 @@ class ChatFeed extends ChangeNotifier {
     state = ChatState.unavailable;
     reason = why;
     _forget();
-    _onScreen = null;
+    _onScreen = _effortOnScreen = null;
     notifyListeners();
   }
 
@@ -379,6 +386,8 @@ class ChatFeed extends ChangeNotifier {
     _lines.clear();
     items = const [];
     _setSaid(null);
+    _effortOnScreen = effort; // kept, as the model's is, until the screen says
+    _saidEffort = null;
   }
 
   static String _words(String s) => s.replaceAll(RegExp(r'\s+'), ' ').trim();

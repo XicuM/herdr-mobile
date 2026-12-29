@@ -1749,7 +1749,8 @@ void main() {
           if (argv.any((a) => a.contains('agy models'))) {
             return (
               code: 0,
-              out: 'Fetching available models...\ngemini-4-neon-medium\tGemini Neon (Medium)\ngemini-4-carbon-high\tGemini Carbon (High)\n',
+              out: 'Fetching available models...\ngemini-4-neon-medium\tGemini Neon (Medium)\n'
+                  'gemini-4-neon-low\tGemini Neon (Low)\ngemini-4-carbon-high\tGemini Carbon (High)\n',
               err: '',
               truncated: false,
             );
@@ -1765,18 +1766,113 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      expect(find.text('Gemini Neon (Medium)'), findsOneWidget);
+      expect(find.text('Gemini Neon · Medium'), findsOneWidget);
 
-      await tester.tap(find.byTooltip('Model'));
+      // Each model once, with the efforts of the one in use.
+      await tester.tap(find.byTooltip('Model and effort'));
+      await tester.pumpAndSettle();
+      expect(find.text('Gemini Neon'), findsOneWidget);
+      expect(find.byType(ChoiceChip), findsNWidgets(2));
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Low'));
+      await tester.pumpAndSettle();
+      expect(sent, ['/model gemini-4-neon-low']);
+      expect(find.text('Gemini Neon · Low'), findsOneWidget);
+
+      // Another that hasn't that effort goes at one it has.
+      await tester.tap(find.byTooltip('Model and effort'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Gemini Carbon'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Gemini Carbon (High)'), findsOneWidget);
-      await tester.tap(find.text('Gemini Carbon (High)'));
-      await tester.pumpAndSettle();
-
-      expect(sent, ['/model gemini-4-carbon-high']);
+      expect(sent.last, '/model gemini-4-carbon-high');
       expect(find.byType(ChatView), findsOneWidget);
-      expect(find.text('Gemini Carbon (High)'), findsOneWidget);
+      expect(find.text('Gemini Carbon · High'), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('Claude\'s effort shows beside its model, and a chip changes it once Claude says so', (tester) async {
+      await open(tester, agent: 'claude');
+      final read = client.chatExec!;
+      client.chatExec = (argv) async => argv.any((a) => a.contains('"subtype":"initialize"'))
+          ? (
+              code: 0,
+              out: '${jsonEncode({
+                    'type': 'control_response',
+                    'response': {
+                      'response': {
+                        'models': [
+                          {
+                            'value': 'opus',
+                            'resolvedModel': 'claude-opus-5-6',
+                            'displayName': 'Opus 5.6',
+                            'supportedEffortLevels': ['low', 'medium', 'high'],
+                          },
+                          {'value': 'haiku', 'resolvedModel': 'claude-haiku-4-5', 'displayName': 'Haiku 4.5'},
+                        ],
+                      },
+                    },
+                  })}\n',
+              err: '',
+              truncated: false,
+            )
+          : read(argv);
+      log.add(jsonEncode({
+        'type': 'assistant',
+        'uuid': 'ef1',
+        'effort': 'medium',
+        'message': {'id': 'ef1', 'model': 'claude-opus-5-6', 'content': [{'type': 'text', 'text': 'Hello'}]},
+      }));
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      expect(find.text('Opus 5.6 · Medium'), findsOneWidget);
+
+      var screen = '';
+      client.screenText = () async => screen;
+      await tester.tap(find.byTooltip('Model and effort'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ChoiceChip), findsNWidgets(3));
+      expect(tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Medium')).selected, isTrue);
+      await tester.tap(find.widgetWithText(ChoiceChip, 'High'));
+      await tester.pump();
+      expect(sent, ['/effort high']);
+      expect(client.modelSwitch(m, 'p1'), isNotNull); // messages wait
+      expect(find.text('Opus 5.6 · Medium'), findsOneWidget);
+      screen = '❯ /effort high\n  ⎿  Set effort level to high (saved as your default for new sessions): Comprehensive\n';
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(client.modelSwitch(m, 'p1'), isNull);
+      expect(find.text('Opus 5.6 · High'), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('A plan is read as Markdown, on its own between commands, and opens whole', (tester) async {
+      await open(tester, agent: 'claude');
+      Map call(String id, String name, Map input) => {'type': 'tool_use', 'id': id, 'name': name, 'input': input};
+      log.add(jsonEncode({
+        'type': 'assistant',
+        'uuid': 'pl1',
+        'message': {
+          'id': 'pl1',
+          'model': 'claude-opus-5-6',
+          'content': [
+            call('c1', 'Bash', {'command': 'ls'}),
+            call('c2', 'ExitPlanMode', {'plan': '## Steps\n\n${List.generate(40, (i) => '- step $i').join('\n')}'}),
+            call('c3', 'Bash', {'command': 'pwd'}),
+          ],
+        },
+      }));
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      expect(find.text('3 commands'), findsNothing);
+      expect(find.text('Plan'), findsOneWidget);
+      expect(find.text('Steps'), findsOneWidget); // no ##
+      await tester.ensureVisible(find.text('Show whole plan'));
+      await tester.pump();
+      await tester.tap(find.text('Show whole plan'));
+      await tester.pump();
+      expect(find.text('Collapse'), findsOneWidget);
+      expect(tester.takeException(), isNull);
       await close(tester);
     });
 
