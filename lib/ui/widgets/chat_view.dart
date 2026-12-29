@@ -1182,6 +1182,7 @@ class ChatMarkdown extends StatelessWidget {
         codeblockDecoration: BoxDecoration(color: scheme.surfaceContainer, borderRadius: BorderRadius.circular(12)),
         codeblockPadding: EdgeInsets.zero,
         blockquoteDecoration: BoxDecoration(border: Border(left: BorderSide(color: scheme.outlineVariant, width: 3))),
+        horizontalRuleDecoration: BoxDecoration(border: Border(top: BorderSide(color: scheme.outlineVariant, width: 1))),
         tableColumnWidth: const IntrinsicColumnWidth(),
       ),
     );
