@@ -205,9 +205,9 @@ class ChatFile extends ChatItem {
   final Delivery file;
 }
 
-/// [files] (oldest first) in [items] by when they were sent, each after the last thing begun by then: after all
-/// of a run of commands, which is folded into one. Left out are those sent before the first item, by an earlier
-/// conversation in the same terminal or further back than what's loaded; with no times to go by, none can be.
+/// [files] (oldest first) in [items] by when they were sent, each at the end of the turn it was sent in:
+/// before the next user message, or after the last item. Left out are those sent before the first item, by an
+/// earlier conversation in the same terminal or further back than what's loaded; with no times to go by, none can be.
 ({List<ChatItem> items, List<Delivery> out}) placeFiles(List<ChatItem> items, List<Delivery> files) {
   if (files.isEmpty) return (items: items, out: const []);
   final timed = items.any((i) => i.time != null);
@@ -217,7 +217,13 @@ class ChatFile extends ChatItem {
     final at = !timed || f.sentAt == null
         ? items.length - 1
         : items.lastIndexWhere((i) => i.time != null && !i.time!.isAfter(f.sentAt!));
-    at < 0 ? out.add(f) : (after[at] ??= []).add(f);
+    if (at < 0) {
+      out.add(f);
+      continue;
+    }
+    final nextUser = items.indexWhere((i) => i is ChatMessage && i.mine && !i.queued, at + 1);
+    final end = nextUser < 0 ? items.length - 1 : nextUser - 1;
+    (after[end] ??= []).add(f);
   }
   return (
     items: [

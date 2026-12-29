@@ -68,9 +68,12 @@ void main() {
     ];
     List<String> ids(({List<ChatItem> items, List<Delivery> out}) p) => [for (final i in p.items) i.id];
 
-    test('after the commands it was sent among, and before what came next', () {
-      expect(ids(placeFiles(items, [file(idAt(20))])), ['u', 'c1', 'file:${idAt(20)}', 'n', 'a']);
+    test('at the end of the turn it was sent in, before the next user message', () {
+      expect(ids(placeFiles(items, [file(idAt(20))])), ['u', 'c1', 'n', 'a', 'file:${idAt(20)}']);
       expect(ids(placeFiles(items, [file(idAt(60)), file('${idAt(60)}-2')])).skip(4), ['file:${idAt(60)}', 'file:${idAt(60)}-2']);
+      final withNext = [...items, ChatMessage('u2', at(60), 'thanks', mine: true), ChatMessage('a2', at(70), 'np', mine: false)];
+      expect(ids(placeFiles(withNext, [file(idAt(20))])), ['u', 'c1', 'n', 'a', 'file:${idAt(20)}', 'u2', 'a2']);
+      expect(ids(placeFiles(withNext, [file(idAt(65))])), ['u', 'c1', 'n', 'a', 'u2', 'a2', 'file:${idAt(65)}']);
     });
 
     test("one of an earlier conversation isn't in this one", () {
@@ -137,12 +140,11 @@ void main() {
     log = [line('user', 'u1', 10, 'Send me the report'), said('a1', 30, 'Here it is')];
   });
 
-  testWidgets('a card shows where it was sent and counts as seen; one from before has the banner', (tester) async {
+  testWidgets('a card shows at the end of its turn and counts as seen; one from before has the banner', (tester) async {
     await open(tester, sent: {'${Delivery.label}.${idAt(20)}-1': '/p/report.pdf', '${Delivery.label}.${idAt(1)}-1': '/p/old.pdf'});
     expect(find.byType(ChatFileCard), findsOneWidget);
     final card = tester.getTopLeft(find.text('report.pdf')).dy;
-    expect(card, greaterThan(tester.getTopLeft(find.text('Send me the report')).dy));
-    expect(card, lessThan(tester.getTopLeft(find.textContaining('Here it is')).dy));
+    expect(card, greaterThan(tester.getTopLeft(find.textContaining('Here it is')).dy));
     final byName = {for (final d in client.deliveriesOf(m, 't1')) d.name: d};
     expect(client.isFileSeen(byName['report.pdf']!), isTrue);
     expect(client.isFileSeen(byName['old.pdf']!), isFalse);
