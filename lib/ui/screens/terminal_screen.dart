@@ -645,6 +645,236 @@ class _TerminalScreenState extends State<TerminalScreen> {
     }
   }
 
+  /// Opens the current workspace's tabs & panes bottom sheet, with quick actions to switch space,
+  /// view Changes, reorder or close tabs, and create a new tab.
+  Future<void> _showTabsSheet(WorkspaceModel? ws) async {
+    _messageFocus.unfocus();
+    FocusScope.of(context).unfocus();
+    final client = widget.client;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        final theme = Theme.of(sheetContext);
+        final scheme = theme.colorScheme;
+        return ListenableBuilder(
+          listenable: client,
+          builder: (sheetContext, _) {
+            final snap = client.snapshot;
+            final currentWs = ws == null
+                ? snap?.workspaces.where((w) => w.id == client.selectedPane?.workspaceId).firstOrNull
+                : snap?.workspaces.where((w) => w.id == ws.id).firstOrNull ?? ws;
+            final tabs = _tabs()?.$1 ?? const <TabModel>[];
+            final wsId = currentWs?.id ?? tabs.firstOrNull?.workspaceId;
+            return ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.75),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 0, 8, 8),
+                    child: Row(
+                      children: [
+                        if (currentWs != null) ...[
+                          ProjectIcon(
+                            name: currentWs.git?.name ?? currentWs.displayName,
+                            icon: currentWs.icon,
+                            size: 24,
+                          ),
+                          const SizedBox(width: 10),
+                        ],
+                        Expanded(
+                          child: Text(
+                            currentWs?.displayName ?? 'Workspace',
+                            style: theme.textTheme.titleLarge,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (currentWs?.git != null)
+                          IconButton(
+                            tooltip: 'Changes',
+                            icon: const Icon(Icons.difference_outlined),
+                            onPressed: () {
+                              Navigator.pop(sheetContext);
+                              _showChanges(currentWs!);
+                            },
+                          ),
+                        TextButton.icon(
+                          icon: const Icon(Icons.swap_horiz, size: 18),
+                          label: const Text('Switch space'),
+                          onPressed: () {
+                            Navigator.pop(sheetContext);
+                            _openWorkspaces();
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  if (tabs.isNotEmpty && snap != null)
+                    Flexible(
+                      child: ReorderableListView(
+                        shrinkWrap: true,
+                        buildDefaultDragHandles: false,
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        onReorder: (from, to) {
+                          if (to > from) to--;
+                          if (to != from) client.moveTab(tabs[from].id, tabs[to].id);
+                        },
+                        children: [
+                          for (final (j, t) in tabs.indexed)
+                            Builder(
+                              key: ValueKey(t.id),
+                              builder: (_) {
+                                final panes = snap.panes.where((p) => p.tabId == t.id).toList();
+                                final split = panes.length > 1;
+                                Widget tileFor(PaneModel? p) {
+                                  final agent = p == null ? null : snap.agentOf(p.id);
+                                  final summary = p != null && p.name.isNotEmpty
+                                      ? p.name
+                                      : !split && t.label.isNotEmpty
+                                          ? t.label
+                                          : p != null && p.terminalTitle.isNotEmpty
+                                              ? p.terminalTitle
+                                              : agent?.name ?? t.displayName;
+                                  final isCurrent = p == null
+                                      ? t.id == client.selectedPane?.tabId
+                                      : p.id == client.selectedPaneId;
+                                  final status = AgentStatus.fromString(p?.agentStatus ?? t.agentStatus);
+                                  final needsDot = status == AgentStatus.blocked || status == AgentStatus.done;
+                                  return ListTile(
+                                    selected: isCurrent,
+                                    leading: SizedBox(
+                                      width: 24,
+                                      height: 24,
+                                      child: Stack(
+                                        clipBehavior: Clip.none,
+                                        alignment: Alignment.center,
+                                        children: [
+                                          agent != null
+                                              ? AgentIcon(name: agent.name, size: 20)
+                                              : const Icon(Icons.terminal, size: 20),
+                                          if (needsDot)
+                                            Positioned(
+                                              right: -2,
+                                              bottom: -2,
+                                              child: Container(
+                                                width: 8,
+                                                height: 8,
+                                                decoration: BoxDecoration(
+                                                  shape: BoxShape.circle,
+                                                  color: status.on(sheetContext),
+                                                  border: Border.all(color: scheme.surface, width: 1.5),
+                                                ),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                    title: Text(summary, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                    trailing: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        IconButton(
+                                          tooltip: 'Close',
+                                          visualDensity: VisualDensity.compact,
+                                          icon: const Icon(Icons.close, size: 18),
+                                          onPressed: () {
+                                            Navigator.pop(sheetContext);
+                                            _closeChip(t, p, split);
+                                          },
+                                        ),
+                                        if (tabs.length > 1 && (p == null || p == panes.first))
+                                          ReorderableDragStartListener(
+                                            index: j,
+                                            child: Padding(
+                                              padding: const EdgeInsets.all(4),
+                                              child: Icon(Icons.drag_handle, size: 20, color: scheme.outline),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                    onTap: () {
+                                      if (p != null) {
+                                        client.selectPane(p.id);
+                                      } else {
+                                        client.selectTab(t.id);
+                                      }
+                                      Navigator.pop(sheetContext);
+                                    },
+                                  );
+                                }
+
+                                return Material(
+                                  color: Colors.transparent,
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [for (final p in panes.isEmpty ? [null] : panes) tileFor(p)],
+                                  ),
+                                );
+                              },
+                            ),
+                        ],
+                      ),
+                    ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.add),
+                    title: const Text('New tab'),
+                    onTap: () async {
+                      if (wsId == null) {
+                        Navigator.pop(sheetContext);
+                        return;
+                      }
+                      final agents = client.agentsOn(client.machine);
+                      if (agents.isEmpty) {
+                        Navigator.pop(sheetContext);
+                        await client.createTab(wsId);
+                        return;
+                      }
+                      final picked = await showDialog<Map>(
+                        context: sheetContext,
+                        builder: (dialogContext) => SimpleDialog(
+                          title: const Text('New tab'),
+                          children: [
+                            SimpleDialogOption(
+                              onPressed: () => Navigator.pop(dialogContext, const <String, dynamic>{}),
+                              child: const ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: Icon(Icons.terminal),
+                                title: Text('Terminal'),
+                              ),
+                            ),
+                            for (final a in agents)
+                              SimpleDialogOption(
+                                onPressed: () => Navigator.pop(dialogContext, a),
+                                child: ListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  leading: AgentIcon(name: '${a['key']}', size: 24),
+                                  title: Text('${a['name']}'),
+                                ),
+                              ),
+                          ],
+                        ),
+                      );
+                      if (!sheetContext.mounted || picked == null) return;
+                      Navigator.pop(sheetContext);
+                      await client.createTab(wsId, picked.isEmpty ? null : picked);
+                    },
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   /// Everything typed or tapped reaches the pane here, with an armed CTRL applied once. Typing while
   /// scrolled back returns to the live screen first, so you see what you type.
   void _send(String data) {
@@ -1170,13 +1400,27 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(color: scheme.outline))
                                 : null,
-                            trailing: Text.rich(
-                              TextSpan(children: [
-                                if (plus > 0) TextSpan(text: '+$plus', style: const TextStyle(color: addColor)),
-                                if (plus > 0 && minus > 0) const TextSpan(text: ' '),
-                                if (minus > 0) TextSpan(text: '−$minus', style: TextStyle(color: scheme.error)),
-                              ]),
-                              style: mono,
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text.rich(
+                                  TextSpan(children: [
+                                    if (plus > 0) TextSpan(text: '+$plus', style: const TextStyle(color: addColor)),
+                                    if (plus > 0 && minus > 0) const TextSpan(text: ' '),
+                                    if (minus > 0) TextSpan(text: '−$minus', style: TextStyle(color: scheme.error)),
+                                  ]),
+                                  style: mono,
+                                ),
+                                IconButton(
+                                  tooltip: 'Comment on file',
+                                  visualDensity: VisualDensity.compact,
+                                  icon: const Icon(Icons.add_comment_outlined, size: 18),
+                                  onPressed: () {
+                                    Navigator.pop(context);
+                                    _insertReference(f.path);
+                                  },
+                                ),
+                              ],
                             ),
                             children: [
                               if (body.isEmpty)
@@ -1188,7 +1432,17 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                   ),
                                 )
                               else
-                                _diffView(body, mono, scheme, addColor),
+                                _diffView(
+                                  body,
+                                  mono,
+                                  scheme,
+                                  addColor,
+                                  path: f.path,
+                                  onQuote: (ref) {
+                                    Navigator.pop(context);
+                                    _insertReference(ref);
+                                  },
+                                ),
                             ],
                           );
                         }),
@@ -1202,10 +1456,115 @@ class _TerminalScreenState extends State<TerminalScreen> {
     );
   }
 
+  /// Inserts `@ref ` into the message box, preserves the draft, and focuses the composer.
+  void _insertReference(String ref) {
+    final current = _message.text;
+    final prefix = current.isNotEmpty && !RegExp(r'\s$').hasMatch(current) ? ' ' : '';
+    final updated = '$current$prefix@$ref ';
+    _message.value = TextEditingValue(
+      text: updated,
+      selection: TextSelection.collapsed(offset: updated.length),
+    );
+    if (_draftKey != null) TerminalScreen._drafts[_draftKey!] = updated;
+    _messageFocus.requestFocus();
+  }
+
+  /// Moves a queued message back into the composer box so the user can edit it.
+  void _editQueued(PendingMessage p) {
+    _feed?.discard(p);
+    final current = _message.text;
+    final updated = current.trim().isEmpty ? p.text : '$current\n${p.text}';
+    _message.value = TextEditingValue(
+      text: updated,
+      selection: TextSelection.collapsed(offset: updated.length),
+    );
+    if (_draftKey != null) TerminalScreen._drafts[_draftKey!] = updated;
+    _messageFocus.requestFocus();
+  }
+
+  /// Compact docked tray showing queued messages directly above the composer.
+  Widget _queuedTray(AgentModel agent, String paneId) {
+    final feed = _feed;
+    if (feed == null) return const SizedBox.shrink();
+    final queued = feed.pending.where((p) => p.queued).toList();
+    if (queued.isEmpty) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final client = widget.client;
+    final disabled = _stale || !client.connected || agent.status == 'blocked';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 4, 8, 2),
+      child: Material(
+        color: scheme.surfaceContainer,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: scheme.outlineVariant),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 6, 4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.schedule, size: 15, color: scheme.onSurfaceVariant),
+                  const SizedBox(width: 6),
+                  Text(
+                    queued.length == 1 ? 'Queued' : 'Queued (${queued.length})',
+                    style: theme.textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                ],
+              ),
+              for (final p in queued) ...[
+                const SizedBox(height: 6),
+                Text(
+                  p.text,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium,
+                ),
+                Wrap(
+                  spacing: 4,
+                  children: [
+                    TextButton(
+                      style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                      onPressed: () => _editQueued(p),
+                      child: const Text('Edit'),
+                    ),
+                    TextButton(
+                      style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                      onPressed: disabled ? null : () => client.sendPending(client.machine, paneId, p),
+                      child: const Text('Send now'),
+                    ),
+                    TextButton(
+                      style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                      onPressed: () => feed.discard(p),
+                      child: const Text('Dismiss'),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   /// A file's hunks as GitHub draws them: each line tinted by whether it was added or removed, its number in
   /// the file on the left (the old file's for a removed line), each `@@` a band; it scrolls sideways as a
-  /// whole so the tints stay full width. The numbers aren't selected with the code.
-  Widget _diffView(List<String> lines, TextStyle? mono, ColorScheme scheme, Color addColor) {
+  /// whole so the tints stay full width. The numbers aren't selected with the code. When [path] and [onQuote]
+  /// are given, tapping a numbered line or its gutter quotes `@path:line` into the composer.
+  Widget _diffView(
+    List<String> lines,
+    TextStyle? mono,
+    ColorScheme scheme,
+    Color addColor, {
+    String? path,
+    void Function(String ref)? onQuote,
+  }) {
     var old = 0, now = 0;
     final rows = <Widget>[];
     for (final l in lines) {
@@ -1226,23 +1585,40 @@ class _TerminalScreenState extends State<TerminalScreen> {
         number = '${now++}';
         old++;
       }
-      rows.add(Container(
+      final quoteRef = (path != null && onQuote != null && number != null) ? '$path:$number' : null;
+      final VoidCallback? onLineTap = quoteRef == null ? null : () => onQuote!(quoteRef);
+      final gutter = Container(
+        width: 44,
+        padding: const EdgeInsets.only(right: 8),
+        alignment: Alignment.centerRight,
+        child: Text(number ?? '', style: mono?.copyWith(color: scheme.outline)),
+      );
+      final rowContent = Container(
         color: tint,
         padding: const EdgeInsets.only(right: 16),
         child: Row(children: [
           SelectionContainer.disabled(
-            child: Container(
-              width: 44,
-              padding: const EdgeInsets.only(right: 8),
-              alignment: Alignment.centerRight,
-              child: Text(number ?? '', style: mono?.copyWith(color: scheme.outline)),
-            ),
+            child: onLineTap == null
+                ? gutter
+                : Tooltip(
+                    message: 'Quote @$quoteRef',
+                    child: InkWell(onTap: onLineTap, child: gutter),
+                  ),
           ),
           Text(l,
               style: l.startsWith('@@') || l.startsWith(r'\') ? mono?.copyWith(color: scheme.outline) : mono,
               softWrap: false),
         ]),
-      ));
+      );
+      rows.add(
+        onLineTap == null
+            ? rowContent
+            : GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTap: onLineTap,
+                child: rowContent,
+              ),
+      );
     }
     return Container(
       color: scheme.surfaceContainerLow,
@@ -2549,6 +2925,28 @@ class _TerminalScreenState extends State<TerminalScreen> {
         _visiting != '${client.machine}/${client.selectedPaneId}';
 
     final title = workspace == null ? 'workspace' : snapshot?.titleOf(workspace) ?? workspace.displayName;
+    final wsTabs = _tabs()?.$1 ?? const <TabModel>[];
+    final wsPanes = snapshot == null || workspace == null
+        ? const <PaneModel>[]
+        : snapshot.panes.where((p) => p.workspaceId == workspace.id).toList();
+    final size = MediaQuery.sizeOf(context);
+    final wide = size.width >= 840 && size.shortestSide >= 600;
+    final multiTab = wsTabs.length > 1 || wsPanes.length > 1;
+    final showTabStrip = !assistant && multiTab && (wide || !chat);
+    Color? otherAlertColor;
+    if (!assistant && multiTab) {
+      for (final p in wsPanes) {
+        if (p.id == client.selectedPaneId) continue;
+        final s = AgentStatus.fromString(p.agentStatus);
+        if (s == AgentStatus.blocked) {
+          otherAlertColor = s.on(context);
+          break;
+        }
+        if (s == AgentStatus.done) {
+          otherAlertColor ??= s.on(context);
+        }
+      }
+    }
     final appBarActions = <Widget>[
       if (assistant && !chat && chatSwitchInBar)
         TextButton.icon(
@@ -2562,50 +2960,43 @@ class _TerminalScreenState extends State<TerminalScreen> {
           tooltip: chat ? 'Show terminal' : 'Show as chat',
           onPressed: () => _setChat(!chat),
         ),
-      // What the space's checkout changed, its changed file count on a chip; a space outside git has
-      // nothing to show.
-      if (workspace?.git case final git? when !assistant)
-        if (git.changed == 0)
-          IconButton(
-            icon: const Icon(Icons.difference_outlined),
-            tooltip: 'Changes',
-            onPressed: () => _showChanges(workspace!),
-          )
-        else
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: Tooltip(
-              message: 'Changes',
-              child: Material(
-                color: scheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(16),
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  onTap: () => _showChanges(workspace!),
-                  child: Container(
-                    height: 32,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    alignment: Alignment.center,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.difference_outlined, size: 16, color: scheme.onSurfaceVariant),
-                        const SizedBox(width: 4),
-                        Text(
-                          '${git.changed}',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                            color: scheme.onSurface,
-                          ),
+      // What the space's checkout changed, its changed file count on a chip; hidden when clean or outside git
+      // (still reachable inside the Workspace & tabs sheet).
+      if (workspace?.git case final git? when !assistant && git.changed > 0)
+        Padding(
+          padding: const EdgeInsets.only(right: 8),
+          child: Tooltip(
+            message: 'Changes',
+            child: Material(
+              color: scheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(16),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () => _showChanges(workspace!),
+                child: Container(
+                  height: 32,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  alignment: Alignment.center,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.difference_outlined, size: 16, color: scheme.onSurfaceVariant),
+                      const SizedBox(width: 4),
+                      Text(
+                        '${git.changed}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: scheme.onSurface,
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
               ),
             ),
           ),
+        ),
       // The agent's usage from herdr-usage on its machine; hidden when none is recorded.
       if (currentAgent != null && currentUsage != null && (!assistant || chat))
         Builder(
@@ -2676,13 +3067,13 @@ class _TerminalScreenState extends State<TerminalScreen> {
         notificationPredicate: (_) => false,
         // A step above the terminal's surface, so the current tab stands out joined to the terminal.
         backgroundColor: scheme.surfaceContainerHigh,
-        // The workspace's name and git: tapping it opens the workspaces panel.
+        // The workspace's name, git and tab count: tapping it opens the Workspace & tabs sheet.
         // In assistant mode, the chat's name, which tapping it changes.
         title: Tooltip(
-          message: assistant ? 'Rename chat' : 'Open workspaces',
+          message: assistant ? 'Rename chat' : 'Workspace & tabs',
           child: InkWell(
             onTap: !assistant
-                ? _openWorkspaces
+                ? () => _showTabsSheet(workspace)
                 : pane == null
                     ? null
                     : () => renameChatDialog(context, client, client.machine, pane.id),
@@ -2710,16 +3101,72 @@ class _TerminalScreenState extends State<TerminalScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
-                          assistant ? (pane == null ? 'New chat' : client.chatTitle(client.machine, pane.id)) : title,
-                          style: Theme.of(context).textTheme.titleMedium,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                assistant ? (pane == null ? 'New chat' : client.chatTitle(client.machine, pane.id)) : title,
+                                style: Theme.of(context).textTheme.titleMedium,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            if (!assistant &&
+                                !showTabStrip &&
+                                client.connected &&
+                                currentAgent != null &&
+                                AgentStatus.fromString(currentAgent.status) == AgentStatus.working) ...[
+                              const SizedBox(width: 6),
+                              SizedBox.square(
+                                dimension: 12,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 1.8,
+                                  color: AgentStatus.working.on(context),
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
-                        // Its repo, branch and ↑↓, as the drawer shows under it.
+                        // Its repo, branch and ↑↓, and tab/pane count when there are multiple.
                         if (workspace != null && !assistant)
-                          if (gitTail(workspace, false, scheme) case final git?)
-                            DefaultTextStyle.merge(style: Theme.of(context).textTheme.bodySmall, child: git),
+                          Builder(builder: (context) {
+                            final git = gitTail(workspace, false, scheme);
+                            if (git == null && !multiTab) return const SizedBox.shrink();
+                            final countLabel = wsTabs.length > 1 ? '${wsTabs.length} tabs' : '${wsPanes.length} panes';
+                            return Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (git != null)
+                                  Flexible(
+                                    child: DefaultTextStyle.merge(
+                                      style: Theme.of(context).textTheme.bodySmall,
+                                      child: git,
+                                    ),
+                                  ),
+                                if (git != null && multiTab)
+                                  Text(' · ',
+                                      style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.outline)),
+                                if (multiTab) ...[
+                                  if (otherAlertColor != null) ...[
+                                    Container(
+                                      width: 6,
+                                      height: 6,
+                                      margin: const EdgeInsets.only(right: 4),
+                                      decoration: BoxDecoration(shape: BoxShape.circle, color: otherAlertColor),
+                                    ),
+                                  ],
+                                  Text(
+                                    countLabel,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodySmall
+                                        ?.copyWith(color: scheme.outline),
+                                  ),
+                                ],
+                              ],
+                            );
+                          }),
                       ],
                     ),
                   ),
@@ -2731,10 +3178,9 @@ class _TerminalScreenState extends State<TerminalScreen> {
         // Non-empty so AppBar never auto-injects an EndDrawerButton when there are no other actions.
         actions: appBarActions.isEmpty ? const [SizedBox.shrink()] : appBarActions,
         // The workspace's tabs: top-rounded tabs, the current one filled with the terminal's background so it
-        // joins the terminal below, with its ×, and a + after the last. Each shows its agent's logo, ringed
-        // by a spinner while it works and dotted when it's done or needs you. Hold a tab and lift for its
-        // menu (or right-click), hold and drag to move it.
-        bottom: assistant
+        // joins the terminal below, with its ×, and a + after the last. Hidden on single-tab workspaces and
+        // in narrow Chat mode (where the header sheet holds them).
+        bottom: assistant || !showTabStrip
             ? connecting
                 ? const PreferredSize(
                     preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2))
@@ -2940,7 +3386,32 @@ class _TerminalScreenState extends State<TerminalScreen> {
       body: SafeArea(
         child: Column(
           children: [
+            if (!assistant && !chat && pane != null && client.canChat(client.machine, pane.id) && client.chatByDefault)
+              Material(
+                color: scheme.surfaceContainerHighest,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                  child: Row(
+                    children: [
+                      Icon(Icons.terminal, size: 16, color: scheme.onSurfaceVariant),
+                      const SizedBox(width: 8),
+                      Text('Terminal view',
+                          style: Theme.of(context).textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant)),
+                      const Spacer(),
+                      TextButton.icon(
+                        style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                        onPressed: () => _setChat(true),
+                        icon: const Icon(Icons.forum_outlined, size: 16),
+                        label: const Text('Back to chat'),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            else
+              const SizedBox.shrink(),
             Expanded(
+              key: const ValueKey('terminal_body'),
               // Connected to its bridge, which can't show it (e.g. a machine it reaches over SSH is down), or
               // herdr couldn't restore the pane, which then has no terminal.
               child: Stack(
@@ -3269,6 +3740,16 @@ class _TerminalScreenState extends State<TerminalScreen> {
                   ),
                 ),
               ),
+            if (chat && _feed != null && currentAgent != null && pane != null)
+              ColoredBox(
+                color: background,
+                child: ListenableBuilder(
+                  listenable: _feed!,
+                  builder: (_, __) => _queuedTray(currentAgent, pane.id),
+                ),
+              )
+            else
+              const SizedBox.shrink(),
             if (currentAgent != null && pane != null && (chat || (!client.hideMessageTerminal && !keyBar)))
               ColoredBox(
                 color: background,

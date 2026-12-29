@@ -252,6 +252,7 @@ void main() {
     expect(find.text('Claude needs you'), findsOneWidget);
     expect(find.text('Fix the parser'), findsNothing);
     expect(find.textContaining('My computer'), findsNothing);
+    expect(find.byType(NavigationBar), findsNothing);
     expect(find.byTooltip('Workspaces'), findsNothing);
     expect(find.text('Search chats'), findsOneWidget);
     expect(find.text('New chat'), findsOneWidget);
@@ -269,7 +270,8 @@ void main() {
     await tester.pump();
     expect(client.assistant, isFalse);
     expect(find.textContaining('app · My computer'), findsOneWidget);
-    expect(find.byTooltip('Workspaces'), findsOneWidget);
+    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(find.text('Spaces'), findsOneWidget);
     await close(tester);
   });
 

@@ -226,7 +226,7 @@ class _ChatViewState extends State<ChatView> {
       _anchor = null;
       if (_current.value != null) _current.value = null;
     }
-    final sending = [for (final p in feed.pending) _pending(context, p)];
+    final sending = [for (final p in feed.pending) if (!p.queued) _pending(context, p)];
     switch (feed.state) {
       case ChatState.loading when widget.offline != null:
         return _notice(context, const Icon(Icons.wifi_off), 'Not on this phone yet',

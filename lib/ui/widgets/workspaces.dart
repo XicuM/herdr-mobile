@@ -78,7 +78,16 @@ class WorkspaceList extends StatelessWidget {
   /// Whether the current workspace is marked: not when no terminal is showing.
   final bool showCurrent;
 
-  const WorkspaceList({super.key, required this.client, required this.open, this.showCurrent = true});
+  /// When true and there is exactly one connected machine, omit its redundant section header.
+  final bool hideSingleMachineHeader;
+
+  const WorkspaceList({
+    super.key,
+    required this.client,
+    required this.open,
+    this.showCurrent = true,
+    this.hideSingleMachineHeader = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -170,11 +179,14 @@ class WorkspaceList extends StatelessWidget {
           ),
         );
 
+    final singleReady = hideSingleMachineHeader && client.machines.length == 1 && ready(client.machines.first);
+
     return StatefulBuilder(
         builder: (context, setState) => ListView(
-              padding: const EdgeInsets.only(bottom: 16),
+              padding: EdgeInsets.only(bottom: hideSingleMachineHeader ? 88 : 16),
               children: [
                 for (final m in client.machines) ...[
+                  if (!singleReady) ...[
                   // The machine as a section title in Herdr's order: its icon (a computer the phone dials, a server
                   // one reaches) over the spaces' circles and its name over theirs, in title small; on the right
                   // while connected a + for a new space, else how it is in a word, then the arrow that hides its
@@ -273,7 +285,8 @@ class WorkspaceList extends StatelessWidget {
                       ],
                     ),
                   ),
-                  if (ready(m) && !_folded.contains(m))
+                  ],
+                  if (ready(m) && (singleReady || !_folded.contains(m)))
                     Builder(builder: (context) {
                       final spaces = client.snapshotOf(m)!.workspaces;
                       if (spaces.isEmpty) {

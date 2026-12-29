@@ -48,8 +48,13 @@ sealed class _Detail {}
 
 class _SettingsDetail extends _Detail {}
 
+enum _HomeTab { inbox, spaces }
+
 class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
   HerdrClientService get client => widget.client;
+
+  /// Active bottom-navigation tab in coder mode.
+  _HomeTab _tab = _HomeTab.inbox;
 
   /// The selected agents, as (machine, pane id).
   final _selected = <(String, String)>{};
@@ -165,12 +170,8 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     }
     if (key == LogicalKeyboardKey.keyB) {
       if (event is! KeyUpEvent) {
-        if (_scaffold.currentState?.isEndDrawerOpen == true) {
-          _scaffold.currentState?.closeEndDrawer();
-        } else {
-          client.discoverMachines();
-          _scaffold.currentState?.openEndDrawer();
-        }
+        setState(() => _tab = _tab == _HomeTab.inbox ? _HomeTab.spaces : _HomeTab.inbox);
+        if (_tab == _HomeTab.spaces) client.refreshGit();
       }
       return true;
     }
@@ -594,21 +595,181 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     ]);
   }
 
-  /// To the drawer, where the machines are, each with its switch; in assistant mode, its computer's panel.
+  /// Opens the Machines bottom sheet in coder mode; in assistant mode, its computer's panel.
   void _openMachines() {
     if (client.assistant) return showAssistantPanel(context, client);
-    if (_scaffold.currentState?.isEndDrawerOpen == true) {
-      _scaffold.currentState?.closeEndDrawer();
-    } else {
-      client.discoverMachines();
-      _scaffold.currentState?.openEndDrawer();
-    }
+    showMachinesSheet(context, client);
   }
 
-  /// Closes the drawer, then goes on to [to].
-  void _fromDrawer(void Function(BuildContext) to) {
-    _scaffold.currentState?.closeEndDrawer();
-    to(context);
+  void _selectTab(_HomeTab next) {
+    setState(() => _tab = next);
+    if (next == _HomeTab.spaces) client.refreshGit();
+  }
+
+  /// Creates a new workspace on the only connected machine, or asks which one when multiple are connected.
+  Future<void> _newSpace() async {
+    final connected = client.machines.where((m) => !client.isHidden(m) && client.isConnected(m)).toList();
+    if (connected.isEmpty) return;
+    final String? target = connected.length == 1
+        ? connected.first
+        : await showDialog<String>(
+            context: context,
+            builder: (dialogContext) => SimpleDialog(
+              title: const Text('New space on'),
+              children: [
+                for (final m in connected)
+                  ListTile(
+                    leading: Icon(
+                        HerdrClientService.parentOf(m) == null ? Icons.desktop_windows_outlined : Icons.dns_outlined),
+                    title: Text(client.nameOf(m)),
+                    onTap: () => Navigator.pop(dialogContext, m),
+                  ),
+              ],
+            ),
+          );
+    if (target == null || !mounted) return;
+    await client.createWorkspace(on: target);
+  }
+
+  /// Bottom sheet to start a new agent or terminal in a workspace on a connected machine.
+  Future<void> _showNewSheet() async {
+    final connected = client.machines.where((m) => !client.isHidden(m) && client.isConnected(m)).toList();
+    if (connected.isEmpty) return;
+    final allSpaces = <(String, WorkspaceModel)>[
+      for (final m in connected)
+        for (final ws in client.snapshotOf(m)?.workspaces ?? const <WorkspaceModel>[]) (m, ws),
+    ];
+    if (allSpaces.isEmpty) {
+      final create = await showModalBottomSheet<bool>(
+        context: context,
+        useSafeArea: true,
+        showDragHandle: true,
+        builder: (sheetContext) => Padding(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('New', style: Theme.of(sheetContext).textTheme.titleLarge),
+              const SizedBox(height: 8),
+              Text(
+                'No workspaces yet. Create a workspace first to start an agent or terminal.',
+                style: Theme.of(sheetContext)
+                    .textTheme
+                    .bodyMedium
+                    ?.copyWith(color: Theme.of(sheetContext).colorScheme.onSurfaceVariant),
+              ),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: () => Navigator.pop(sheetContext, true),
+                icon: const Icon(Icons.add),
+                label: const Text('New space'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (create == true && mounted) {
+        await client.createWorkspace(on: connected.first);
+      }
+      return;
+    }
+
+    final defaultWsId = client.selectedPane?.workspaceId;
+    var selected = allSpaces.indexWhere((e) => e.$1 == client.machine && e.$2.id == defaultWsId);
+    if (selected < 0) selected = 0;
+
+    final result = await showModalBottomSheet<(String, String, Map?)>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        var idx = selected;
+        var pickingSpace = false;
+        return StatefulBuilder(
+          builder: (sheetContext, setSheet) {
+            final theme = Theme.of(sheetContext);
+            final (m, ws) = allSpaces[idx];
+            final agents = client.agentsOn(m);
+            final multiMachine = connected.length > 1;
+            return ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.75),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+                    child: Text(
+                      pickingSpace ? 'Choose workspace' : 'New',
+                      style: theme.textTheme.titleLarge,
+                    ),
+                  ),
+                  if (pickingSpace)
+                    Flexible(
+                      child: ListView(
+                        shrinkWrap: true,
+                        padding: const EdgeInsets.only(bottom: 16),
+                        children: [
+                          for (final (i, (sm, sws)) in allSpaces.indexed)
+                            ListTile(
+                              leading: ProjectIcon(name: sws.git?.name ?? sws.displayName, icon: sws.icon, size: 24),
+                              title: Text(sws.displayName, maxLines: 1, overflow: TextOverflow.ellipsis),
+                              subtitle: multiMachine ? Text(client.nameOf(sm)) : null,
+                              trailing: i == idx ? Icon(Icons.check, color: theme.colorScheme.primary) : null,
+                              onTap: () => setSheet(() {
+                                idx = i;
+                                pickingSpace = false;
+                              }),
+                            ),
+                        ],
+                      ),
+                    )
+                  else ...[
+                    ListTile(
+                      leading: ProjectIcon(name: ws.git?.name ?? ws.displayName, icon: ws.icon, size: 24),
+                      title: Text(ws.displayName, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      subtitle: multiMachine ? Text(client.nameOf(m)) : null,
+                      trailing: allSpaces.length > 1 ? const Icon(Icons.unfold_more) : null,
+                      onTap: allSpaces.length > 1 ? () => setSheet(() => pickingSpace = true) : null,
+                    ),
+                    const Divider(height: 1),
+                    Flexible(
+                      child: ListView(
+                        shrinkWrap: true,
+                        padding: const EdgeInsets.only(bottom: 16),
+                        children: [
+                          ListTile(
+                            leading: const SizedBox.square(
+                              dimension: 24,
+                              child: Center(child: Icon(Icons.terminal, size: 20)),
+                            ),
+                            title: const Text('Terminal'),
+                            onTap: () => Navigator.pop(sheetContext, (m, ws.id, null)),
+                          ),
+                          for (final a in agents)
+                            ListTile(
+                              leading: AgentIcon(name: '${a['key']}', size: 24),
+                              title: Text('${a['name']}'),
+                              onTap: () => Navigator.pop(sheetContext, (m, ws.id, a)),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+    if (result == null || !mounted) return;
+    final (m, wsId, agent) = result;
+    if (client.machine != m) client.switchMachine(m);
+    final paneId = await client.createTab(wsId, agent);
+    if (paneId != null && mounted) _openTerminal(context);
   }
 
   void _openSettings(BuildContext context) {
@@ -864,6 +1025,23 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                           ),
                 titleSpacing: 0,
                 actions: [
+                  if (!assistant && !searching)
+                    IconButton(
+                      tooltip: 'Machines',
+                      icon: Badge(
+                        smallSize: 10,
+                        isLabelVisible: machines.isNotEmpty,
+                        backgroundColor: on.isEmpty
+                            ? Theme.of(context).colorScheme.outline
+                            : on.any((m) => client.errorOf(m) != null)
+                                ? Theme.of(context).colorScheme.error
+                                : connected.length == on.length
+                                    ? Colors.green
+                                    : Theme.of(context).colorScheme.outline,
+                        child: const Icon(Icons.desktop_windows_outlined),
+                      ),
+                      onPressed: _openMachines,
+                    ),
                   SizedBox(
                     width: 56,
                     child: IconButton(
@@ -1012,40 +1190,96 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                                 ),
                               );
 
+        final blockedCount =
+            rows.where((r) => AgentStatus.fromString(r.$3.status) == AgentStatus.blocked).length;
+        final showNav = !assistant && !selecting && !searching;
+        final spacesView = machines.isEmpty
+            ? _empty(
+                context,
+                Icons.desktop_windows_outlined,
+                'No machines',
+                'Add a computer running Herdr, by its SSH target, to see its agents.',
+                FilledButton.icon(
+                  onPressed: () => showMachinePage(context, client),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Add a machine'),
+                ),
+              )
+            : ListTileTheme(
+                data: drawerTiles(Theme.of(context)),
+                child: WorkspaceList(
+                  client: client,
+                  showCurrent: wide && _detail == null && showing,
+                  hideSingleMachineHeader: true,
+                  open: () => _openTerminal(context),
+                ),
+              );
         final list = assistant
             ? Column(children: [_assistantLines(context), Expanded(child: rowsOrWhy)])
-            : rowsOrWhy;
+            : !searching && _tab == _HomeTab.spaces
+                ? spacesView
+                : rowsOrWhy;
+        final navBar = showNav
+            ? NavigationBar(
+                selectedIndex: _tab.index,
+                onDestinationSelected: (i) => _selectTab(_HomeTab.values[i]),
+                destinations: [
+                  NavigationDestination(
+                    icon: Badge.count(
+                      count: blockedCount,
+                      isLabelVisible: blockedCount > 0,
+                      child: const Icon(Icons.inbox_outlined),
+                    ),
+                    selectedIcon: Badge.count(
+                      count: blockedCount,
+                      isLabelVisible: blockedCount > 0,
+                      child: const Icon(Icons.inbox),
+                    ),
+                    label: 'Inbox',
+                  ),
+                  const NavigationDestination(
+                    icon: Icon(Icons.workspaces_outlined),
+                    selectedIcon: Icon(Icons.workspaces),
+                    label: 'Spaces',
+                  ),
+                ],
+              )
+            : null;
         final fab = assistant
             ? (!settingUp && !searching && !selecting && client.isConnected(home) ? _newChatButton(context) : null)
-            : (!searching && !selecting
-                ? FloatingActionButton.extended(
-                    heroTag: null,
-                    tooltip: 'Workspaces',
-                    onPressed: _openMachines,
-                    icon: const Icon(Icons.menu),
-                    label: const Text('Spaces'),
-                  )
+            : (!searching && !selecting && connected.isNotEmpty
+                ? (_tab == _HomeTab.inbox
+                    ? FloatingActionButton.extended(
+                        heroTag: null,
+                        tooltip: 'New',
+                        onPressed: _showNewSheet,
+                        icon: const Icon(Icons.add),
+                        label: const Text('New'),
+                      )
+                    : FloatingActionButton.extended(
+                        heroTag: null,
+                        tooltip: 'New space',
+                        onPressed: _newSpace,
+                        icon: const Icon(Icons.add),
+                        label: const Text('New space'),
+                      ))
                 : null);
 
         final Widget scaffold = PopScope(
-          // Back leaves the selection first, then the search, then the detail view.
-          canPop: !selecting && !searching && _detail == null,
+          // Back leaves the selection first, then the search, then the detail view, then Spaces.
+          canPop: !selecting && !searching && _detail == null && (assistant || _tab == _HomeTab.inbox),
           onPopInvokedWithResult: (didPop, _) {
             if (didPop) return;
             if (selecting) return setState(_selected.clear);
             if (searching) return _closeSearch();
             if (_detail != null) return setState(() => _detail = null);
+            if (!assistant && _tab == _HomeTab.spaces) return _selectTab(_HomeTab.inbox);
           },
           child: Scaffold(
               key: _scaffold,
-              // Only the button and Alt+B open it: an edge swipe would fight the rows' swipe to mute and Android's back.
               endDrawerEnableOpenDragGesture: false,
               floatingActionButton: wide ? null : fab,
-              endDrawer: assistant ? null : WorkspacesDrawer(
-                client: client,
-                showCurrent: wide && _detail == null && showing,
-                open: () => _fromDrawer(_openTerminal),
-              ),
+              bottomNavigationBar: wide ? null : navBar,
               appBar: wide ? null : bar,
               body: wide
                   ? Row(
@@ -1060,6 +1294,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                                 if (fab != null) Positioned(right: 16, bottom: 16, child: fab),
                               ]),
                             ),
+                            if (navBar != null) navBar,
                           ]),
                         ),
                         const VerticalDivider(width: 1),
@@ -1075,12 +1310,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                                     embedded: true,
                                     onOpenDrawer: () {
                                       if (client.assistant) return;
-                                      if (_scaffold.currentState?.isEndDrawerOpen == true) {
-                                        _scaffold.currentState?.closeEndDrawer();
-                                      } else {
-                                        client.discoverMachines();
-                                        _scaffold.currentState?.openEndDrawer();
-                                      }
+                                      _selectTab(_HomeTab.spaces);
                                     },
                                     onOpenMachines: _openMachines,
                                     onOpenSearch: () {

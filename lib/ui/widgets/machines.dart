@@ -110,6 +110,82 @@ Widget? machineStatusIcon(HerdrClientService client, String m, ColorScheme schem
 void showMachinePage(BuildContext context, HerdrClientService client, [String? m]) =>
     showDialog<void>(context: context, builder: (_) => _MachineDialog(client: client, machine: m));
 
+/// Bottom sheet listing all saved machines with status, switches, reorder and add controls.
+void showMachinesSheet(BuildContext context, HerdrClientService client) {
+  client.discoverMachines();
+  showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: true,
+    builder: (context) {
+      final theme = Theme.of(context);
+      return ListenableBuilder(
+        listenable: client,
+        builder: (context, _) => ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.75),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 12, 8),
+                child: Row(
+                  children: [
+                    Expanded(child: Text('Machines', style: theme.textTheme.titleLarge)),
+                    if (canReorderMachines(client))
+                      IconButton(
+                        tooltip: 'Reorder machines',
+                        icon: const Icon(Icons.swap_vert),
+                        onPressed: () => showReorderMachinesDialog(context, client),
+                      ),
+                    IconButton(
+                      tooltip: 'Add machine',
+                      icon: const Icon(Icons.add),
+                      onPressed: () => showMachinePage(context, client),
+                    ),
+                  ],
+                ),
+              ),
+              if (client.machines.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.desktop_windows_outlined, size: 40, color: theme.colorScheme.outline),
+                      const SizedBox(height: 12),
+                      Text('No machines', style: theme.textTheme.titleMedium),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Add a computer running Herdr, by its SSH target, to see its agents.',
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                      ),
+                      const SizedBox(height: 16),
+                      FilledButton.icon(
+                        onPressed: () => showMachinePage(context, client),
+                        icon: const Icon(Icons.add),
+                        label: const Text('Add a machine'),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.only(bottom: 16),
+                    child: MachineList(client: client, only: client.machines),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}
+
 /// Whether any machine has a sibling to reorder with.
 bool canReorderMachines(HerdrClientService client) {
   final counts = <String?, int>{};

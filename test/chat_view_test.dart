@@ -1038,6 +1038,22 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('Queued message shows Edit in docked tray and Edit moves it back into composer', (tester) async {
+    await open(tester, status: 'working');
+    await tester.enterText(find.byType(TextField), 'Check the edge case');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump();
+    expect(find.text('Queued'), findsOneWidget);
+    expect(find.text('Edit'), findsOneWidget);
+    expect(find.descendant(of: find.byType(ChatView), matching: find.text('Check the edge case')), findsNothing);
+    await tester.tap(find.text('Edit'));
+    await tester.pump();
+    expect(find.text('Queued'), findsNothing);
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'Check the edge case');
+    await close(tester);
+  });
+
   testWidgets('Transitioning from working to blocked does not auto-send and disables Send now', (tester) async {
     await open(tester, status: 'working');
     await tester.enterText(find.byType(TextField), 'Later');

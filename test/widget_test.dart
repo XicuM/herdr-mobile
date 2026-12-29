@@ -20,6 +20,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:herdr_mobile/ui/screens/settings_screen.dart';
 import 'package:herdr_mobile/ui/screens/terminal_screen.dart';
 import 'package:herdr_mobile/ui/widgets/agent_avatar.dart';
+import 'package:herdr_mobile/ui/widgets/chat_view.dart';
 import 'package:herdr_mobile/ui/widgets/machines.dart';
 import 'package:herdr_mobile/ui/widgets/workspaces.dart';
 import 'package:xterm/xterm.dart';
@@ -621,20 +622,15 @@ void main() {
         await tester.pump(const Duration(seconds: 1)); // the Connecting spinner never settles
       }
 
-      expect(find.descendant(of: find.byType(AppBar), matching: find.byTooltip('Workspaces')), findsNothing);
-      final fab = find.descendant(of: find.byType(FloatingActionButton), matching: find.byTooltip('Workspaces'));
-      expect(fab, findsOneWidget);
-      expect(find.descendant(of: fab, matching: find.byIcon(Icons.menu)), findsOneWidget);
-      expect(find.descendant(of: fab, matching: find.text('Spaces')), findsOneWidget);
-      await tester.tap(fab);
+      // Bottom navigation replaces the old drawer FAB.
+      expect(find.byType(NavigationBar), findsOneWidget);
+      expect(find.descendant(of: find.byType(FloatingActionButton), matching: find.byTooltip('New')), findsOneWidget);
+      await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Spaces')));
       await settle();
-      final scaffold = tester.state<ScaffoldState>(find.byType(Scaffold).first);
-      expect(scaffold.isEndDrawerOpen, isTrue);
-      expect(scaffold.isDrawerOpen, isFalse);
       expect(find.descendant(of: find.byType(WorkspaceList), matching: find.text('backend')), findsOneWidget);
-      // Each machine's name carries its own +; there is only the home screen's Workspaces FAB.
-      expect(find.byTooltip('New workspace on 100.1.2.3:7788'), findsOneWidget);
-      expect(find.descendant(of: find.byType(WorkspacesDrawer), matching: find.byType(FloatingActionButton)), findsNothing);
+      // A single connected machine hides its redundant header in the Spaces tab.
+      expect(find.byTooltip('New workspace on 100.1.2.3:7788'), findsNothing);
+      expect(find.descendant(of: find.byType(FloatingActionButton), matching: find.byTooltip('New space')), findsOneWidget);
 
       expect(find.descendant(of: find.byType(WorkspaceList), matching: find.byIcon(Icons.more_vert)), findsNothing);
       await tester.longPress(find.descendant(of: find.byType(WorkspaceList), matching: find.text('backend')));
@@ -676,7 +672,11 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       expect(find.byType(EndDrawerButton), findsNothing);
-      await tester.tap(find.byTooltip('Open workspaces'));
+      await tester.tap(find.byTooltip('Workspace & tabs'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Switch space'), findsOneWidget);
+      await tester.tap(find.text('Switch space'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
@@ -967,7 +967,7 @@ void main() {
         ], tabs: [], panes: [], agents: []))
         ..setConnectedForTesting('100.1.2.3:7788', true);
       await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: client)));
-      await tester.tap(find.byTooltip('Workspaces'));
+      await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Spaces')));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
 
@@ -987,14 +987,8 @@ void main() {
       await tester.pump();
       expect(find.text('wide-noc'), findsOneWidget);
 
-      // The machine's own arrow hides all its spaces.
-      await tester.tap(find.byTooltip('Hide spaces'));
-      await tester.pump();
-      expect(find.text('openpiton'), findsNothing);
-      await tester.tap(find.byTooltip('Show spaces'));
-      await tester.pump();
-      expect(find.text('openpiton'), findsOneWidget);
-      expect(find.textContaining('2', findRichText: true), findsWidgets);
+      // Single connected machine hides its redundant header in the Spaces tab.
+      expect(find.byTooltip('Hide spaces'), findsNothing);
 
       // A worktree's menu can remove it; a main checkout's can't.
       Future<void> rightClick(String text) async {
@@ -1030,8 +1024,11 @@ void main() {
         await tester.pump(const Duration(seconds: 1)); // the terminal's own stream never settles
       }
 
-      // The workspace's name, with its branch under it, opens the panel; the terminal stays.
+      // The workspace's name opens the tabs sheet; Switch space opens the workspaces panel.
       await tester.tap(find.text('backend'));
+      await settle();
+      expect(find.text('Switch space'), findsOneWidget);
+      await tester.tap(find.text('Switch space'));
       await settle();
       expect(find.text('Spaces'), findsOneWidget);
       expect(find.byType(TerminalScreen), findsOneWidget);
@@ -1086,13 +1083,13 @@ void main() {
       expect(find.byType(TerminalScreen), findsOneWidget);
       expect(find.byType(BackButton), findsNothing);
 
-      // The machines are in the drawer, opened by ☰ (Ctrl+M opens it too).
-      await tester.tap(find.byTooltip('Workspaces'));
+      // Spaces tab shows WorkspaceList in the left pane; Machines button opens the sheet.
+      await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Spaces')));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       expect(find.byType(WorkspaceList), findsOneWidget);
 
-      // Tapping a machine opens its dialog, as on a phone.
+      // Tapping a machine in the Spaces tab opens its dialog, as on a phone.
       await tester.tap(find.descendant(of: find.byType(WorkspaceList), matching: find.text(m)));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
@@ -1101,7 +1098,10 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
 
-      // Add machine is the same dialog, over the terminal beside the list.
+      // Machines top-bar button opens the Machines sheet; Add machine opens the same dialog over the terminal.
+      await tester.tap(find.byTooltip('Machines'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
       await tester.tap(find.byTooltip('Add machine'));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
@@ -1110,7 +1110,7 @@ void main() {
       await tester.tap(find.text('Cancel'));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
-      tester.state<ScaffoldState>(find.byType(Scaffold).first).closeEndDrawer();
+      Navigator.of(tester.element(find.byType(MachineList))).pop();
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
 
@@ -1183,7 +1183,7 @@ void main() {
       expect(find.text('No results'), findsOneWidget);
       await tester.binding.handlePopRoute();
       await settle();
-      expect(find.byTooltip('Workspaces'), findsOneWidget);
+      expect(find.byType(NavigationBar), findsOneWidget);
       expect(find.text('zzz'), findsNothing);
     });
 
@@ -1272,11 +1272,11 @@ void main() {
       }
 
       expect(find.byTooltip('New workspace'), findsNothing); // the agents have no +
-      await tester.tap(find.byTooltip('Workspaces'));
+      await tester.tap(find.byTooltip('Machines'));
       await settle();
-      expect(find.descendant(of: find.byType(WorkspaceList), matching: find.text('laptop')), findsOneWidget);
-      // How it is beside its name (an off one's switch says it; its address is on its page).
-      expect(find.descendant(of: find.byType(WorkspaceList), matching: find.text('connecting…')), findsOneWidget);
+      expect(find.descendant(of: find.byType(MachineList), matching: find.text('laptop')), findsOneWidget);
+      // How it is in words (its address is on its page).
+      expect(find.descendant(of: find.byType(MachineList), matching: find.text('Connecting…')), findsOneWidget);
       expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
       expect(find.byType(Switch), findsNWidgets(2));
 
@@ -1285,7 +1285,7 @@ void main() {
       expect(client.isOff('10.0.0.2:7788'), isFalse);
       expect(client.machine, '10.0.0.1:7788');
 
-      await tester.tap(find.descendant(of: find.byType(WorkspaceList), matching: find.text('laptop')));
+      await tester.tap(find.descendant(of: find.byType(MachineList), matching: find.text('laptop')));
       await settle();
       expect(find.text('Save'), findsOneWidget); // its dialog
       expect(find.text('Remove'), findsOneWidget);
@@ -2027,9 +2027,9 @@ void main() {
 
       await settle();
 
-      // Main screen (AgentsHomeScreen) has no machines button (they're in the drawer) and no ActionChip
+      // Main screen (AgentsHomeScreen) has the compact Machines status button and no ActionChip
       expect(find.byType(ActionChip), findsNothing);
-      expect(find.byTooltip('Machines'), findsNothing);
+      expect(find.byTooltip('Machines'), findsOneWidget);
 
       // Open conversation / terminal screen
       await tester.tap(find.text('agent-task'));
@@ -3492,10 +3492,14 @@ void main() {
       await tester.pump();
       expect(drawerOpened, isTrue);
 
-      // Tapping the workspace's name (with its branch under it) opens it too.
+      // Tapping the workspace's name opens the tabs sheet; Switch space opens the workspaces panel.
       drawerOpened = false;
       await tester.tap(find.text('ws2'));
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('Switch space'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
       expect(drawerOpened, isTrue);
 
       // Alt + M -> machines callback
@@ -3910,11 +3914,416 @@ void main() {
     expect(client.activeModelFor('m1', 't1', 'antigravity', 'Orchestrator'), 'Orchestrator (Neon)');
     expect(client.activeModelFor('m1', 't1', 'antigravity', 'Claude Opus 5.6 (High)'), 'Claude Opus 5.6 (High)');
   });
+
+  group('Phase 1 Navigation IA', () {
+    SessionSnapshot phase1Spaces() => SessionSnapshot.fromJson({
+          'workspaces': [
+            {'workspace_id': 'w1', 'number': 1, 'label': 'backend', 'active_tab_id': 't1'},
+            {'workspace_id': 'w2', 'number': 2, 'label': 'frontend', 'active_tab_id': 't2'},
+          ],
+          'tabs': [
+            {'tab_id': 't1', 'workspace_id': 'w1', 'number': 1, 'label': 'api'},
+            {'tab_id': 't2', 'workspace_id': 'w2', 'number': 1, 'label': 'ui'},
+          ],
+          'panes': [
+            {'pane_id': 'w1:p1', 'workspace_id': 'w1', 'tab_id': 't1', 'focused': true, 'agent_status': 'blocked'},
+            {'pane_id': 'w2:p1', 'workspace_id': 'w2', 'tab_id': 't2', 'focused': false, 'agent_status': 'working'},
+          ],
+          'agents': [
+            {'name': 'claude', 'pane_id': 'w1:p1', 'status': 'blocked'},
+            {'name': 'codex', 'pane_id': 'w2:p1', 'status': 'working'},
+          ],
+        });
+
+    testWidgets('NavigationBar switches between Inbox and Spaces, Alt+B toggles, and Inbox badges blocked count',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = HerdrClientService()
+        ..setMachines(['100.1.2.3:7788'], [])
+        ..switchMachine('100.1.2.3:7788')
+        ..setSnapshotForTesting(SessionSnapshot.fromJson({
+          'workspaces': [
+            {'workspace_id': 'w1', 'number': 1, 'label': 'backend', 'active_tab_id': 't1'},
+          ],
+          'tabs': [
+            {'tab_id': 't1', 'workspace_id': 'w1', 'number': 1, 'label': 'api'},
+            {'tab_id': 't2', 'workspace_id': 'w1', 'number': 2, 'label': 'worker'},
+          ],
+          'panes': [
+            {'pane_id': 'w1:p1', 'workspace_id': 'w1', 'tab_id': 't1', 'focused': true, 'agent_status': 'blocked'},
+            {'pane_id': 'w1:p2', 'workspace_id': 'w1', 'tab_id': 't2', 'focused': false, 'agent_status': 'working'},
+          ],
+          'agents': [
+            {'name': 'claude', 'pane_id': 'w1:p1', 'status': 'blocked'},
+            {'name': 'codex', 'pane_id': 'w1:p2', 'status': 'working'},
+          ],
+        }))
+        ..setConnectedForTesting('100.1.2.3:7788', true)
+        ..selectPane('w1:p1');
+      await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: client)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      final badge = tester.widget<Badge>(find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.byType(Badge),
+      ).first);
+      expect(badge.isLabelVisible, isTrue);
+
+      // Switch to Spaces via NavigationBar.
+      await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Spaces')));
+      await tester.pump();
+      expect(find.byType(WorkspaceList), findsOneWidget);
+
+      // Toggle back to Inbox via Alt+B.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyB);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyB);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await tester.pump();
+      expect(find.byType(WorkspaceList), findsNothing);
+      expect(find.text('claude'), findsWidgets);
+    });
+
+    testWidgets('Machines top-bar button opens Machines bottom sheet with MachineList and Add machine',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = HerdrClientService()
+        ..setMachines(['10.0.0.1:7788'], ['10.0.0.1:7788=workstation'])
+        ..switchMachine('10.0.0.1:7788')
+        ..setConnectedForTesting('10.0.0.1:7788', true);
+      await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: client)));
+      await tester.pump();
+
+      await tester.tap(find.byTooltip('Machines'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(find.byType(MachineList), findsOneWidget);
+      expect(find.descendant(of: find.byType(MachineList), matching: find.text('workstation')), findsOneWidget);
+      expect(find.byTooltip('Add machine'), findsOneWidget);
+    });
+
+    testWidgets('New FAB on Inbox starts a tab and New space FAB on Spaces creates a workspace', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = _Phase1Client()
+        ..setMachines(['m1'], ['m1=box'])
+        ..switchMachine('m1')
+        ..setSnapshotForTesting(phase1Spaces())
+        ..setConnectedForTesting('m1', true)
+        ..selectPane('w1:p1');
+      await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: client)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Open + New sheet on Inbox and pick Terminal.
+      await tester.tap(find.byTooltip('New'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Terminal'), findsOneWidget);
+      await tester.tap(find.text('Terminal'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(client.createdTabWs, 'w1');
+
+      // Pop back to home if TerminalScreen opened.
+      if (find.byType(TerminalScreen).evaluate().isNotEmpty) {
+        Navigator.of(tester.element(find.byType(TerminalScreen))).pop();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+      }
+
+      // Switch to Spaces and tap + New space.
+      await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Spaces')));
+      await tester.pump();
+      await tester.tap(find.byTooltip('New space'));
+      await tester.pump();
+      expect(client.createdWorkspaceOn, 'm1');
+    });
+
+    testWidgets('Single connected machine hides header in Spaces tab; multiple machines show headers',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = HerdrClientService()
+        ..setMachines(['m1'], ['m1=solo'])
+        ..switchMachine('m1')
+        ..setSnapshotForTesting(phase1Spaces())
+        ..setConnectedForTesting('m1', true);
+      await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: client)));
+      await tester.pump();
+      await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Spaces')));
+      await tester.pump();
+      expect(find.descendant(of: find.byType(WorkspaceList), matching: find.text('solo')), findsNothing);
+
+      client
+        ..setMachines(['m1', 'm2'], ['m1=solo', 'm2=server'])
+        ..setSnapshotForTesting(phase1Spaces(), 'm2')
+        ..setConnectedForTesting('m2', true);
+      await tester.pump();
+      expect(find.descendant(of: find.byType(WorkspaceList), matching: find.text('solo')), findsOneWidget);
+      expect(find.descendant(of: find.byType(WorkspaceList), matching: find.text('server')), findsOneWidget);
+    });
+  });
+
+  group('Phase 2 TerminalScreen De-clutter', () {
+    testWidgets('Single-tab workspace hides tab strip and header opens tabs sheet with New tab and Switch space',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = HerdrClientService()
+        ..setMachines(['m1'], [])
+        ..switchMachine('m1')
+        ..setSnapshotForTesting(SessionSnapshot.fromJson({
+          'workspaces': [
+            {'workspace_id': 'w1', 'number': 1, 'label': 'solo-space', 'active_tab_id': 't1'},
+          ],
+          'tabs': [
+            {'tab_id': 't1', 'workspace_id': 'w1', 'number': 1, 'label': 'sh'},
+          ],
+          'panes': [
+            {'pane_id': 'w1:p1', 'workspace_id': 'w1', 'tab_id': 't1', 'focused': true, 'terminal_title': 'bash'},
+          ],
+          'agents': [],
+        }))
+        ..selectPane('w1:p1');
+      await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
+      await tester.pump();
+
+      expect(find.byTooltip('New tab'), findsNothing);
+      await tester.tap(find.byTooltip('Workspace & tabs'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(find.text('Switch space'), findsOneWidget);
+      expect(find.text('New tab'), findsOneWidget);
+    });
+
+    testWidgets('Multi-tab workspace in Chat mode hides strip, shows tab count, and switches pane from sheet',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = HerdrClientService()
+        ..setMachines(['m1'], [])
+        ..switchMachine('m1')
+        ..setSnapshotForTesting(SessionSnapshot.fromJson({
+          'workspaces': [
+            {'workspace_id': 'w1', 'number': 1, 'label': 'app', 'active_tab_id': 't1'},
+          ],
+          'tabs': [
+            {'tab_id': 't1', 'workspace_id': 'w1', 'number': 1, 'label': 'agent-tab'},
+            {'tab_id': 't2', 'workspace_id': 'w1', 'number': 2, 'label': 'shell-tab'},
+          ],
+          'panes': [
+            {'pane_id': 'w1:p1', 'workspace_id': 'w1', 'tab_id': 't1', 'focused': true, 'agent_status': 'idle'},
+            {'pane_id': 'w1:p2', 'workspace_id': 'w1', 'tab_id': 't2', 'focused': false, 'terminal_title': 'zsh'},
+          ],
+          'agents': [
+            {'name': 'claude', 'pane_id': 'w1:p1', 'status': 'idle'},
+          ],
+        }))
+        ..selectPane('w1:p1');
+      await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
+      await tester.pump();
+
+      expect(find.byTooltip('New tab'), findsNothing);
+      expect(find.text('2 tabs'), findsOneWidget);
+      await tester.tap(find.byTooltip('Workspace & tabs'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      await tester.tap(find.descendant(of: find.byType(BottomSheet), matching: find.text('shell-tab')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(client.selectedPaneId, 'w1:p2');
+    });
+
+    testWidgets('Changes chip hides from AppBar when clean and is still in Workspace & tabs sheet', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = _CannedChanges([])
+        ..setMachines(['m1'], [])
+        ..switchMachine('m1')
+        ..setSnapshotForTesting(SessionSnapshot(workspaces: [
+          WorkspaceModel(
+            id: 'w1',
+            number: 1,
+            label: 'clean-repo',
+            agentStatus: 'idle',
+            git: (
+              top: '/p/clean',
+              repo: '/p/clean/.git',
+              name: 'clean',
+              branch: 'main',
+              ahead: 0,
+              behind: 0,
+              linked: false,
+              changed: 0,
+            ),
+          ),
+        ], tabs: [
+          TabModel(id: 'w1:t0', workspaceId: 'w1', number: 1, label: 'sh', agentStatus: 'idle'),
+        ], panes: [
+          PaneModel(id: 'w1:p0', workspaceId: 'w1', tabId: 'w1:t0', focused: true, terminalTitle: '', agentStatus: 'idle'),
+        ], agents: []))
+        ..selectPane('w1:p0');
+      await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
+      await tester.pump();
+
+      expect(find.descendant(of: find.byType(AppBar), matching: find.byTooltip('Changes')), findsNothing);
+      await tester.tap(find.byTooltip('Workspace & tabs'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.descendant(of: find.byType(BottomSheet), matching: find.byTooltip('Changes')), findsOneWidget);
+    });
+
+    testWidgets('Terminal peek banner shows Back to chat for chat-capable agents in Coder Mode', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = HerdrClientService()
+        ..setMachines(['m1'], [])
+        ..switchMachine('m1')
+        ..setSnapshotForTesting(SessionSnapshot.fromJson({
+          'workspaces': [
+            {'workspace_id': 'w1', 'number': 1, 'label': 'app', 'active_tab_id': 't1'},
+          ],
+          'tabs': [
+            {'tab_id': 't1', 'workspace_id': 'w1', 'number': 1, 'label': 'claude'},
+          ],
+          'panes': [
+            {'pane_id': 'w1:p1', 'workspace_id': 'w1', 'tab_id': 't1', 'focused': true, 'agent_status': 'idle'},
+          ],
+          'agents': [
+            {'name': 'claude', 'pane_id': 'w1:p1', 'status': 'idle'},
+          ],
+        }))
+        ..selectPane('w1:p1');
+      await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
+      await tester.pump();
+
+      expect(find.byType(ChatView), findsOneWidget);
+      await tester.tap(find.byTooltip('Show terminal'));
+      await tester.pump();
+      expect(find.text('Terminal view'), findsOneWidget);
+      expect(find.text('Back to chat'), findsOneWidget);
+
+      await tester.tap(find.text('Back to chat'));
+      await tester.pump();
+      expect(find.byType(ChatView), findsOneWidget);
+      expect(find.text('Terminal view'), findsNothing);
+    });
+  });
+
+  group('Phase 3 Interactive Diff & Queue', () {
+    testWidgets('Comment on file button inserts @path into composer and closes Changes sheet', (tester) async {
+      TerminalScreen.clearDraftsForTesting();
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = _CannedChanges([
+        (
+          path: 'lib/app.dart',
+          diff: 'index 1..2 100644\n--- a/lib/app.dart\n+++ b/lib/app.dart\n'
+              '@@ -10,3 +10,3 @@ class App\n keep\n-old line\n+new line\n keep too\n',
+        ),
+      ])
+        ..setMachines(['100.1.2.3:7788'], [])
+        ..setSnapshotForTesting(SessionSnapshot(workspaces: [
+          WorkspaceModel(
+            id: 'w1',
+            number: 1,
+            label: 'app',
+            agentStatus: 'idle',
+            git: (
+              top: '/p/app',
+              repo: '/p/app/.git',
+              name: 'app',
+              branch: 'main',
+              ahead: 0,
+              behind: 0,
+              linked: false,
+              changed: 1,
+            ),
+          ),
+        ], tabs: [
+          TabModel(id: 'w1:t0', workspaceId: 'w1', number: 1, label: 'sh', agentStatus: 'idle'),
+        ], panes: [
+          PaneModel(id: 'w1:p0', workspaceId: 'w1', tabId: 'w1:t0', focused: true, terminalTitle: '', agentStatus: 'idle'),
+        ], agents: []))
+        ..selectPane('w1:p0');
+      await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
+      await tester.tap(find.byTooltip('Changes'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      await tester.tap(find.byTooltip('Comment on file'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, '@lib/app.dart ');
+    });
+
+    testWidgets('Tapping a numbered diff line inserts @path:line into composer and closes Changes sheet',
+        (tester) async {
+      TerminalScreen.clearDraftsForTesting();
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = _CannedChanges([
+        (
+          path: 'lib/app.dart',
+          diff: 'index 1..2 100644\n--- a/lib/app.dart\n+++ b/lib/app.dart\n'
+              '@@ -10,3 +10,3 @@ class App\n keep\n-old line\n+new line\n keep too\n',
+        ),
+      ])
+        ..setMachines(['100.1.2.3:7788'], [])
+        ..setSnapshotForTesting(SessionSnapshot(workspaces: [
+          WorkspaceModel(
+            id: 'w1',
+            number: 1,
+            label: 'app',
+            agentStatus: 'idle',
+            git: (
+              top: '/p/app',
+              repo: '/p/app/.git',
+              name: 'app',
+              branch: 'main',
+              ahead: 0,
+              behind: 0,
+              linked: false,
+              changed: 1,
+            ),
+          ),
+        ], tabs: [
+          TabModel(id: 'w1:t0', workspaceId: 'w1', number: 1, label: 'sh', agentStatus: 'idle'),
+        ], panes: [
+          PaneModel(id: 'w1:p0', workspaceId: 'w1', tabId: 'w1:t0', focused: true, terminalTitle: '', agentStatus: 'idle'),
+        ], agents: []))
+        ..selectPane('w1:p0');
+      await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
+      await tester.tap(find.byTooltip('Changes'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      await tester.tap(find.text('+new line'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, '@lib/app.dart:11 ');
+    });
+  });
 }
 
 class _NoopSendClient extends HerdrClientService {
   @override
   Future<String?> sendChat(String m, String paneId, String text) async => null;
+}
+
+class _Phase1Client extends HerdrClientService {
+  String? createdTabWs;
+  String? createdWorkspaceOn;
+
+  @override
+  Future<String?> createTab(String workspaceId, [Map? agent]) async {
+    createdTabWs = workspaceId;
+    return 'w1:p1';
+  }
+
+  @override
+  Future<void> createWorkspace({String? folder, String? on}) async {
+    createdWorkspaceOn = on;
+  }
 }
 
 class _FakeHcLink extends HcLink {
