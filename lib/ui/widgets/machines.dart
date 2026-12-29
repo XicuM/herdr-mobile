@@ -16,61 +16,66 @@ class MachineList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return ListView(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      padding: EdgeInsets.zero,
-      children: [
-        for (final m in only)
-          ListTile(
-            key: ValueKey(m),
-            contentPadding: const EdgeInsets.only(left: 16, right: 12),
-            onTap: () => showMachinePage(context, client, m),
-            leading:
-                Icon(HerdrClientService.parentOf(m) == null ? Icons.desktop_windows_outlined : Icons.dns_outlined),
-            minLeadingWidth: 24,
-            title: Text(client.nameOf(m), maxLines: 1, overflow: TextOverflow.ellipsis),
-            // How it is: its dot (green connected, the error colour on error, hollow otherwise) and that in
-            // words, an error in the error colour; the whole error and its target are on its page.
-            subtitle: Row(
-              children: [
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: client.isOff(m)
-                        ? null
-                        : client.errorOf(m) != null
-                            ? scheme.error
-                            : client.isConnected(m)
-                                ? Colors.green
-                                : null,
-                    border: Border.all(
-                        color: client.errorOf(m) != null && !client.isOff(m)
-                            ? scheme.error
-                            : client.isConnected(m) && !client.isOff(m)
-                                ? Colors.green
-                                : scheme.outline,
-                        width: 1.5),
+    return ListenableBuilder(
+      listenable: client,
+      builder: (context, _) => ListView(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        padding: EdgeInsets.zero,
+        children: [
+          for (final m in only)
+            ListTile(
+              key: ValueKey(m),
+              contentPadding: const EdgeInsets.only(left: 16, right: 12),
+              onTap: () => showMachinePage(context, client, m),
+              leading:
+                  Icon(HerdrClientService.parentOf(m) == null ? Icons.desktop_windows_outlined : Icons.dns_outlined),
+              minLeadingWidth: 24,
+              title: Text(client.nameOf(m), maxLines: 1, overflow: TextOverflow.ellipsis),
+              // How it is: its dot (green connected, the error colour on error, hollow otherwise) and that in
+              // words, an error in the error colour; the whole error and its target are on its page.
+              subtitle: Row(
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: client.isOff(m)
+                          ? null
+                          : client.errorOf(m) != null
+                              ? scheme.error
+                              : client.isConnected(m)
+                                  ? Colors.green
+                                  : null,
+                      border: Border.all(
+                          color: client.errorOf(m) != null && !client.isOff(m)
+                              ? scheme.error
+                              : client.isConnected(m) && !client.isOff(m)
+                                  ? Colors.green
+                                  : scheme.outline,
+                          width: 1.5),
+                    ),
                   ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(machineStatus(client, m),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          color: client.errorOf(m) != null && !client.isOff(m) ? scheme.error : scheme.outline)),
-                ),
-              ],
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(machineStatus(client, m),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            color: client.errorOf(m) != null && !client.isOff(m)
+                                ? scheme.error
+                                : scheme.onSurfaceVariant)),
+                  ),
+                ],
+              ),
+              trailing: Switch(
+                value: !client.isOff(m),
+                onChanged: (on) => on ? client.connect(m) : client.disconnect(m),
+              ),
             ),
-            trailing: Switch(
-              value: !client.isOff(m),
-              onChanged: (on) => on ? client.connect(m) : client.disconnect(m),
-            ),
-          ),
-      ],
+        ],
+      ),
     );
   }
 }

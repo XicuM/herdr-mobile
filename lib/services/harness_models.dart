@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../models/transcript.dart' show ansiPattern;
 import 'chat_feed.dart';
 
 /// A selectable model for a coding agent harness.
@@ -57,7 +58,6 @@ class HarnessModelConfig {
 
 /// Registry, parser, and formatter for active models across coding agent harnesses.
 class HarnessModels {
-  static final _ansi = RegExp(r'\x1b\[[0-9;:?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)');
   static final _agyLine = RegExp(r'^([A-Za-z0-9][A-Za-z0-9._:/-]+)(?:\t|\s{2,})\s*(.+?)\s*$');
   static final _dateSuffix = RegExp(r'-\d{8}$');
   static final _claudeFamilyFirst = RegExp(r'^claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d+))?$');
@@ -315,7 +315,7 @@ printf '%s\n' "$now"
 
   /// Parses `agy models` stdout, stripping ANSI codes and spinner carriage returns.
   static List<ModelChoice> parseAgyModels(String stdout) {
-    final clean = stdout.replaceAll(_ansi, '');
+    final clean = stdout.replaceAll(ansiPattern, '');
     final out = <ModelChoice>[];
     final seen = <String>{};
     for (final rawLine in clean.split('\n')) {

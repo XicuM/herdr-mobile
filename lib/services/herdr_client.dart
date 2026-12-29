@@ -477,7 +477,12 @@ class HerdrClientService extends ChangeNotifier {
         _systemSeed = seed;
         changed = true;
       }
-      if (bg != _systemBackground || darkBg != _systemDarkBackground || darkerBg != _systemDarkerBackground || fg != _systemForeground || mode != _systemMode) {
+      if (bg != _systemBackground ||
+          darkBg != _systemDarkBackground ||
+          darkerBg != _systemDarkerBackground ||
+          lighterBg != _systemLighterBackground ||
+          fg != _systemForeground ||
+          mode != _systemMode) {
         _systemBackground = bg;
         _systemDarkBackground = darkBg;
         _systemDarkerBackground = darkerBg;
@@ -870,7 +875,7 @@ mkdir -p "$d" && cd "$d" && pwd''',
   /// How many agents that assistant mode leaves out need the person.
   int get waitingInCoder => [
         for (final m in _machines)
-          if (!_off.contains(m))
+          if (!isHidden(m))
             for (final a in snapshotOf(m)?.agents ?? const <AgentModel>[])
               if (a.status == 'blocked' && !inAssistant(m, a.paneId)) a
       ].length;
@@ -1201,6 +1206,13 @@ mkdir -p "$d" && cd "$d" && pwd''',
   /// Asks how large [d] is, when its label didn't say, on a machine the phone dials.
   Future<void> measure(Delivery d) async {
     if (d.size > 0 || parentOf(d.machine) != null || !isConnected(d.machine)) return;
+    if (d.machine == 'local') {
+      try {
+        final size = await File(_resolveRemotePath(d.machine, d.paneId, d.remotePath, forSftp: false)).length();
+        d.size = size;
+      } catch (_) {}
+      return;
+    }
     final size = await linkOf(d.machine)?.statSftp(_resolveRemotePath(d.machine, d.paneId, d.remotePath, forSftp: true));
     if (size != null) d.size = size;
   }
@@ -1344,14 +1356,14 @@ mkdir -p "$d" && cd "$d" && pwd''',
   /// Auto-sends the next queued message in FIFO order when its agent is no longer working or blocked. Never
   /// where the agent is gone: the shell it leaves would run the message.
   void _drainQueues(String m, SessionSnapshot? before, SessionSnapshot now) {
-    final prefix = '$m/';
     for (final entry in _sending.entries.toList()) {
-      if (!entry.key.startsWith(prefix) || _switches.containsKey(entry.key)) continue;
+      final cut = entry.key.lastIndexOf('/');
+      if (cut < 0 || entry.key.substring(0, cut) != m || _switches.containsKey(entry.key)) continue;
       final list = entry.value;
       if ((_flushing[entry.key] ?? 0) > 0 || list.any((p) => p.error != null)) continue;
       final next = list.where((p) => p.queued).firstOrNull;
       if (next == null) continue;
-      final paneId = entry.key.substring(prefix.length);
+      final paneId = entry.key.substring(cut + 1);
       final pane = now.panes.where((p) => p.id == paneId).firstOrNull;
       if (pane == null || !canChat(m, paneId)) continue;
       final status = now.agents.where((a) => a.paneId == paneId).firstOrNull?.status ?? pane.agentStatus;
@@ -1770,6 +1782,15 @@ mkdir -p "$d" && cd "$d" && pwd''',
     _alertFinished = p.getBool('alert_finished') ?? true;
     _alertSound = p.getBool('alert_sound') ?? true;
     _alertDesktop = p.getBool('alert_desktop') ?? true;
+    _filesSeen
+      ..clear()
+      ..addAll(p.getStringList('files_seen') ?? const <String>[]);
+    _fileTimes
+      ..clear()
+      ..addEntries([
+        for (final e in p.getStringList('file_times') ?? const <String>[])
+          MapEntry(e.substring(e.indexOf(' ') + 1), int.parse(e.substring(0, e.indexOf(' ')))),
+      ]);
     // Machines are SSH targets now; the bridge's `herdr_machines` (host:port) are left behind.
     setMachines(p.getStringList('hc_machines') ?? [], p.getStringList('hc_machine_names') ?? [],
         p.getStringList('hc_machines_off') ?? []);
@@ -3832,8 +3853,6 @@ fi
     final on = m ?? machine;
     final c = _conns[on];
     final inTab = c?.raw?.panes.any((p) => p.id == paneId && p.tabId.isNotEmpty) ?? false;
-    c?.raw?.panes.removeWhere((p) => p.id == paneId);
-    c?.raw?.agents.removeWhere((a) => a.paneId == paneId);
     final block = inTab ? _blockOf(c!.layout, paneId) : null;
     // Without the Herdr window open its pane can't be closed: end the terminal instead.
     if (block == null || await _app('close agent', 'pane.close', {'pane': block}, on: on, report: false) == null) {
@@ -3904,11 +3923,8 @@ fi
   }
 
   /// The files seen on this phone, and when those whose id doesn't say when they were sent first showed.
-  late final Set<String> _filesSeen = {...?_prefs?.getStringList('files_seen')};
-  late final Map<String, int> _fileTimes = {
-    for (final e in _prefs?.getStringList('file_times') ?? const <String>[])
-      e.substring(e.indexOf(' ') + 1): int.parse(e.substring(0, e.indexOf(' '))),
-  };
+  final Set<String> _filesSeen = {};
+  final Map<String, int> _fileTimes = {};
 
   static String _fileKey(Delivery d) => '${d.machine}\u0000${d.paneId}\u0000${d.id}';
 
@@ -3931,6 +3947,7 @@ fi
   void _alertDelivery(Delivery d) {
     final m = d.machine;
     if (!_alerts || (_watching(m) && (d.paneId == null || d.paneId == selectedPaneId))) return;
+    if (_assistant && (d.paneId == null || !inAssistant(m, d.paneId!))) return;
     if (d.paneId != null && _muted.contains('$m/${d.paneId}')) return;
     final snap = snapshotOf(m);
     final pane = snap?.panes.where((p) => p.id == d.paneId).firstOrNull;

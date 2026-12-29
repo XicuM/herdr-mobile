@@ -214,7 +214,9 @@ class ChatFile extends ChatItem {
   final after = <int, List<Delivery>>{};
   final out = <Delivery>[];
   for (final f in files) {
-    final at = !timed ? items.length - 1 : items.lastIndexWhere((i) => i.time != null && !i.time!.isAfter(f.sentAt!));
+    final at = !timed || f.sentAt == null
+        ? items.length - 1
+        : items.lastIndexWhere((i) => i.time != null && !i.time!.isAfter(f.sentAt!));
     at < 0 ? out.add(f) : (after[at] ??= []).add(f);
   }
   return (
@@ -442,10 +444,10 @@ bool _isResult(Map e) {
   return c is List && c.any((b) => b is Map && b['type'] == 'tool_result');
 }
 
-final _ansi = RegExp(r'\x1b\[[0-9;:?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)');
+final ansiPattern = RegExp(r'\x1b\[[0-9;:?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)');
 
 String? _tag(String text, String name) =>
-    RegExp('<$name>(.*)</$name>', dotAll: true).firstMatch(text)?.group(1)?.replaceAll(_ansi, '').trim();
+    RegExp('<$name>(.*)</$name>', dotAll: true).firstMatch(text)?.group(1)?.replaceAll(ansiPattern, '').trim();
 
 ChatNote _unsupported(String id, DateTime? time, String what, Object? body) => ChatNote(id, time,
     NoteKind.unsupported, "Can't show this here: $what", body is String ? body : const JsonEncoder.withIndent('  ').convert(body));
@@ -474,7 +476,7 @@ List<ChatItem> _read(Map e, Map<String, ChatCommand> calls, Map<String, ChatComm
           return [if (e['error'] != null) ChatNote(id, time, NoteKind.error, 'Error', '${e['error']}')];
         }
         if (_command(id, time, content) case final item?) return [item];
-        return [ChatNote(id, time, e['level'] == 'error' ? NoteKind.error : NoteKind.info, content.replaceAll(_ansi, '').trim())];
+        return [ChatNote(id, time, e['level'] == 'error' ? NoteKind.error : NoteKind.info, content.replaceAll(ansiPattern, '').trim())];
       case 'attachment':
         final a = e['attachment'];
         if (a is! Map || a['type'] != 'queued_command') return const []; // context for the model
@@ -638,7 +640,7 @@ void _result(ChatCommand call, Map b) {
   } else if (content != null) {
     text.add(content is String ? content : jsonEncode(content));
   }
-  call.output = text.join('\n').replaceAll(_ansi, '');
+  call.output = text.join('\n').replaceAll(ansiPattern, '');
 }
 
 const _agyToolResultTypes = {
@@ -683,7 +685,7 @@ String _stripAgyOutputHeader(String s) {
     if (m == null) break;
     out = out.substring(m.end);
   }
-  return out.replaceAll(_ansi, '');
+  return out.replaceAll(ansiPattern, '');
 }
 
 final _userRequestTag = RegExp(r'<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>', dotAll: true);
@@ -938,7 +940,7 @@ ChatCommand _ocTool(
       break;
     case 'completed':
       final (out, images) = _ocToolContent(content);
-      call.output = out.replaceAll(_ansi, '');
+      call.output = out.replaceAll(ansiPattern, '');
       call.images = images;
     case 'error':
       call.failed = true;
@@ -947,7 +949,7 @@ ChatCommand _ocTool(
       call.output = [
         if (out.trim().isNotEmpty) out,
         if (error.isNotEmpty) error,
-      ].join('\n').replaceAll(_ansi, '');
+      ].join('\n').replaceAll(ansiPattern, '');
       call.images = images;
     default:
       extra.add(_unsupported(uid('$msgId:toolstate:$index'), time, 'a "${state['status']}" tool state', state));
@@ -1144,11 +1146,11 @@ List<ChatItem> _ocShell(Map data, String id, DateTime? time, String Function(Str
     case 'running':
       break;
     case 'exited' || 'timeout' || 'killed':
-      call.output = (output ?? '').replaceAll(_ansi, '');
+      call.output = (output ?? '').replaceAll(ansiPattern, '');
       call.failed = status == 'timeout' || status == 'killed' || (exit is num && exit != 0);
     default:
       if (output != null) {
-        call.output = output.replaceAll(_ansi, '');
+        call.output = output.replaceAll(ansiPattern, '');
         call.failed = exit is num && exit != 0;
       }
       return [
@@ -1653,7 +1655,7 @@ List<ChatItem> parseCodexTranscript(Iterable<String> lines) {
     } else {
       text = '';
     }
-    call.output = text.replaceAll(_ansi, '');
+    call.output = text.replaceAll(ansiPattern, '');
     call.images += images;
     call.failed = _codexOutputFailed(payload, call.output!);
   }
@@ -1785,17 +1787,21 @@ String? extractModel(TranscriptFormat format, Iterable<String> lines) => switch 
       TranscriptFormat.opencode => _extractOpenCodeModel(lines),
     };
 
+Map<String, dynamic>? _decodeJsonMap(String line) {
+  if (line.trim().isEmpty) return null;
+  try {
+    final decoded = jsonDecode(line);
+    return decoded is Map ? decoded.cast<String, dynamic>() : null;
+  } on FormatException {
+    return null;
+  }
+}
+
 String? _extractClaudeModel(Iterable<String> lines) {
   String? model;
   for (final line in lines) {
-    if (line.trim().isEmpty) continue;
-    Object? e;
-    try {
-      e = jsonDecode(line);
-    } on FormatException {
-      continue;
-    }
-    if (e is! Map || e['isSidechain'] == true) continue;
+    final e = _decodeJsonMap(line);
+    if (e == null || e['isSidechain'] == true) continue;
     final type = e['type'];
     final message = e['message'];
     if (type == 'assistant' && message is Map) {
@@ -1826,14 +1832,8 @@ String? _extractAgyModel(Iterable<String> lines) {
   var seq = 0;
   for (final line in lines) {
     seq++;
-    if (line.trim().isEmpty) continue;
-    Object? e;
-    try {
-      e = jsonDecode(line);
-    } on FormatException {
-      continue;
-    }
-    if (e is! Map) continue;
+    final e = _decodeJsonMap(line);
+    if (e == null) continue;
     final step = e['step_index'] is int ? e['step_index'] as int : seq;
     final type = e['type'];
     String? candidate;
@@ -1861,14 +1861,8 @@ String? _extractAgyModel(Iterable<String> lines) {
 String? _extractCodexModel(Iterable<String> lines) {
   String? model;
   for (final line in lines) {
-    if (line.trim().isEmpty) continue;
-    Object? e;
-    try {
-      e = jsonDecode(line);
-    } on FormatException {
-      continue;
-    }
-    if (e is! Map) continue;
+    final e = _decodeJsonMap(line);
+    if (e == null) continue;
     if (e['type'] == 'turn_context' && e['payload'] is Map) {
       final m = (e['payload'] as Map)['model'];
       if (m is String && m.trim().isNotEmpty) model = m.trim();
@@ -1895,14 +1889,8 @@ String? _openCodeModel(Object? m) {
 String? _extractOpenCodeModel(Iterable<String> lines) {
   String? model;
   for (final line in lines) {
-    if (line.trim().isEmpty) continue;
-    Object? e;
-    try {
-      e = jsonDecode(line);
-    } on FormatException {
-      continue;
-    }
-    if (e is! Map) continue;
+    final e = _decodeJsonMap(line);
+    if (e == null) continue;
     final data = e['data'];
     if (data is! Map) continue;
     final type = e['type'];

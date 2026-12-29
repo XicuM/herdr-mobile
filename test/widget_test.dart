@@ -8,6 +8,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:herdr_mobile/models/session.dart';
 import 'package:herdr_mobile/models/agent_status.dart';
+import 'package:herdr_mobile/models/transcript.dart';
+import 'package:herdr_mobile/services/attached_image.dart';
 import 'package:herdr_mobile/services/hc.dart';
 import 'package:herdr_mobile/services/herdr_client.dart';
 import 'package:herdr_mobile/ui/screens/agents_home_screen.dart';
@@ -1030,14 +1032,14 @@ void main() {
       // The workspace's name, with its branch under it, opens the panel; the terminal stays.
       await tester.tap(find.text('backend'));
       await settle();
-      expect(find.text('Machines'), findsOneWidget);
+      expect(find.text('Spaces'), findsOneWidget);
       expect(find.byType(TerminalScreen), findsOneWidget);
 
       // Picking another workspace switches this terminal to it, closing only the panel.
       await tester.tap(find.descendant(of: find.byType(WorkspaceList), matching: find.text('frontend')));
       await settle();
       expect(client.selectedPaneId, 'w2:p4');
-      expect(find.text('Machines'), findsNothing);
+      expect(find.text('Spaces'), findsNothing);
       expect(find.byType(TerminalScreen), findsOneWidget);
     });
 
@@ -3859,6 +3861,40 @@ void main() {
       await tester.pump();
       expect(find.text('Tab closed'), findsNothing);
       expect(closed, isFalse);
+    });
+  });
+
+  group('Consistency fixes', () {
+    test('AttachedImage.formatReference treats antigravity like agy', () {
+      expect(
+        AttachedImage.formatReference('antigravity', 'a b.png'),
+        AttachedImage.formatReference('agy', 'a b.png'),
+      );
+      expect(AttachedImage.formatReference('antigravity', 'a b.png'), '@a b.png ');
+    });
+
+    test('placeFiles handles Delivery with null sentAt without throwing', () {
+      final items = <ChatItem>[ChatNote('n1', DateTime(2026, 1, 1), NoteKind.info, 'hi')];
+      final d = Delivery(
+        id: 'not-a-timestamp',
+        machine: 'm',
+        paneId: 't1',
+        labelKey: 'deliver',
+        remotePath: '/tmp/report.txt',
+        name: 'report.txt',
+        mime: 'text/plain',
+      );
+      expect(d.sentAt, isNull);
+      final placed = placeFiles(items, [d]);
+      expect(placed.items.length, 2);
+      expect(placed.items.last, isA<ChatFile>());
+      expect(placed.out, isEmpty);
+    });
+
+    test('Delivery.isBinaryName covers legacy Office extensions', () {
+      expect(Delivery.isBinaryName('notes.doc'), isTrue);
+      expect(Delivery.isBinaryName('budget.xls'), isTrue);
+      expect(Delivery.isBinaryName('slides.ppt'), isTrue);
     });
   });
 }

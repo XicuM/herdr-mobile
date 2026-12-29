@@ -517,6 +517,23 @@ class ChatFeed extends ChangeNotifier {
   ///
   /// Answers `none session|transcript`, or `chat <session> <first> <last> <checksum> reset|more` and the lines.
   /// Only whole lines count (`wc -l`), so one being written waits. Pictures, signatures and copies of
+  /// Shared pagination/checksum epilogue for the transcript scripts below.
+  static const _pageScript = r'''
+how=reset
+if [ "$id" = "$have" ] && [ "$at" -gt 0 ] && [ "$at" -le "$total" ] && [ "$(sumof "$at")" = "$sum" ]; then how=more; fi
+if [ "$how" = more ] && [ "$before" -gt 0 ]; then
+  last=$((before - 1)) first=$((before - page))
+elif [ "$how" = more ]; then
+  last=$total first=$((at + 1))
+else
+  last=$total first=$((total - page + 1))
+fi
+[ "$first" -ge 1 ] || first=1
+if [ "$how" = more ] && [ "$last" -eq "$at" ]; then check=$sum; else check=$(sumof "$last"); fi
+echo "chat $id $first $last $check $how"
+[ "$first" -le "$last" ] || exit 0
+''';
+
   /// API requests are left out: they are most of the bytes, and aren't shown.
   static const script = r'''
 export LC_ALL=C
@@ -543,20 +560,9 @@ done
 sumof() { sed -n "$1{p;q;}" "$f" | cksum | tr ' ' '-'; }
 total=$(wc -l <"$f" | tr -d ' ')
 [ "$total" -gt 0 ] || { echo "none transcript"; exit 0; }
-how=reset
-if [ "$id" = "$have" ] && [ "$at" -gt 0 ] && [ "$at" -le "$total" ] && [ "$(sumof "$at")" = "$sum" ]; then how=more; fi
-if [ "$how" = more ] && [ "$before" -gt 0 ]; then
-  last=$((before - 1)) first=$((before - page))
-elif [ "$how" = more ]; then
-  last=$total first=$((at + 1))
-else
-  last=$total first=$((total - page + 1))
-fi
-[ "$first" -ge 1 ] || first=1
-if [ "$how" = more ] && [ "$last" -eq "$at" ]; then check=$sum; else check=$(sumof "$last"); fi
-echo "chat $id $first $last $check $how"
-[ "$first" -le "$last" ] || exit 0
-sed -n "$first,${last}p;${last}q" "$f" | sed -E 's/^\{"type":"api-request.*/{}/; s/"(data|base64|signature)":"[A-Za-z0-9+\/=]{200,}"/"\1":""/g'
+''' +
+      _pageScript +
+      r'''sed -n "$first,${last}p;${last}q" "$f" | sed -E 's/^\{"type":"api-request.*/{}/; s/"(data|base64|signature)":"[A-Za-z0-9+\/=]{200,}"/"\1":""/g'
 ''';
 
   /// Same protocol as [script], for Antigravity (`agy`).
@@ -619,20 +625,9 @@ f="$d/brain/$id/.system_generated/logs/transcript.jsonl"
 sumof() { sed -n "$1{p;q;}" "$f" | cksum | tr ' ' '-'; }
 total=$(wc -l <"$f" | tr -d ' ')
 [ "$total" -gt 0 ] || { echo "none transcript"; exit 0; }
-how=reset
-if [ "$id" = "$have" ] && [ "$at" -gt 0 ] && [ "$at" -le "$total" ] && [ "$(sumof "$at")" = "$sum" ]; then how=more; fi
-if [ "$how" = more ] && [ "$before" -gt 0 ]; then
-  last=$((before - 1)) first=$((before - page))
-elif [ "$how" = more ]; then
-  last=$total first=$((at + 1))
-else
-  last=$total first=$((total - page + 1))
-fi
-[ "$first" -ge 1 ] || first=1
-if [ "$how" = more ] && [ "$last" -eq "$at" ]; then check=$sum; else check=$(sumof "$last"); fi
-echo "chat $id $first $last $check $how"
-[ "$first" -le "$last" ] || exit 0
-sed -n "$first,${last}p;${last}q" "$f"
+''' +
+      _pageScript +
+      r'''sed -n "$first,${last}p;${last}q" "$f"
 ''';
 
   /// Same protocol as [script], for OpenAI Codex CLI.
@@ -696,20 +691,9 @@ id=${f##*/}; id=${id%.jsonl}
 sumof() { sed -n "$1{p;q;}" "$f" | cksum | tr ' ' '-'; }
 total=$(wc -l <"$f" | tr -d ' ')
 [ "$total" -gt 0 ] || { echo "none transcript"; exit 0; }
-how=reset
-if [ "$id" = "$have" ] && [ "$at" -gt 0 ] && [ "$at" -le "$total" ] && [ "$(sumof "$at")" = "$sum" ]; then how=more; fi
-if [ "$how" = more ] && [ "$before" -gt 0 ]; then
-  last=$((before - 1)) first=$((before - page))
-elif [ "$how" = more ]; then
-  last=$total first=$((at + 1))
-else
-  last=$total first=$((total - page + 1))
-fi
-[ "$first" -ge 1 ] || first=1
-if [ "$how" = more ] && [ "$last" -eq "$at" ]; then check=$sum; else check=$(sumof "$last"); fi
-echo "chat $id $first $last $check $how"
-[ "$first" -le "$last" ] || exit 0
-sed -n "$first,${last}p;${last}q" "$f" | sed -E 's/"(data|base64|signature|encrypted_content)":"[A-Za-z0-9+\/=_:-]{200,}"/"\1":""/g'
+''' +
+      _pageScript +
+      r'''sed -n "$first,${last}p;${last}q" "$f" | sed -E 's/"(data|base64|signature|encrypted_content)":"[A-Za-z0-9+\/=_:-]{200,}"/"\1":""/g'
 ''';
 
   /// Same protocol as [script], for OpenCode.
@@ -800,19 +784,8 @@ emit() {
     sed -E 's/"(data|base64|signature)":"(data:[^;"]*;base64,)?[A-Za-z0-9+\/_-]{200,}"/"\1":""/g; s/"(url|uri)":"(data:[^;"]*;base64,)[^"]*"/"\1":"\2"/g'
 }
 sumof() { emit "$1" 0 | cksum | tr ' ' '-'; }
-how=reset
-if [ "$id" = "$have" ] && [ "$at" -gt 0 ] && [ "$at" -le "$total" ] && [ "$(sumof "$at")" = "$sum" ]; then how=more; fi
-if [ "$how" = more ] && [ "$before" -gt 0 ]; then
-  last=$((before - 1)) first=$((before - page))
-elif [ "$how" = more ]; then
-  last=$total first=$((at + 1))
-else
-  last=$total first=$((total - page + 1))
-fi
-[ "$first" -ge 1 ] || first=1
-if [ "$how" = more ] && [ "$last" -eq "$at" ]; then check=$sum; else check=$(sumof "$last"); fi
-echo "chat $id $first $last $check $how"
-[ "$first" -le "$last" ] || exit 0
-emit "$((last - first + 1))" "$((first - 1))"
+''' +
+      _pageScript +
+      r'''emit "$((last - first + 1))" "$((first - 1))"
 ''';
 }

@@ -10,6 +10,7 @@ import 'workspaces.dart';
 void showAssistantPanel(BuildContext context, HerdrClientService client) => showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       builder: (context) => SingleChildScrollView(
         padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
         child: SafeArea(child: AssistantPanel(client: client, onDone: () => Navigator.pop(context))),
@@ -239,7 +240,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
     final agent = client.assistantAgents(m).where((a) => a['key'] == setup?.agent).firstOrNull;
     return [
       ListTile(
-        leading: const Icon(Icons.desktop_windows_outlined),
+        leading: Icon(HerdrClientService.parentOf(m) == null ? Icons.desktop_windows_outlined : Icons.dns_outlined),
         title: Text(client.nameOf(m), maxLines: 1, overflow: TextOverflow.ellipsis),
         subtitle: Text(machineStatus(client, m), style: error == null ? null : TextStyle(color: scheme.error)),
         trailing: Switch(value: !client.isOff(m), onChanged: (on) => on ? client.connect(m) : client.disconnect(m)),

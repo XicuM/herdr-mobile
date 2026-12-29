@@ -89,12 +89,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         );
 
+    String pageTitle(_Page p) => client.assistant && p == _Page.list ? 'Chat list' : p.title;
     List<Widget> page() => switch (_page) {
       null => [
             for (final p in _Page.values)
               ListTile(
                 leading: Icon(p.icon),
-                title: Text(client.assistant && p == _Page.list ? 'Chat list' : p.title),
+                title: Text(pageTitle(p)),
                 subtitle: Text(client.assistant ? p.aboutChats : p.about),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => setState(() => _page = p),
@@ -117,7 +118,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ButtonSegment(value: Brightness.dark, label: Text('Dark'), icon: Icon(Icons.dark_mode_outlined)),
                 ],
                 selected: {client.brightness},
-                onSelectionChanged: (s) => setState(() => client.setBrightness(s.first)),
+                onSelectionChanged: (s) => client.setBrightness(s.first),
               ),
             ),
             Padding(
@@ -131,17 +132,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     IconButton.filled(
                       tooltip: 'System',
                       style: IconButton.styleFrom(backgroundColor: color),
-                      icon: Icon(client.pickedSeed == null ? Icons.check : Icons.wallpaper, color: Colors.black),
-                      onPressed: () => setState(() => client.setSeed(null)),
+                      icon: Icon(
+                        client.pickedSeed == null ? Icons.check : Icons.wallpaper,
+                        color: ThemeData.estimateBrightnessForColor(color) == Brightness.dark
+                            ? Colors.white
+                            : Colors.black,
+                      ),
+                      onPressed: () => client.setSeed(null),
                     ),
                   for (final color in _seeds)
                     IconButton.filled(
                       style: IconButton.styleFrom(backgroundColor: color),
-                      icon: Icon(Icons.check,
-                          color: color == client.seed && client.systemSeed != client.seed
-                              ? Colors.black
-                              : Colors.transparent),
-                      onPressed: () => setState(() => client.setSeed(color)),
+                      icon: Icon(
+                        Icons.check,
+                        color: color == client.seed && client.systemSeed != client.seed
+                            ? (ThemeData.estimateBrightnessForColor(color) == Brightness.dark
+                                ? Colors.white
+                                : Colors.black)
+                            : Colors.transparent,
+                      ),
+                      onPressed: () => client.setSeed(color),
                     ),
                 ],
               ),
@@ -154,7 +164,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               subtitle: const Text(
                   'Alert when an agent on any saved machine needs input or finishes, even in the background.'),
               value: client.alerts,
-              onChanged: (v) => setState(() => client.setAlerts(v)),
+              onChanged: client.setAlerts,
             ),
             if (client.alerts) ...[
               if (_batteryOptimized == true)
@@ -191,14 +201,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 title: const Text('Needs you'),
                 subtitle: const Text('Alert when an agent is blocked or waiting for input'),
                 value: client.alertBlocked,
-                onChanged: (v) => setState(() => client.setAlertBlocked(v)),
+                onChanged: client.setAlertBlocked,
               ),
               SwitchListTile(
                 secondary: const Icon(Icons.check_circle_outline),
                 title: const Text('Finished'),
                 subtitle: const Text('Alert when an agent finishes its task'),
                 value: client.alertFinished,
-                onChanged: (v) => setState(() => client.setAlertFinished(v)),
+                onChanged: client.setAlertFinished,
               ),
               if (Platform.isAndroid)
                 ListTile(
@@ -214,14 +224,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   title: const Text('Sound'),
                   subtitle: const Text('Play an audio alert tone'),
                   value: client.alertSound,
-                  onChanged: (v) => setState(() => client.setAlertSound(v)),
+                  onChanged: client.setAlertSound,
                 ),
                 SwitchListTile(
                   secondary: const Icon(Icons.desktop_windows_outlined),
                   title: const Text('Desktop notifications'),
                   subtitle: const Text('Show desktop notification banners on Linux'),
                   value: client.alertDesktop,
-                  onChanged: (v) => setState(() => client.setAlertDesktop(v)),
+                  onChanged: client.setAlertDesktop,
                 ),
               ],
             ],
@@ -238,7 +248,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   value: right ? client.swipeRight : client.swipeLeft,
                   underline: const SizedBox.shrink(),
                   items: [for (final a in SwipeAction.values) DropdownMenuItem(value: a, child: Text(a.label))],
-                  onChanged: (a) => setState(() => right ? client.setSwipe(right: a) : client.setSwipe(left: a)),
+                  onChanged: (a) => right ? client.setSwipe(right: a) : client.setSwipe(left: a),
                 ),
               ),
           ],
@@ -257,7 +267,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ButtonSegment(value: false, label: Text('Terminal'), icon: Icon(Icons.terminal)),
                 ],
                 selected: {client.chatByDefault},
-                onSelectionChanged: (s) => setState(() => client.setChatByDefault(s.first)),
+                onSelectionChanged: (s) => client.setChatByDefault(s.first),
               ),
             ),
             section('Text size'),
@@ -356,14 +366,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   IconButton(
                     icon: const Icon(Icons.remove),
                     onPressed: client.fontSize > HerdrClientService.minFontSize
-                        ? () => setState(() => client.setFontSize(client.fontSize - 1))
+                        ? () => client.setFontSize(client.fontSize - 1)
                         : null,
                   ),
                   Text('${client.fontSize.round()}', style: Theme.of(context).textTheme.labelLarge),
                   IconButton(
                     icon: const Icon(Icons.add),
                     onPressed: client.fontSize < HerdrClientService.maxFontSize
-                        ? () => setState(() => client.setFontSize(client.fontSize + 1))
+                        ? () => client.setFontSize(client.fontSize + 1)
                         : null,
                   ),
                 ],
@@ -374,7 +384,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               title: const Text('Pinch to zoom'),
               subtitle: const Text('Pinch the terminal with two fingers to change the font size'),
               value: client.pinchZoom,
-              onChanged: (v) => setState(() => client.setPinchZoom(v)),
+              onChanged: client.setPinchZoom,
             ),
             // Only on Android, where the terminal screen takes them ([VolumeKeys]).
             if (Platform.isAndroid) ...[
@@ -392,7 +402,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ButtonSegment(value: VolumeKeys.volume, label: Text('Volume'), icon: Icon(Icons.volume_up_outlined)),
                   ],
                   selected: {client.volumeKeys},
-                  onSelectionChanged: (s) => setState(() => client.setVolumeKeys(s.first)),
+                  onSelectionChanged: (s) => client.setVolumeKeys(s.first),
                 ),
               ),
             ],
@@ -403,7 +413,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               title: const Text('Hide message bar'),
               subtitle: const Text('Hide the message box and control keys under the terminal. The chat keeps its message box.'),
               value: client.hideMessageTerminal,
-              onChanged: (v) => setState(() => client.setHideMessageTerminal(v)),
+              onChanged: client.setHideMessageTerminal,
             ),
             const ListTile(
               leading: Icon(Icons.keyboard_return_outlined),
@@ -418,7 +428,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ButtonSegment(value: EnterBehavior.send, label: Text('Send'), icon: Icon(Icons.send_outlined)),
                 ],
                 selected: {client.enterBehavior},
-                onSelectionChanged: (s) => setState(() => client.setEnterBehavior(s.first)),
+                onSelectionChanged: (s) => client.setEnterBehavior(s.first),
               ),
             ),
           ],
@@ -444,7 +454,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   onPressed: widget.onClose,
                 )
               : null,
-          title: Text(_page?.title ?? 'Settings'),
+          title: Text(_page == null ? 'Settings' : pageTitle(_page!)),
           actions: [
             Padding(
               padding: const EdgeInsets.only(right: 12),

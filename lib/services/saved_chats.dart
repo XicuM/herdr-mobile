@@ -250,7 +250,7 @@ class SavedChats {
       final fDir = Directory('${mDir.path}/files');
       if (!await fDir.exists()) continue;
       await for (final f in fDir.list()) {
-        if (f is! File || f.path.endsWith('.part')) continue;
+        if (f is! File || f.path.endsWith('.part') || _writingBytes.containsKey(f.path)) continue;
         final stat = await f.stat();
         if (stat.size >= 0) {
           files.add((f, stat));

@@ -112,18 +112,14 @@ class AttachedImage {
       // Codex's @ menu inserts a bare path; the @ is only the trigger.
       case 'codex':
         return '$quote ';
-      // Copilot, Grok and Antigravity attach @path.
+      // Copilot, Grok, Antigravity and OpenCode attach @path.
       case 'agy':
+      case 'antigravity':
       case 'copilot':
       case 'grok':
-        return '@$path ';
-      // opencode sends @path.
       case 'opencode':
         return '@$path ';
-      // pi quotes paths with spaces.
-      case 'pi':
-        return '@$quote ';
-      // Claude (and unknown harnesses) parse @path, quotes included.
+      // Claude, pi (and unknown harnesses) parse @path, quotes included.
       default:
         return '@$quote ';
     }

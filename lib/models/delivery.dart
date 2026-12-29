@@ -111,7 +111,7 @@ class Delivery {
       '.apk', '.pdf', '.png', '.jpg', '.jpeg', '.webp', '.gif',
       '.mp4', '.mov', '.webm', '.mp3', '.wav', '.ogg',
       '.zip', '.tar', '.gz', '.tgz',
-      '.docx', '.xlsx', '.pptx', '.dmg', '.deb', '.appimage',
+      '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.dmg', '.deb', '.appimage',
     ];
     return exts.any(lower.endsWith);
   }

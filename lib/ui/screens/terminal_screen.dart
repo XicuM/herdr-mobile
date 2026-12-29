@@ -301,33 +301,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
         HardwareKeyboard.instance.isPhysicalKeyPressed(PhysicalKeyboardKey.shiftRight);
     final isAlt = HardwareKeyboard.instance.isAltPressed;
 
-    if (isShift || isAlt) {
-      final lineHeight = widget.client.fontSize * 1.1;
-      final pageLines = ((_terminal.viewHeight - 2).clamp(1, 100)).toDouble();
-      if (event.logicalKey == LogicalKeyboardKey.pageUp || (isAlt && event.logicalKey == LogicalKeyboardKey.keyK)) {
-        if (event is KeyDownEvent || event is KeyRepeatEvent) {
-          _scrollBy(pageLines * lineHeight);
-        }
-        return KeyEventResult.handled;
-      }
-      if (event.logicalKey == LogicalKeyboardKey.pageDown || (isAlt && event.logicalKey == LogicalKeyboardKey.keyJ)) {
-        if (event is KeyDownEvent || event is KeyRepeatEvent) {
-          _scrollBy(-pageLines * lineHeight);
-        }
-        return KeyEventResult.handled;
-      }
-      if (event.logicalKey == LogicalKeyboardKey.home) {
-        if (event is KeyDownEvent || event is KeyRepeatEvent) {
-          _toBeginning();
-        }
-        return KeyEventResult.handled;
-      }
-      if (event.logicalKey == LogicalKeyboardKey.end) {
-        if (event is KeyDownEvent || event is KeyRepeatEvent) {
-          _toLive();
-        }
-        return KeyEventResult.handled;
-      }
+    if ((isShift || isAlt) && _handleScrollKey(event, allowAltKJ: isAlt)) {
+      return KeyEventResult.handled;
     }
     if (event.logicalKey == LogicalKeyboardKey.enter || event.logicalKey == LogicalKeyboardKey.numpadEnter) {
       if (isShift) {
@@ -466,30 +441,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
           return false;
         }
       }
-      if (key == LogicalKeyboardKey.pageUp || key == LogicalKeyboardKey.keyK) {
-        if (event is! KeyUpEvent) {
-          final lineHeight = widget.client.fontSize * 1.1;
-          final pageLines = ((_terminal.viewHeight - 2).clamp(1, 100)).toDouble();
-          _scrollBy(pageLines * lineHeight);
-        }
-        return true;
-      }
-      if (key == LogicalKeyboardKey.pageDown || key == LogicalKeyboardKey.keyJ) {
-        if (event is! KeyUpEvent) {
-          final lineHeight = widget.client.fontSize * 1.1;
-          final pageLines = ((_terminal.viewHeight - 2).clamp(1, 100)).toDouble();
-          _scrollBy(-pageLines * lineHeight);
-        }
-        return true;
-      }
-      if (key == LogicalKeyboardKey.home) {
-        if (event is! KeyUpEvent) _toBeginning();
-        return true;
-      }
-      if (key == LogicalKeyboardKey.end) {
-        if (event is! KeyUpEvent) _toLive();
-        return true;
-      }
+      if (_handleScrollKey(event, allowAltKJ: true)) return true;
       if (client.assistant) {
         // No tabs nor workspaces there; a new tab is a new chat.
         if (key == LogicalKeyboardKey.keyT || key == LogicalKeyboardKey.keyN) {
@@ -657,6 +609,29 @@ class _TerminalScreenState extends State<TerminalScreen> {
     return true;
   }
 
+  bool _handleScrollKey(KeyEvent event, {required bool allowAltKJ}) {
+    final key = event.logicalKey;
+    final lineHeight = widget.client.fontSize * 1.1;
+    final pageLines = ((_terminal.viewHeight - 2).clamp(1, 100)).toDouble();
+    if (key == LogicalKeyboardKey.pageUp || (allowAltKJ && key == LogicalKeyboardKey.keyK)) {
+      if (event is! KeyUpEvent) _scrollBy(pageLines * lineHeight);
+      return true;
+    }
+    if (key == LogicalKeyboardKey.pageDown || (allowAltKJ && key == LogicalKeyboardKey.keyJ)) {
+      if (event is! KeyUpEvent) _scrollBy(-pageLines * lineHeight);
+      return true;
+    }
+    if (key == LogicalKeyboardKey.home) {
+      if (event is! KeyUpEvent) _toBeginning();
+      return true;
+    }
+    if (key == LogicalKeyboardKey.end) {
+      if (event is! KeyUpEvent) _toLive();
+      return true;
+    }
+    return false;
+  }
+
   /// Opens the workspaces panel: the home screen's drawer when the terminal sits beside the agents there,
   /// else this screen's own, over the terminal ([Scaffold.endDrawer]), where a picked workspace switches the
   /// pane in place.
@@ -665,6 +640,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     if (widget.onOpenDrawer != null) {
       widget.onOpenDrawer!();
     } else {
+      widget.client.discoverMachines();
       _scaffold.currentState?.openEndDrawer();
     }
   }

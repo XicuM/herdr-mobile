@@ -168,6 +168,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
         if (_scaffold.currentState?.isEndDrawerOpen == true) {
           _scaffold.currentState?.closeEndDrawer();
         } else {
+          client.discoverMachines();
           _scaffold.currentState?.openEndDrawer();
         }
       }
@@ -829,12 +830,13 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                   ),
                 ],
               )
-            // The search bar spans the top bar, with Back while searching or the computer icon in assistant mode.
+            // The search bar spans the top bar, with Back while searching, the computer icon in assistant
+            // mode, or the assistant mode switch in coder mode.
             : AppBar(
                 // The same, so the bar keeps the agents' background however far the list is scrolled.
                 notificationPredicate: (_) => false,
                 automaticallyImplyLeading: false,
-                leadingWidth: searching || assistant ? 56 : null,
+                leadingWidth: 56,
                 leading: searching
                     ? BackButton(onPressed: _closeSearch)
                     : assistant
@@ -1076,6 +1078,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                                       if (_scaffold.currentState?.isEndDrawerOpen == true) {
                                         _scaffold.currentState?.closeEndDrawer();
                                       } else {
+                                        client.discoverMachines();
                                         _scaffold.currentState?.openEndDrawer();
                                       }
                                     },

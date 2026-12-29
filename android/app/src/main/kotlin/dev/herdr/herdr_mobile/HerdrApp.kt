@@ -51,7 +51,7 @@ class HerdrApp : Application() {
     var askPending = false
     var serviceRunning = false
     private var status: Pair<String, String>? = null
-    private var dartReady = false
+    internal var dartReady = false
     private var pendingOpen: Map<String, String?>? = null
     private val nm get() = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
 
@@ -110,7 +110,7 @@ class HerdrApp : Application() {
                 "shareText" -> return@setMethodCallHandler shareText(call.argument<String>("text")!!, result)
                 "openUrl" -> return@setMethodCallHandler openUrl(
                     call.argument<String>("url")!!, result)
-                "cancel" -> nm.cancel(call.argument<String>("key").hashCode())
+                "cancel" -> call.argument<String>("key")?.let { nm.cancel(it.hashCode()) }
                 "retryIn" -> retryIn(call.argument<Number>("ms")!!.toLong())
                 "askPermissions" -> askPermissions()
                 "askBattery" -> askBattery()
@@ -125,6 +125,7 @@ class HerdrApp : Application() {
                 // The whole of it, as `CorePalette.fromList` reads it: five palettes, tones 1000 down to 0.
                 "systemPalette" -> return@setMethodCallHandler result.success(
                     if (Build.VERSION.SDK_INT >= 31) systemPalette() else null)
+                else -> return@setMethodCallHandler result.notImplemented()
             }
             result.success(null)
         }
@@ -149,7 +150,7 @@ class HerdrApp : Application() {
             })
     }
 
-    private val retry = AlarmManager.OnAlarmListener { channel.invokeMethod("retry", null) }
+    private val retry = AlarmManager.OnAlarmListener { if (dartReady) channel.invokeMethod("retry", null) }
 
     /** Tells Dart to dial again in [ms], more or less, even if the phone sleeps until then. */
     private fun retryIn(ms: Long) {
@@ -271,8 +272,12 @@ class HerdrApp : Application() {
     private fun shareText(text: String, result: MethodChannel.Result) {
         val activity = activity ?: return result.error("share", "The app isn't on screen", null)
         val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
-        activity.startActivity(Intent.createChooser(intent, null))
-        result.success(null)
+        try {
+            activity.startActivity(Intent.createChooser(intent, null))
+            result.success(null)
+        } catch (e: Exception) {
+            result.error("share", e.message, null)
+        }
     }
 
     /** Opens [url] in the system browser. */
@@ -314,7 +319,11 @@ class HerdrApp : Application() {
     @Suppress("DEPRECATION")
     private fun builder(channel: String): Notification.Builder =
         (if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, channel) else Notification.Builder(this)
-            .setPriority(if (channel == BLOCKED) Notification.PRIORITY_HIGH else Notification.PRIORITY_DEFAULT))
+            .setPriority(when (channel) {
+                BLOCKED, FINISHED, FILES -> Notification.PRIORITY_HIGH
+                STATUS -> Notification.PRIORITY_MIN
+                else -> Notification.PRIORITY_DEFAULT
+            }))
             .setSmallIcon(R.drawable.ic_notification)
 
     private fun openIntent(code: Int, machine: String?, pane: String?, delivery: String? = null): PendingIntent {
@@ -369,7 +378,9 @@ class HerdrApp : Application() {
     fun askBattery() {
         if (Build.VERSION.SDK_INT < 23) return
         if (getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(packageName) == true) return
-        activity?.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+        try {
+            activity?.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+        } catch (_: Exception) {}
     }
 
     /** Opens the system notification settings for this application. */
@@ -383,7 +394,9 @@ class HerdrApp : Application() {
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        target.startActivity(intent)
+        try {
+            target.startActivity(intent)
+        } catch (_: Exception) {}
     }
 
     fun isIgnoringBatteryOptimizations(): Boolean {
@@ -481,7 +494,7 @@ class StatusService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Disconnecting every machine leaves Dart no status to show, so it stops this service.
         if (intent?.action == HerdrApp.DISCONNECT) {
-            app.channel.invokeMethod("disconnect", null)
+            if (app.dartReady) app.channel.invokeMethod("disconnect", null)
             return START_STICKY
         }
         try {
