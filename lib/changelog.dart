@@ -3,6 +3,17 @@ import 'package:flutter/material.dart';
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
+    '3.1.0',
+    [
+      'Switch between Assistant and Coder mode from the top left, or from the computer panel in Assistant mode.',
+      'Pick several files at once to attach; they upload in parallel.',
+      'One message box with its buttons inside it.',
+      'Installs herdr-send alongside the file skill so agents can send files with one command.',
+      'Refreshes git status on the active machine automatically and parses tab-separated Antigravity model lists.',
+      'Fixes @-references for Antigravity, Settings titles and file alerts in Assistant mode, sub-machine queue draining, and accent swatch contrast.',
+    ]
+  ),
+  (
     '3.0.0',
     [
       'Assistant mode: only your chats, on one computer, with no machines, spaces, tabs or git. Switch from the top left whenever you like: your agents keep running.',
