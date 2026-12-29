@@ -28,6 +28,65 @@ void main() {
       expect(models[2].label, 'Orchestrator (Neon)');
       expect(models[3].label, 'Claude Opus 5.5 (High)');
     });
+
+    test('parses tab-separated non-TTY output', () {
+      const stdout =
+          'Fetching available models...\n'
+          'gemini-4-neon-high\tGemini Neon (High)\n'
+          'gemini-4-neon-medium\tGemini Neon (Medium)\n'
+          'gemini-pro-orchestrator-neon\tOrchestrator (Neon)\n'
+          'claude-opus-5-5-high\tClaude Opus 5.5 (High)\n';
+
+      final models = HarnessModels.parseAgyModels(stdout);
+      expect(models.map((m) => m.id).toList(), [
+        'gemini-4-neon-high',
+        'gemini-4-neon-medium',
+        'gemini-pro-orchestrator-neon',
+        'claude-opus-5-5-high',
+      ]);
+      expect(models[0].label, 'Gemini Neon (High)');
+      expect(models[0].detail, 'gemini-4-neon-high');
+    });
+  });
+
+  group('HarnessModels.discover', () {
+    test('agy parses tab-separated output and uses ~/.local/bin in PATH', () async {
+      List<String>? seenArgv;
+      final listing = await HarnessModels.discover('agy', '/x', (argv) async {
+        seenArgv = argv;
+        return (
+          code: 0,
+          out: 'gemini-4-neon-high\tGemini Neon (High)\ngemini-4-carbon-low\tGemini Carbon (Low)\n',
+          err: '',
+          truncated: false,
+        );
+      });
+      expect(seenArgv, ['sh', '-c', 'PATH="\$PATH:\$HOME/.local/bin" exec agy models']);
+      expect(listing.models!.map((m) => m.id).toList(), ['gemini-4-neon-high', 'gemini-4-carbon-low']);
+      expect(listing.commands, isNull);
+    });
+
+    test('agy throws when exit 0 returns empty or unparseable output', () async {
+      await expectLater(
+        HarnessModels.discover(
+          'agy',
+          '/x',
+          (_) async => (code: 0, out: 'Fetching available models...\n', err: '', truncated: false),
+        ),
+        throwsA(contains('Could not list Antigravity models')),
+      );
+    });
+
+    test('agy throws when output is truncated', () async {
+      await expectLater(
+        HarnessModels.discover(
+          'agy',
+          '/x',
+          (_) async => (code: 0, out: 'gemini-4-neon-high\tGemini Neon (High)\n', err: '', truncated: true),
+        ),
+        throwsA(contains('cut short')),
+      );
+    });
   });
 
   group('HarnessModels.formatModelName', () {

@@ -58,7 +58,7 @@ class HarnessModelConfig {
 /// Registry, parser, and formatter for active models across coding agent harnesses.
 class HarnessModels {
   static final _ansi = RegExp(r'\x1b\[[0-9;:?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)');
-  static final _agyLine = RegExp(r'^([A-Za-z0-9][A-Za-z0-9._:/-]+)\s{2,}(.+?)\s*$');
+  static final _agyLine = RegExp(r'^([A-Za-z0-9][A-Za-z0-9._:/-]+)(?:\t|\s{2,})\s*(.+?)\s*$');
   static final _dateSuffix = RegExp(r'-\d{8}$');
   static final _claudeFamilyFirst = RegExp(r'^claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d+))?$');
   static final _claudeVersionFirst = RegExp(r'^claude-(\d+)(?:-(\d+))?-(opus|sonnet|haiku)$');
@@ -241,9 +241,9 @@ printf '%s\n' "$now"
   ) async {
     switch (normalize(harness)) {
       case 'antigravity':
-        final r = await exec(['agy', 'models']);
-        final models = parseAgyModels(r.out);
-        if (r.code != 0 && models.isEmpty) throw 'Could not list Antigravity models: ${_why(r)}';
+        final r = await exec(['sh', '-c', 'PATH="\$PATH:\$HOME/.local/bin" exec agy models']);
+        final models = r.truncated ? const <ModelChoice>[] : parseAgyModels(r.out);
+        if (models.isEmpty) throw 'Could not list Antigravity models: ${_why(r)}';
         return (models: models, commands: null);
       case 'claude':
         final r = await exec(['sh', '-c', _claudeScript, 'sh', cwd]);
