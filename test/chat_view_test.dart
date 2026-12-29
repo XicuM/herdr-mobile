@@ -47,14 +47,18 @@ String said(String id, String text) => jsonEncode({
 /// Uploads end when the test says so.
 class UploadClient extends HerdrClientService {
   Completer<String?> upload = Completer();
+  final Map<String, Completer<String?>> uploads = {};
 
   @override
-  Future<String?> uploadFile(AttachedFile file) => upload.future;
+  Future<String?> uploadFile(AttachedFile file) => uploads[file.name]?.future ?? upload.future;
 
-  void share(String name, List<int> bytes) {
-    upload = Completer();
+  Completer<String?> share(String name, List<int> bytes) {
+    final c = Completer<String?>();
+    uploads[name] = c;
+    upload = c;
     sharedFile = (name: name, bytes: Uint8List.fromList(bytes));
     notifyListeners();
+    return c;
   }
 }
 
@@ -401,6 +405,68 @@ void main() {
     await tester.pump();
     expect(find.byType(AttachmentPreviews), findsNothing);
     expect(TerminalScreen.hasDraft('p1', m), isFalse);
+    await close(tester);
+  });
+
+  testWidgets('Multiple files upload in parallel and send in order', (tester) async {
+    final c = UploadClient();
+    await open(tester, on: c);
+    final first = c.share('first.png', png);
+    await tester.pump();
+    final second = c.share('second.txt', utf8.encode('hello'));
+    await tester.pump();
+
+    expect(find.byType(AttachmentPreviews), findsOneWidget);
+    expect(find.byTooltip('Remove first.png'), findsOneWidget);
+    expect(find.byTooltip('Remove second.txt'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'Check both');
+    await tester.pump();
+    // Both still uploading: Send must not send yet.
+    await tester.tap(find.byTooltip('Send'), warnIfMissed: false);
+    await tester.pump();
+    expect(sent, isEmpty);
+
+    // Finish second before first: still waiting for first.
+    second.complete('/f/second.txt');
+    await tester.pump();
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'), warnIfMissed: false);
+    await tester.pump();
+    expect(sent, isEmpty);
+
+    // Finish first: Send now sends both in original order.
+    first.complete('/f/first.png');
+    await tester.pump();
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump();
+    expect(sent, ['Check both @/f/first.png @/f/second.txt ']);
+    expect(find.byType(AttachmentPreviews), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('Partial failure during parallel upload keeps the succeeded file', (tester) async {
+    final c = UploadClient();
+    await open(tester, on: c);
+    final bad = c.share('bad.png', png);
+    await tester.pump();
+    final good = c.share('good.txt', utf8.encode('ok'));
+    await tester.pump();
+
+    bad.complete(null);
+    await tester.pump();
+    await tester.pump();
+    expect(find.byTooltip('Remove bad.png'), findsNothing);
+    expect(find.byTooltip('Remove good.txt'), findsOneWidget);
+
+    good.complete('/f/good.txt');
+    await tester.pump();
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump();
+    expect(sent, ['@/f/good.txt ']);
+    expect(find.byType(AttachmentPreviews), findsNothing);
     await close(tester);
   });
 

@@ -3766,23 +3766,39 @@ fi
   static AttachedFile? _attached(Object? file) =>
       file is Map ? (name: file['name'] as String, bytes: file['bytes'] as Uint8List) : null;
 
-  /// Android's file picker; null when nothing was picked. Not file_selector's, which reads the whole
-  /// file into memory whatever its size: this one stops a byte past what can be attached.
-  Future<AttachedFile?> pickFile() async => _attached(await _android.invokeMethod('pickFile'));
+  /// Android's file picker (multi-select); returns picked files and how many could not be read.
+  /// Not file_selector's, which reads the whole file into memory whatever its size: this one stops
+  /// a byte past what can be attached.
+  Future<({List<AttachedFile> files, int unreadable})> pickFiles() async {
+    final raw = await _android.invokeMethod<List<Object?>>('pickFiles');
+    if (raw == null) return (files: const <AttachedFile>[], unreadable: 0);
+    final files = <AttachedFile>[];
+    var unreadable = 0;
+    for (final item in raw) {
+      final file = _attached(item);
+      if (file != null) {
+        files.add(file);
+      } else {
+        unreadable++;
+      }
+    }
+    return (files: files, unreadable: unreadable);
+  }
 
   /// Puts [file] beside the selected terminal, on its machine, for its agent to read. Returns the
   /// path for `@`-references, or null (already reported to [onError]).
   Future<String?> uploadFile(AttachedFile file) async {
+    final m = machine;
     final pane = selectedPaneId;
     if (pane == null) return null;
-    final (_, prefix) = _route(machine);
-    final res = await _core('attach file', machine, 'terminal.put', {
+    final (_, prefix) = _route(m);
+    final res = await _core('attach file', m, 'terminal.put', {
       'terminal': '$prefix$pane',
       'name': AttachedImage.safeName(file.name),
       'data': base64Encode(file.bytes),
     });
     final path = res is Map ? res['path'] as String? : null;
-    if (path != null) cacheAttachment(machine, path, file.bytes);
+    if (path != null) cacheAttachment(m, path, file.bytes);
     return path;
   }
 

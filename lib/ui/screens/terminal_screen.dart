@@ -864,29 +864,54 @@ class _TerminalScreenState extends State<TerminalScreen> {
     await client.downloadIfExists(m, path, paneId: paneId);
   }
 
-  /// Picks a file of any kind and uploads it to go with the message ([_upload]).
+  /// Picks one or more files of any kind and uploads them in parallel to go with the message ([_upload]).
   Future<void> _attachFile() async {
-    if (_uploading) return;
+    if (_picking) return;
     // The picker is another activity: Android closes the keyboard for it, and as the box never loses its
     // focus, nothing opens it again.
     _keyboardAfterPick = Platform.isAndroid && _messageFocus.hasFocus && MediaQuery.viewInsetsOf(context).bottom > 0;
-    late final AttachedFile? file;
+    final files = <AttachedFile>[];
+    final errors = <String>[];
+    setState(() => _picking = true);
     try {
       if (Platform.isAndroid) {
-        file = await widget.client.pickFile();
+        final res = await widget.client.pickFiles();
+        files.addAll(res.files);
+        if (res.unreadable > 0) {
+          errors.add('${res.unreadable} ${res.unreadable == 1 ? 'file' : 'files'} could not be read');
+        }
       } else {
-        final picked = await openFile();
-        if (picked != null) AttachedImage.checkSize(await picked.length()); // before reading it all
-        file = picked == null ? null : (name: picked.name, bytes: await picked.readAsBytes());
+        final picked = await openFiles();
+        for (final x in picked) {
+          final len = await x.length();
+          if (len > AttachedImage.maxBytes) {
+            errors.add('${x.name} (it is over 8 MB)');
+            continue;
+          }
+          files.add((name: x.name, bytes: await x.readAsBytes()));
+        }
       }
     } catch (e) {
-      return _attachError('Could not attach that file (${e is PlatformException ? e.message : e}).');
+      errors.add('Could not attach that file (${e is PlatformException ? e.message : e}).');
     } finally {
+      if (mounted) setState(() => _picking = false);
       // Its answer comes before the app is back in front, or after, with a file that had to be downloaded.
       if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) _reopenKeyboard();
     }
-    if (file == null || !mounted) return; // picked nothing
-    await _upload(file, failure: 'Could not attach that file');
+    if (mounted && files.isNotEmpty) {
+      final uploadErrors = await Future.wait(
+        files.map((f) => _upload(f, failure: 'Could not attach ${f.name}', reportError: false)),
+      );
+      errors.addAll(uploadErrors.whereType<String>());
+    }
+    if (errors.isNotEmpty && mounted) {
+      if (errors.length == 1) {
+        final only = errors.first;
+        _attachError(only.startsWith('Could not attach') ? only : 'Could not attach $only.');
+      } else {
+        _attachError('Could not attach ${errors.length} files: ${errors.join(', ')}.');
+      }
+    }
   }
 
   bool _keyboardAfterPick = false; // the picker closed it
@@ -923,31 +948,37 @@ class _TerminalScreenState extends State<TerminalScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
-  bool _uploading = false; // an upload in flight: the attach button shows it, another waits
+  bool _picking = false; // the file picker is open
 
   /// Puts [file] beside the pane's terminal ([HerdrClientService.uploadFile]), shown above the box
   /// meanwhile and until it's sent, or types its reference into the pane's own prompt when
   /// [intoTerminal]: nothing binary ever reaches a pane, the agent opens the file. [failure] starts the
-  /// error shown.
-  Future<void> _upload(AttachedFile file, {required String failure, bool intoTerminal = false}) async {
-    final client = widget.client, pane = client.selectedPaneId;
-    if (_uploading || pane == null) return;
+  /// error shown (or returned when [reportError] is false).
+  Future<String?> _upload(AttachedFile file,
+      {required String failure, bool intoTerminal = false, bool reportError = true}) async {
+    final client = widget.client, m = client.machine, pane = client.selectedPaneId;
+    if (pane == null) return null;
     // The pane's, which may not be the one on screen by the time it's uploaded.
-    final key = '${client.machine}/$pane';
+    final key = '$m/$pane';
     final attachment = Attachment(file);
-    setState(() => _uploading = true);
     try {
       AttachedImage.checkSize(file.bytes.length);
       if (!intoTerminal) setState(() => (TerminalScreen._attachments[key] ??= []).add(attachment));
       final path = attachment.path = await client.uploadFile(file);
-      if (path == null) return; // reported through onError
-      client.cacheAttachment(client.machine, path, file.bytes);
+      if (path == null) return null; // reported through onError
+      client.cacheAttachment(m, path, file.bytes);
       if (intoTerminal && mounted) _pasteFromClipboard(AttachedImage.formatReference(_currentAgent()?.name, path));
+      return null;
     } catch (e) {
-      _attachError('$failure ($e).');
+      final msg = '$failure ($e).';
+      if (reportError) _attachError(msg);
+      return msg;
     } finally {
-      if (attachment.path == null) _detach(key, attachment);
-      if (mounted) setState(() => _uploading = false);
+      if (attachment.path == null) {
+        _detach(key, attachment);
+      } else if (mounted) {
+        setState(() {});
+      }
     }
   }
 
@@ -968,7 +999,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
   /// read first, and [Clipboard.getData] is not asked at all: an image has no text to find, and that
   /// ask is a round trip through the desktop's clipboard to whoever owns it.
   void _pasteClipboardImage() {
-    if (_uploading || !widget.client.connected) return;
+    if (!widget.client.connected) return;
     () async {
       try {
         final bytes = await AttachedImage.readClipboardImage();
@@ -3465,14 +3496,9 @@ class _TerminalScreenState extends State<TerminalScreen> {
                               IconButton(
                                 visualDensity: VisualDensity.compact,
                                 iconSize: 20,
-                                tooltip: _uploading ? 'Uploading file…' : 'Attach file',
-                                icon: _uploading
-                                    ? const SizedBox.square(
-                                        dimension: 18,
-                                        child: CircularProgressIndicator(strokeWidth: 2),
-                                      )
-                                    : const Icon(Icons.attach_file),
-                                onPressed: _uploading ? null : _attachFile,
+                                tooltip: 'Attach file',
+                                icon: const Icon(Icons.attach_file),
+                                onPressed: _picking ? null : _attachFile,
                               ),
                               const SizedBox(width: 4),
                               ValueListenableBuilder<TextEditingValue>(

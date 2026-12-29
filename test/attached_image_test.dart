@@ -1,7 +1,7 @@
-import 'dart:typed_data';
-
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:herdr_mobile/services/attached_image.dart';
+import 'package:herdr_mobile/services/herdr_client.dart';
 
 const pngMagic = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 
@@ -71,5 +71,55 @@ void main() {
     expect(AttachedImage.formatReference('claude', 'my img.png'), '@"my img.png" ');
     expect(AttachedImage.formatReference(null, 'img.png'), '@img.png ');
     expect(AttachedImage.formatReference('unknown', 'img.png'), '@img.png ');
+  });
+
+  group('HerdrClientService.pickFiles', () {
+    const channel = MethodChannel('herdr/android');
+    late TestDefaultBinaryMessenger messenger;
+    late HerdrClientService client;
+
+    setUp(() {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      client = HerdrClientService();
+    });
+
+    tearDown(() {
+      messenger.setMockMethodCallHandler(channel, null);
+    });
+
+    test('parses multiple picked files', () async {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'pickFiles');
+        return [
+          {'name': 'a.png', 'bytes': Uint8List.fromList(pngMagic)},
+          {'name': 'b.txt', 'bytes': Uint8List.fromList('hi'.codeUnits)},
+        ];
+      });
+      final res = await client.pickFiles();
+      expect(res.unreadable, 0);
+      expect(res.files.map((f) => f.name), ['a.png', 'b.txt']);
+      expect(res.files[1].bytes, Uint8List.fromList('hi'.codeUnits));
+    });
+
+    test('counts unreadable null entries alongside valid files', () async {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        return [
+          {'name': 'good.txt', 'bytes': Uint8List.fromList('ok'.codeUnits)},
+          null,
+          null,
+        ];
+      });
+      final res = await client.pickFiles();
+      expect(res.unreadable, 2);
+      expect(res.files.map((f) => f.name), ['good.txt']);
+    });
+
+    test('returns empty result when cancelled (null)', () async {
+      messenger.setMockMethodCallHandler(channel, (call) async => null);
+      final res = await client.pickFiles();
+      expect(res.files, isEmpty);
+      expect(res.unreadable, 0);
+    });
   });
 }

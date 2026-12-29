@@ -116,7 +116,7 @@ class HerdrApp : Application() {
                 "askBattery" -> askBattery()
                 "openNotificationSettings" -> openNotificationSettings()
                 "isIgnoringBatteryOptimizations" -> return@setMethodCallHandler result.success(isIgnoringBatteryOptimizations())
-                "pickFile" -> return@setMethodCallHandler pickFile(result)
+                "pickFiles" -> return@setMethodCallHandler pickFiles(result)
                 "scan" -> return@setMethodCallHandler scan(result)
                 // Material You's accent, from the wallpaper (Android 12+).
                 "sdk" -> return@setMethodCallHandler result.success(Build.VERSION.SDK_INT)
@@ -160,15 +160,20 @@ class HerdrApp : Application() {
 
     private var pick: MethodChannel.Result? = null
 
-    /** Opens the system's file picker; [MainActivity] reads what it picks and answers through [picked]. */
-    private fun pickFile(result: MethodChannel.Result) {
+    /** Opens the system's file picker for one or more files; [MainActivity] reads what it picks and answers through [picked]. */
+    private fun pickFiles(result: MethodChannel.Result) {
         val activity = activity ?: return result.error("pick", "the app isn't on screen", null)
-        picked { it.success(null) }
+        picked { it.success(emptyList<Any>()) }
         pick = result
         try {
             @Suppress("DEPRECATION")
             activity.startActivityForResult(
-                Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK_FILE)
+                Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("*/*")
+                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true),
+                PICK_FILE
+            )
         } catch (e: ActivityNotFoundException) {
             picked { it.error("pick", "no file picker on this phone", null) }
         }

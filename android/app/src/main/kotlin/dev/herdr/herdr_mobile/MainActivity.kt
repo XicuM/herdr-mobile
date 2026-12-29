@@ -71,26 +71,54 @@ class MainActivity : FlutterActivity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode != HerdrApp.PICK_FILE) return super.onActivityResult(requestCode, resultCode, data)
-        val uri = data?.data
-        if (resultCode != RESULT_OK || uri == null) app.picked { it.success(null) }
-        else read(uri) { file ->
-            app.picked { if (file == null) it.error("pick", "it could not be read", null) else it.success(file) }
+        if (resultCode != RESULT_OK || data == null) {
+            app.picked { it.success(emptyList<Any>()) }
+            return
+        }
+        val uris = mutableListOf<Uri>()
+        val clip = data.clipData
+        if (clip != null) {
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i)?.uri?.let { uris.add(it) }
+            }
+        } else {
+            data.data?.let { uris.add(it) }
+        }
+        if (uris.isEmpty()) {
+            app.picked { it.success(emptyList<Any>()) }
+            return
+        }
+        thread {
+            val files = uris.map { readUri(it) }
+            val allNull = files.all { it == null }
+            runOnUiThread {
+                app.picked {
+                    if (allNull) it.error("pick", "it could not be read", null)
+                    else it.success(files)
+                }
+            }
         }
     }
+
+    /**
+     * Reads [uri]'s name and bytes synchronously, returning null when it can't.
+     * Past 8 MB it reads one byte more, enough for Dart to refuse it.
+     */
+    private fun readUri(uri: Uri): Map<String, Any>? = try {
+        val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
+        contentResolver.openInputStream(uri)?.use {
+            mapOf("name" to (name ?: uri.lastPathSegment ?: "file"), "bytes" to it.readNBytesCompat(8 * 1024 * 1024 + 1))
+        }
+    } catch (e: Exception) { null }
 
     /**
      * Reads [uri]'s name and bytes for Dart, off the main thread since it may have to be downloaded, and
      * gives [done] null when it can't. Past 8 MB it reads one byte more, enough for Dart to refuse it.
      */
     private fun read(uri: Uri, done: (Map<String, Any>?) -> Unit) = thread {
-        val file = try {
-            val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-                if (it.moveToFirst()) it.getString(0) else null
-            }
-            contentResolver.openInputStream(uri)?.use {
-                mapOf("name" to (name ?: uri.lastPathSegment ?: "file"), "bytes" to it.readNBytesCompat(8 * 1024 * 1024 + 1))
-            }
-        } catch (e: Exception) { null }
+        val file = readUri(uri)
         runOnUiThread { done(file) }
     }
 
