@@ -160,7 +160,17 @@ class _AssistantPanelState extends State<AssistantPanel> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               ...m.isEmpty || _adding ? _address(context, canCancel: m.isNotEmpty) : _computer(context, m),
-              const SizedBox(height: 16),
+              const Divider(),
+              ListTile(
+                leading: const Icon(Icons.terminal),
+                title: const Text('Coder mode'),
+                subtitle: const Text('Every machine, space and terminal'),
+                onTap: () {
+                  client.setAssistant(false);
+                  widget.onDone?.call();
+                },
+              ),
+              const SizedBox(height: 8),
             ],
           );
         },

@@ -855,8 +855,12 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                             ),
                             onPressed: _openMachines,
                           )
-                        : null,
-                titleSpacing: searching || assistant ? 0 : 16,
+                        : IconButton(
+                            tooltip: 'Assistant mode',
+                            icon: const Icon(Icons.forum_outlined),
+                            onPressed: () => client.setAssistant(true),
+                          ),
+                titleSpacing: 0,
                 actions: [
                   SizedBox(
                     width: 56,

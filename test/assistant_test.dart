@@ -387,18 +387,36 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('Settings switches modes and leaves out what it has no use for', (tester) async {
+  testWidgets('Top left switches modes and Settings leaves out what it has no use for', (tester) async {
     final (client, _) = await phone();
     await show(tester, client);
     await tester.tap(find.byTooltip('Settings'));
     await settle(tester);
     expect(find.text('Chat list'), findsOneWidget);
     expect(find.text('Font size, zoom and volume keys'), findsOneWidget);
-    await tester.tap(find.text('Coder'));
+    expect(find.text('Mode'), findsNothing);
+    expect(find.text('Coder'), findsNothing);
+    await tester.pageBack();
+    await settle(tester);
+
+    await tester.tap(find.byTooltip('Computer: Connected'));
+    await settle(tester);
+    await tester.tap(find.text('Coder mode'));
     await settle(tester);
     expect(client.assistant, isFalse);
+    expect(find.byType(AssistantPanel), findsNothing);
+
+    await tester.tap(find.byTooltip('Settings'));
+    await settle(tester);
     expect(find.text('Agent list'), findsOneWidget);
     expect(find.text('Font size, zoom and volume keys'), findsOneWidget);
+    expect(find.text('Mode'), findsNothing);
+    await tester.pageBack();
+    await settle(tester);
+
+    await tester.tap(find.byTooltip('Assistant mode'));
+    await settle(tester);
+    expect(client.assistant, isTrue);
     await close(tester);
   });
 

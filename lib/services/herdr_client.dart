@@ -274,6 +274,7 @@ class HerdrClientService extends ChangeNotifier {
           }
         }
         discoverMachines();
+        refreshGit(only: machine);
         _startDiscoveryTimer();
         final pane = selectedPaneId;
         if (pane != null && _watching(machine)) _markSeen(machine, pane);
@@ -2415,11 +2416,12 @@ done''';
     final ask = folders.where((f) => !(c?.asking.contains(f) ?? true)).toList();
     if (c == null || ask.isEmpty || linkOf(m) == null) return;
     c.asking.addAll(ask);
+    var changed = false;
     try {
       final lines = (await _exec(m, ['sh', '-c', _gitScript, 'sh', ...ask])).out.split('\n');
       for (final (i, folder) in ask.indexed) {
         final f = i < lines.length ? lines[i].split('\t') : const <String>[];
-        c.git[folder] = f.length < 3 || f[0].isEmpty
+        final next = f.length < 3 || f[0].isEmpty
             ? null
             : (
                 top: f[0],
@@ -2431,22 +2433,30 @@ done''';
                 behind: int.tryParse(f.elementAtOrNull(5) ?? '') ?? 0,
                 linked: f[1] != '${f[0]}/.git',
               );
+        if (!c.git.containsKey(folder) || c.git[folder] != next) {
+          c.git[folder] = next;
+          changed = true;
+        }
       }
     } catch (e) {
       // Asked again with the next refresh.
       debugPrint('git on $m failed: $e');
       for (final f in ask) {
-        c.git.putIfAbsent(f, () => null);
+        if (!c.git.containsKey(f)) {
+          c.git[f] = null;
+          changed = true;
+        }
       }
     } finally {
       c.asking.removeAll(ask);
     }
-    _rebuild(m);
+    if (changed) _rebuild(m);
   }
 
-  /// Asks git again about every connected machine's spaces: branches move and commits come outside the app.
-  void refreshGit() {
-    for (final m in _machines) {
+  /// Asks git again about every connected machine's spaces (or just [only]): branches move and commits
+  /// come outside the app.
+  void refreshGit({String? only}) {
+    for (final m in only == null ? _machines : [only]) {
       final spaces = _conns[m]?.raw?.workspaces;
       if (spaces != null && isConnected(m)) _fetchGit(m, {for (final w in spaces) w.folder});
     }
@@ -3111,6 +3121,10 @@ fi
         }
         refreshGit();
         refreshAgyTitles();
+      } else {
+        // Active machine refreshes every 10 s on the timer that's already awake for discovery;
+        // never runs while the app is out of sight.
+        refreshGit(only: machine);
       }
     });
   }

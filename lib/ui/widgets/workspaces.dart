@@ -438,7 +438,7 @@ class _WorkspacesDrawerState extends State<WorkspacesDrawer> {
                     padding: const EdgeInsets.fromLTRB(28, 20, 20, 6),
                     child: Row(
                       children: [
-                        Expanded(child: Text('Machines', style: theme.textTheme.titleLarge)),
+                        Expanded(child: Text('Spaces', style: theme.textTheme.titleLarge)),
                         if (canReorderMachines(widget.client))
                           IconButton(
                             tooltip: 'Reorder machines',

@@ -91,30 +91,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
     List<Widget> page() => switch (_page) {
       null => [
-            // First, and nowhere else: Settings is in the same place in both.
-            const ListTile(
-              leading: Icon(Icons.switch_account_outlined),
-              title: Text('Mode'),
-              subtitle: Text('Assistant: only your chats, on one computer. Coder: every machine, space and terminal.'),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: SegmentedButton<bool>(
-                segments: const [
-                  ButtonSegment(value: true, label: Text('Assistant'), icon: Icon(Icons.forum_outlined)),
-                  ButtonSegment(value: false, label: Text('Coder'), icon: Icon(Icons.terminal)),
-                ],
-                selected: {client.assistant},
-                onSelectionChanged: (s) {
-                  client.setAssistant(s.first);
-                  // The first time there's something to set up, on the home screen.
-                  if (s.first && client.assistantSetup(client.assistantMachine) == null) {
-                    widget.onClose != null ? widget.onClose!() : Navigator.maybePop(context);
-                  }
-                },
-              ),
-            ),
-            const Divider(),
             for (final p in _Page.values)
               ListTile(
                 leading: Icon(p.icon),
