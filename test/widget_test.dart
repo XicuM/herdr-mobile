@@ -10,6 +10,7 @@ import 'package:herdr_mobile/models/session.dart';
 import 'package:herdr_mobile/models/agent_status.dart';
 import 'package:herdr_mobile/models/transcript.dart';
 import 'package:herdr_mobile/services/attached_image.dart';
+import 'package:herdr_mobile/services/harness_models.dart';
 import 'package:herdr_mobile/services/hc.dart';
 import 'package:herdr_mobile/services/herdr_client.dart';
 import 'package:herdr_mobile/ui/screens/agents_home_screen.dart';
@@ -3897,6 +3898,23 @@ void main() {
       expect(Delivery.isBinaryName('slides.ppt'), isTrue);
     });
   });
+
+  test('activeModelFor keeps picked Orchestrator variant while screen reports Orchestrator', () async {
+    final client = _NoopSendClient();
+    const choice = ModelChoice(id: 'gemini-pro-orchestrator-neon', label: 'Orchestrator (Neon)');
+    expect(
+      await client.switchModel('m1', 't1', 'antigravity', choice, transcriptModel: 'Gemini Neon (Medium)'),
+      isNull,
+    );
+    expect(client.activeModelFor('m1', 't1', 'antigravity', 'Gemini Neon (Medium)'), 'Orchestrator (Neon)');
+    expect(client.activeModelFor('m1', 't1', 'antigravity', 'Orchestrator'), 'Orchestrator (Neon)');
+    expect(client.activeModelFor('m1', 't1', 'antigravity', 'Claude Opus 5.6 (High)'), 'Claude Opus 5.6 (High)');
+  });
+}
+
+class _NoopSendClient extends HerdrClientService {
+  @override
+  Future<String?> sendChat(String m, String paneId, String text) async => null;
 }
 
 class _FakeHcLink extends HcLink {

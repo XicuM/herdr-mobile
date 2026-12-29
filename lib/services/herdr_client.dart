@@ -1477,7 +1477,9 @@ mkdir -p "$d" && cd "$d" && pwd''',
     final known = cachedModels(m, paneId, harness) ?? const <ModelChoice>[];
     final picked = _pickedModels[key];
     if (picked != null) {
-      if (transcriptModel == picked.baseline) {
+      final matchesShorthand =
+          transcriptModel == 'Orchestrator' && picked.label.startsWith('Orchestrator (');
+      if (transcriptModel == picked.baseline || matchesShorthand) {
         return HarnessModels.formatModelName(picked.label, known: known);
       }
       if (transcriptModel != null) {

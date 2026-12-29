@@ -1397,6 +1397,69 @@ void main() {
     feed.dispose();
   });
 
+  test('ChatFeed prefers live screen model for Antigravity, transcript model for Claude', () async {
+    ({String? model, String? effort})? agyScreen;
+    final agyLine = jsonEncode({
+      'step_index': 1,
+      'type': 'PLANNER_RESPONSE',
+      'model': 'gemini-4-neon-medium',
+      'response': 'hi',
+    });
+    final agyFeed = ChatFeed(
+      pid: () => 42,
+      format: TranscriptFormat.antigravity,
+      screenModel: () async => agyScreen,
+      exec: (_) async => (code: 0, out: 'chat s1 1 1 sum1 reset\n$agyLine\n', err: '', truncated: false),
+    );
+    addTearDown(agyFeed.dispose);
+    agyFeed.start();
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    // Falls back to transcript model before screen returns one.
+    expect(agyFeed.model, 'gemini-4-neon-medium');
+
+    // Screen reports Orchestrator -> overrides transcript model.
+    agyScreen = (model: 'Orchestrator', effort: null);
+    await agyFeed.poll();
+    await Future<void>.delayed(Duration.zero);
+    expect(agyFeed.model, 'Orchestrator');
+
+    // Screen returns null (e.g. modal open) -> keeps last screen model.
+    agyScreen = null;
+    await agyFeed.poll();
+    await Future<void>.delayed(Duration.zero);
+    expect(agyFeed.model, 'Orchestrator');
+
+    // Screen switches to another model -> updates immediately.
+    agyScreen = (model: 'Gemini Helium (High)', effort: null);
+    await agyFeed.poll();
+    await Future<void>.delayed(Duration.zero);
+    expect(agyFeed.model, 'Gemini Helium (High)');
+
+    // Claude still prefers the transcript model once reported.
+    var claudeScreenReads = 0;
+    final claudeLine = jsonEncode({
+      'type': 'assistant',
+      'uuid': 'a1',
+      'message': {'role': 'assistant', 'model': 'claude-opus-5-6', 'content': []},
+    });
+    final claudeFeed = ChatFeed(
+      pid: () => 42,
+      format: TranscriptFormat.claude,
+      screenModel: () async {
+        claudeScreenReads++;
+        return (model: 'Sonnet 5.6', effort: null);
+      },
+      exec: (_) async => (code: 0, out: 'chat s1 1 1 sum1 reset\n$claudeLine\n', err: '', truncated: false),
+    );
+    addTearDown(claudeFeed.dispose);
+    claudeFeed.start();
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    expect(claudeFeed.model, 'claude-opus-5-6');
+    expect(claudeScreenReads, 0);
+  });
+
   group('Task checklist parsing', () {
     test('parseTaskList parses Antigravity update_steps with all 5 statuses', () {
       final cmd = ChatCommand('c1', null, 'update_steps', {

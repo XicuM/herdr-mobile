@@ -121,9 +121,15 @@ class ChatFeed extends ChangeNotifier {
   /// The most recent structured task checklist in the loaded transcript, if any.
   TaskList? latestTaskList;
 
+  /// Whether the agent's terminal screen carries a live model indicator that overrides the transcript
+  /// (Antigravity's transcript logs the underlying planner/executor model rather than Orchestrator, and
+  /// doesn't log `/model` switches until the next turn).
+  bool get _screenIsLive => format == TranscriptFormat.antigravity;
+
   /// The latest active model reported in the loaded transcript lines; while they report none, as in a new
-  /// conversation, the one on the agent's screen, or the one before `/clear`.
-  String? get model => _said ?? _onScreen;
+  /// conversation, the one on the agent's screen, or the one before `/clear`. When [_screenIsLive], the
+  /// screen wins over the transcript.
+  String? get model => _screenIsLive ? (_onScreen ?? _said) : (_said ?? _onScreen);
   String? _said, _onScreen;
 
   /// The reasoning effort in use, by the transcript, else by the agent's screen; null when neither names it.
@@ -134,23 +140,29 @@ class ChatFeed extends ChangeNotifier {
 
   void _setSaid(String? now) {
     if (now == null && _said != null) {
-      _onScreen = _said;
+      if (!_screenIsLive || _onScreen == null) _onScreen = _said;
       _screenReads = 0;
     }
     _said = now;
   }
 
   /// A new conversation's is asked for each time, since `/model` changes it there with nothing written; one
-  /// with messages only a few times, until its first reply names it.
+  /// with messages only a few times, until its first reply names it. When [_screenIsLive], it is read on
+  /// every poll so Orchestrator and `/model` switches stay current.
   Future<void> _readScreen() async {
     final read = screenModel;
-    if (read == null || !running || _readingScreen || _said != null) return;
-    if (state != ChatState.empty && (state != ChatState.ready || _onScreen != null || _screenReads >= 5)) return;
+    if (read == null || !running || _readingScreen) return;
+    if (_screenIsLive) {
+      if (state != ChatState.empty && state != ChatState.ready) return;
+    } else {
+      if (_said != null) return;
+      if (state != ChatState.empty && (state != ChatState.ready || _onScreen != null || _screenReads >= 5)) return;
+    }
     _readingScreen = true;
     _screenReads++;
     try {
       final now = await read();
-      if (_disposed || _said != null || now?.model == null) return;
+      if (_disposed || (!_screenIsLive && _said != null) || now?.model == null) return;
       if (now!.model == _onScreen && now.effort == _effortOnScreen) return;
       _onScreen = now.model;
       _effortOnScreen = now.effort;

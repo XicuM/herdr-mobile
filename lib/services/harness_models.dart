@@ -471,8 +471,6 @@ printf '%s\n' "$now"
         }
         return null;
       case 'antigravity':
-        final m = rows.reversed.map(_agyFoot.firstMatch).nonNulls.firstOrNull;
-        if (m != null) return '${m.group(1)} (${effortLabel(m.group(2)!)})';
         final top = rows.lastIndexWhere(_agyBanner.hasMatch);
         String? bannerModel;
         if (top >= 0) {
@@ -483,9 +481,13 @@ printf '%s\n' "$now"
             }
           }
         }
-        final orch = rows.reversed.map(_agyOrchFoot.firstMatch).nonNulls.firstOrNull;
-        if (orch != null) {
-          return (bannerModel != null && bannerModel.startsWith('Orchestrator')) ? bannerModel : orch.group(1);
+        for (final row in rows.reversed) {
+          if (_agyFoot.firstMatch(row) case final m?) {
+            return '${m.group(1)} (${effortLabel(m.group(2)!)})';
+          }
+          if (_agyOrchFoot.firstMatch(row) case final orch?) {
+            return (bannerModel != null && bannerModel.startsWith('Orchestrator')) ? bannerModel : orch.group(1);
+          }
         }
         return bannerModel;
       default:

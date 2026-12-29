@@ -466,5 +466,12 @@ void main() {
       ),
       'Gemini Neon (Medium)',
     );
+    expect(
+      HarnessModels.modelOnScreen(
+        'agy',
+        'some earlier output · Gemini Neon · medium\nesc to cancel                    auto · Orchestrator\n',
+      ),
+      'Orchestrator',
+    );
   });
 }
