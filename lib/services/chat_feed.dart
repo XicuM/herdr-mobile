@@ -621,13 +621,26 @@ case "$match" in
 esac
 [ -n "$d" ] && [ -n "$id" ] || { echo "none session"; exit 0; }
 f="$d/brain/$id/.system_generated/logs/transcript.jsonl"
+full="$d/brain/$id/.system_generated/logs/transcript_full.jsonl"
 [ -f "$f" ] || { echo "none transcript"; exit 0; }
 sumof() { sed -n "$1{p;q;}" "$f" | cksum | tr ' ' '-'; }
 total=$(wc -l <"$f" | tr -d ' ')
 [ "$total" -gt 0 ] || { echo "none transcript"; exit 0; }
 ''' +
       _pageScript +
-      r'''sed -n "$first,${last}p;${last}q" "$f"
+      r'''if [ -f "$full" ]; then
+  awk -v first="$first" -v last="$last" -v full="$full" '
+    NR < first { next }
+    NR > last { exit }
+    /"truncated_fields"[ \t]*:[ \t]*\[[ \t]*"/ && /"type"[ \t]*:[ \t]*"(PLANNER_RESPONSE|USER_INPUT|CHECKPOINT|ERROR_MESSAGE|SYSTEM_MESSAGE)"/ {
+      while (fn < NR && (getline fl < full) > 0) fn++
+      if (fn == NR && fl != "") { print fl; next }
+    }
+    { print }
+  ' "$f"
+else
+  sed -n "$first,${last}p;${last}q" "$f"
+fi
 ''';
 
   /// Same protocol as [script], for OpenAI Codex CLI.

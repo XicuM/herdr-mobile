@@ -457,6 +457,95 @@ void main() {
       missing.dispose();
     });
 
+    test('pulls truncated Antigravity messages from transcript_full.jsonl while keeping tool outputs compact', () async {
+      final lockDir = Directory('${dir.path}/.gemini/antigravity-cli/presence')..createSync(recursive: true);
+      final brainDir = Directory('${dir.path}/.gemini/antigravity-cli/brain/conv-full/.system_generated/logs')
+        ..createSync(recursive: true);
+      final lockFile = File('${lockDir.path}/conv-full.lock')..createSync();
+      final lock = lockFile.openSync(mode: FileMode.write);
+      addTearDown(() => lock.closeSync());
+
+      const fullAnswer = 'Section 2: details\n\nMiddle paragraph kept intact!\n\nSection 6: end';
+      const fullPrompt = 'First part of prompt\nMiddle prompt text\nLast part of prompt';
+      final compactLines = [
+        jsonEncode({
+          'step_index': 0,
+          'type': 'USER_INPUT',
+          'status': 'DONE',
+          'content': '<USER_REQUEST>\nFirst part\n<truncated 18 bytes>\nLast part of prompt\n</USER_REQUEST>',
+          'truncated_fields': ['content'],
+        }),
+        jsonEncode({
+          'step_index': 1,
+          'type': 'PLANNER_RESPONSE',
+          'status': 'DONE',
+          'tool_calls': [
+            {'name': 'run_command', 'args': {'CommandLine': 'echo hi'}},
+          ],
+        }),
+        jsonEncode({
+          'step_index': 2,
+          'type': 'GENERIC',
+          'status': 'DONE',
+          'content': 'header\n<truncated 50000 bytes>\nfooter',
+          'truncated_fields': ['content'],
+        }),
+        jsonEncode({
+          'step_index': 3,
+          'type': 'PLANNER_RESPONSE',
+          'status': 'DONE',
+          'content': 'Section 2: details\n<truncated 3350 bytes>\nSection 6: end',
+          'truncated_fields': ['content'],
+        }),
+      ];
+      final fullLines = [
+        jsonEncode({
+          'step_index': 0,
+          'type': 'USER_INPUT',
+          'status': 'DONE',
+          'content': '<USER_REQUEST>\n$fullPrompt\n</USER_REQUEST>',
+        }),
+        compactLines[1],
+        jsonEncode({
+          'step_index': 2,
+          'type': 'GENERIC',
+          'status': 'DONE',
+          'content': 'VERY HUGE FULL TOOL OUTPUT',
+        }),
+        jsonEncode({
+          'step_index': 3,
+          'type': 'PLANNER_RESPONSE',
+          'status': 'DONE',
+          'content': fullAnswer,
+        }),
+      ];
+
+      final agyLog = File('${brainDir.path}/transcript.jsonl')
+        ..writeAsStringSync('${compactLines.join('\n')}\n');
+      File('${brainDir.path}/transcript_full.jsonl').writeAsStringSync('${fullLines.join('\n')}\n');
+
+      final feed = ChatFeed(pid: () => p, exec: run, format: TranscriptFormat.antigravity);
+      await feed.poll();
+      expect(feed.state, ChatState.ready);
+      final msgs = feed.items.whereType<ChatMessage>().toList();
+      expect(msgs.map((m) => m.text), [fullPrompt, fullAnswer]);
+      final cmd = feed.items.whereType<ChatCommand>().single;
+      expect(cmd.output, contains('<truncated 50000 bytes>'));
+
+      // Appending a new line keeps incremental pagination working.
+      final followUp = jsonEncode({
+        'step_index': 4,
+        'type': 'PLANNER_RESPONSE',
+        'status': 'DONE',
+        'content': 'Follow up',
+      });
+      agyLog.writeAsStringSync('$followUp\n', mode: FileMode.append);
+      File('${brainDir.path}/transcript_full.jsonl').writeAsStringSync('$followUp\n', mode: FileMode.append);
+      await feed.poll();
+      expect(feed.items.whereType<ChatMessage>().map((m) => m.text), [fullPrompt, fullAnswer, 'Follow up']);
+      feed.dispose();
+    });
+
     test('none transcript calls save(null) to clear the cached chat', () async {
       session('s-1');
       log.writeAsStringSync('${user('u1', null, 'hi')}\n');
