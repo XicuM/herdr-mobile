@@ -1630,19 +1630,22 @@ void main() {
       await close(tester);
     });
 
-    testWidgets('The box is one row, with the terminal and the model under it', (tester) async {
+    testWidgets('The box holds the text and, in a row under it, everything else', (tester) async {
       await open(tester);
       final field = tester.getRect(find.byType(TextField));
-      final attach = tester.getRect(find.byTooltip('Attach file'));
-      final send = tester.getRect(find.byTooltip('Send'));
-      expect(field.height, lessThanOrEqualTo(48));
-      for (final beside in ['Attach file', 'Send']) {
-        expect(tester.getCenter(find.byTooltip(beside)).dy, closeTo(field.center.dy, 1), reason: beside);
-      }
-      expect(attach.left, greaterThanOrEqualTo(field.right));
-      expect(send.left - attach.right, greaterThanOrEqualTo(8));
-      for (final under in ['Show terminal', 'Model']) {
-        expect(tester.getRect(find.byTooltip(under)).top, greaterThanOrEqualTo(field.bottom), reason: under);
+      final box = tester.getRect(find
+          .ancestor(
+              of: find.byType(TextField),
+              matching: find.byWidgetPredicate((w) => w is Material && w.borderRadius == BorderRadius.circular(24)))
+          .first);
+      final row = [
+        for (final b in ['Show terminal', 'Model', 'Attach file', 'Send']) tester.getRect(find.byTooltip(b)),
+      ];
+      for (final (i, r) in row.indexed) {
+        expect(r.top, greaterThanOrEqualTo(field.bottom), reason: '$i');
+        expect(r.center.dy, closeTo(row.first.center.dy, 1), reason: '$i');
+        expect(box.contains(r.topLeft) && box.contains(r.bottomRight), isTrue, reason: '$i');
+        if (i > 0) expect(r.left, greaterThanOrEqualTo(row[i - 1].right), reason: '$i');
       }
       await close(tester);
     });
@@ -1677,11 +1680,10 @@ void main() {
         ..selectPane('p1')
         ..chatSend = ((text) async => sent.add(text))
         ..chatExec = (argv) async {
-          if (argv.isNotEmpty && argv.first == 'agy') {
+          if (argv.any((a) => a.contains('agy models'))) {
             return (
               code: 0,
-              out:
-                  '\r⠋ Fetching...\rgemini-4-neon-medium          Gemini Neon (Medium)\ngemini-4-carbon-high          Gemini Carbon (High)\n',
+              out: 'Fetching available models...\ngemini-4-neon-medium\tGemini Neon (Medium)\ngemini-4-carbon-high\tGemini Carbon (High)\n',
               err: '',
               truncated: false,
             );
