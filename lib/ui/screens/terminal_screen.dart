@@ -3471,7 +3471,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                               ),
                               IconButton(
                                 visualDensity: VisualDensity.compact,
-                                iconSize: 20,
+                                iconSize: 24,
                                 tooltip: 'Attach file',
                                 icon: const Icon(Icons.attach_file),
                                 onPressed: _picking ? null : _attachFile,
