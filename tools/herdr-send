@@ -77,4 +77,10 @@ else
   fi
 fi
 
-exec hc label "$term" "herdr-mobile.deliver.$id=$payload"
+hc_bin="$(command -v hc 2>/dev/null || true)"
+if [ -z "$hc_bin" ] && [ -x "$HOME/.local/bin/hc" ]; then
+  hc_bin="$HOME/.local/bin/hc"
+fi
+[ -n "$hc_bin" ] || { echo "herdr-send: hc not found" >&2; exit 127; }
+
+exec "$hc_bin" label "$term" "herdr-mobile.deliver.$id=$payload"

@@ -54,33 +54,45 @@ void main() {
     }
 
     File at(String dir) => File('${home.path}/$dir/herdr-mobile/SKILL.md');
+    File bin() => File('${home.path}/.local/bin/herdr-send');
 
     test('installs it whole for the agents there, and removes it', () {
       Directory('${home.path}/.claude').createSync();
       expect(run('check'), 'off');
       expect(at('.agents/skills').existsSync(), isFalse, reason: 'checking installs nothing');
+      expect(bin().existsSync(), isFalse);
       expect(run('on'), 'on');
       expect(at('.agents/skills').readAsStringSync(), FileSkill.text);
       expect(at('.claude/skills').readAsStringSync(), FileSkill.text);
       expect(Directory('${home.path}/.gemini').existsSync(), isFalse);
+      expect(bin().existsSync(), isTrue);
+      expect(bin().readAsStringSync(), FileSkill.sendScript);
+      expect(bin().statSync().mode & 0x49, isNonZero, reason: 'herdr-send must be executable');
       expect(run('check'), 'on');
       expect(run('off'), 'off');
       expect(at('.claude/skills').parent.existsSync(), isFalse);
       expect(at('.claude/skills').parent.parent.existsSync(), isTrue);
+      expect(bin().existsSync(), isFalse);
     });
 
     test('a check updates an older copy, keeps a newer one, and adds an agent installed since', () {
       run('on');
       final file = at('.agents/skills');
       file.writeAsStringSync('<!-- herdr-mobile skill v0 -->\nold');
+      bin().deleteSync();
       Directory('${home.path}/.gemini').createSync();
       expect(run('check'), 'on');
       expect(file.readAsStringSync(), FileSkill.text);
       expect(at('.gemini/config/skills').existsSync(), isTrue);
+      expect(bin().existsSync(), isTrue);
+      expect(bin().readAsStringSync(), FileSkill.sendScript);
       const newer = '<!-- herdr-mobile skill v999 -->\nnew';
       file.writeAsStringSync(newer);
+      const newerBin = '#!/bin/sh\n# herdr-mobile skill v999\nnew';
+      bin().writeAsStringSync(newerBin);
       run('check');
       expect(file.readAsStringSync(), newer);
+      expect(bin().readAsStringSync(), newerBin);
     });
 
     test("someone else's skill of that name is left alone", () {
@@ -89,6 +101,21 @@ void main() {
       expect(run('on'), 'off');
       expect(run('off'), 'off');
       expect(file.readAsStringSync(), 'mine');
+    });
+
+    test("someone else's herdr-send is left alone", () {
+      bin()
+        ..createSync(recursive: true)
+        ..writeAsStringSync('mine');
+      expect(run('on'), 'on');
+      expect(run('check'), 'on');
+      expect(run('off'), 'off');
+      expect(bin().readAsStringSync(), 'mine');
+    });
+
+    test('embedded herdr-send matches tools/herdr-send', () {
+      final stripped = FileSkill.sendScript.replaceFirst('# herdr-mobile skill v${FileSkill.version}\n', '');
+      expect(stripped, File('tools/herdr-send').readAsStringSync());
     });
 
     test('says when it cannot write', () {
