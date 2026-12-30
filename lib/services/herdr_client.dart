@@ -40,6 +40,9 @@ enum SwipeAction {
 /// [send] sends the message (Shift+Enter inserts a new line).
 enum EnterBehavior { newline, send }
 
+/// What the inbox's sections are: how urgent its agents are, or the space they're in.
+enum InboxGroup { priority, space }
+
 /// Where assistant mode's chats are on a machine: their space, the folder it's in (to make it again once its
 /// last chat has gone) and the agent a new one runs (its key in [HerdrClientService.agentsOn]).
 typedef AssistantSetup = ({String space, String folder, String agent});
@@ -152,6 +155,8 @@ class HerdrClientService extends ChangeNotifier {
 
   /// Panes that never raise an alert, as `machine/pane_id`.
   Set<String> _muted = {};
+
+  InboxGroup _inboxGroup = InboxGroup.priority;
 
   /// Whether agents with a chat open in it, rather than in their terminal.
   bool _chatByDefault = true;
@@ -1049,6 +1054,15 @@ mkdir -p "$d" && cd "$d" && pwd''',
     notifyListeners();
   }
 
+  /// How the inbox is grouped; assistant mode has only one space, so there it's always by priority.
+  InboxGroup get inboxGroup => _assistant ? InboxGroup.priority : _inboxGroup;
+
+  void setInboxGroup(InboxGroup group) {
+    _inboxGroup = group;
+    SharedPreferences.getInstance().then((p) => p.setString('inbox_group', group.name));
+    notifyListeners();
+  }
+
   bool get chatByDefault => _chatByDefault || _assistant;
 
   /// Every agent follows the new default, those switched by hand included.
@@ -1933,6 +1947,7 @@ mkdir -p "$d" && cd "$d" && pwd''',
     _enterBehavior = EnterBehavior.values.asNameMap()[p.getString('enter_behavior')] ?? EnterBehavior.newline;
     _muted = (p.getStringList('muted_panes') ?? []).toSet();
     _aloud = (p.getStringList('read_aloud_panes') ?? []).toSet();
+    _inboxGroup = InboxGroup.values.asNameMap()[p.getString('inbox_group')] ?? InboxGroup.priority;
     _chatByDefault = p.getBool('chat_by_default') ?? true;
     _chatOptions = ChatOptions(
       thinking: p.getBool('chat_thinking') ?? true,
@@ -3436,7 +3451,9 @@ fi
   /// `parent`, on its machine), a level deeper each, unless they're pinned. Pinned ones come first, then by
   /// [sections] (no status counts as idle), then most recently changed first. An agent's [section] is its
   /// own status or a helper's more urgent one, where a helper's done is its own news (idle for its parent),
-  /// and its helpers are in it too; pinned ones are in `pinned`.
+  /// and its helpers are in it too; pinned ones are in `pinned`. Grouped by space ([inboxGroup]), a section is
+  /// a space instead (`space:<machine>/<id>`), in the machines' and their spaces' own order so they stay put,
+  /// its agents in the order above.
   List<({(String, SessionSnapshot, AgentModel, PaneModel?) row, int depth, String section})> agentTree() {
     final rows = <(String, SessionSnapshot, AgentModel, PaneModel?)>[];
     for (final m in _machines) {
@@ -3477,7 +3494,29 @@ fi
     int recent((String, SessionSnapshot, AgentModel, PaneModel?) x, (String, SessionSnapshot, AgentModel, PaneModel?) y) =>
         switch (at(y).compareTo(at(x))) { 0 => (y.$3.stateChangeSeq ?? 0) - (x.$3.stateChangeSeq ?? 0), final c => c };
     int order((String, SessionSnapshot, AgentModel, PaneModel?) r) => r.$3.pinned ? -1 : urgency(r);
-    tops.sort((x, y) => order(x) != order(y) ? order(x) - order(y) : recent(x, y));
+    final bySpace = inboxGroup == InboxGroup.space;
+    // Each space's place; an agent in none goes after its machine's.
+    final places = <String, int>{};
+    if (bySpace) {
+      for (final m in _machines) {
+        for (final ws in snapshotOf(m)?.workspaces ?? const <WorkspaceModel>[]) {
+          places['$m/${ws.id}'] = places.length;
+        }
+        places['$m/'] = places.length;
+      }
+    }
+    String spaceOf((String, SessionSnapshot, AgentModel, PaneModel?) r) {
+      final key = '${r.$1}/${r.$4?.workspaceId ?? ''}';
+      return places.containsKey(key) ? key : '${r.$1}/';
+    }
+
+    int place((String, SessionSnapshot, AgentModel, PaneModel?) r) =>
+        !bySpace || r.$3.pinned ? -1 : places[spaceOf(r)]!;
+    tops.sort((x, y) => place(x) != place(y)
+        ? place(x) - place(y)
+        : order(x) != order(y)
+            ? order(x) - order(y)
+            : recent(x, y));
     final out = <({(String, SessionSnapshot, AgentModel, PaneModel?) row, int depth, String section})>[];
     void add((String, SessionSnapshot, AgentModel, PaneModel?) r, int depth, String section) {
       out.add((row: r, depth: depth, section: section));
@@ -3492,7 +3531,14 @@ fi
     }
 
     for (final r in tops) {
-      add(r, 0, r.$3.pinned ? 'pinned' : sections[urgency(r)]);
+      add(
+          r,
+          0,
+          r.$3.pinned
+              ? 'pinned'
+              : bySpace
+                  ? 'space:${spaceOf(r)}'
+                  : sections[urgency(r)]);
     }
     return out;
   }

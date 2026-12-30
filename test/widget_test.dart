@@ -4092,6 +4092,55 @@ void main() {
       expect(client.createdWorkspaceOn, 'm1');
     });
 
+    testWidgets('Inbox groups by space: spaces in their order, rows with status and tab in place of the space',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = HerdrClientService()
+        ..setMachines(['m1'], [])
+        ..switchMachine('m1')
+        ..setSnapshotForTesting(SessionSnapshot.fromJson({
+          'workspaces': [
+            {'workspace_id': 'w1', 'number': 1, 'label': 'backend', 'active_tab_id': 't1'},
+            {'workspace_id': 'w2', 'number': 2, 'label': 'frontend', 'active_tab_id': 't3'},
+          ],
+          'tabs': [
+            {'tab_id': 't1', 'workspace_id': 'w1', 'number': 1, 'label': 'api'},
+            {'tab_id': 't2', 'workspace_id': 'w1', 'number': 2, 'label': ''},
+            {'tab_id': 't3', 'workspace_id': 'w2', 'number': 1, 'label': 'ui'},
+          ],
+          'panes': [
+            {'pane_id': 'p1', 'workspace_id': 'w1', 'tab_id': 't1', 'agent_status': 'idle'},
+            {'pane_id': 'p2', 'workspace_id': 'w1', 'tab_id': 't2', 'agent_status': 'working'},
+            {'pane_id': 'p3', 'workspace_id': 'w2', 'tab_id': 't3', 'agent_status': 'blocked'},
+          ],
+          'agents': [
+            {'name': 'claude', 'pane_id': 'p1', 'status': 'idle'},
+            {'name': 'codex', 'pane_id': 'p2', 'status': 'working'},
+            {'name': 'claude', 'pane_id': 'p3', 'status': 'blocked'},
+          ],
+        }))
+        ..setConnectedForTesting('m1', true);
+      List<(String, String)> tree() => [for (final n in client.agentTree()) (n.row.$3.paneId, n.section)];
+      expect(tree(), [('p3', 'blocked'), ('p2', 'working'), ('p1', 'idle')]);
+
+      await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: client)));
+      await tester.pump();
+      expect(find.text('backend'), findsNWidgets(2)); // on each row
+
+      await tester.tap(find.text('Space'));
+      await tester.pump();
+      expect(tree(), [('p2', 'space:m1/w1'), ('p1', 'space:m1/w1'), ('p3', 'space:m1/w2')]);
+      expect(find.text('backend'), findsOneWidget); // its title only
+      expect(find.text('Working'), findsOneWidget);
+      expect(find.text('Idle · api'), findsOneWidget);
+      expect(find.text('Needs you · ui'), findsOneWidget);
+      expect((await SharedPreferences.getInstance()).getString('inbox_group'), 'space');
+
+      await tester.tap(find.text('Priority'));
+      await tester.pump();
+      expect(tree().first, ('p3', 'blocked'));
+    });
+
     testWidgets('Single connected machine hides header in Spaces tab; multiple machines show headers',
         (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
@@ -4148,7 +4197,7 @@ void main() {
       expect(find.text('New tab'), findsOneWidget);
     });
 
-    testWidgets('Multi-tab workspace in Chat mode hides strip, shows tab count, and switches pane from sheet',
+    testWidgets('Multi-tab workspace in Chat mode keeps its tab strip, and switches pane from it or the sheet',
         (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
       final client = HerdrClientService()
@@ -4174,8 +4223,14 @@ void main() {
       await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
       await tester.pump();
 
-      expect(find.byTooltip('New tab'), findsNothing);
-      expect(find.text('2 tabs'), findsOneWidget);
+      expect(find.byType(ChatView), findsOneWidget);
+      expect(find.byTooltip('New tab'), findsOneWidget);
+      await tester.tap(find.text('shell-tab'));
+      await tester.pump();
+      expect(client.selectedPaneId, 'w1:p2');
+      await tester.tap(find.text('agent-tab'));
+      await tester.pump();
+      expect(client.selectedPaneId, 'w1:p1');
       await tester.tap(find.byTooltip('Workspace & tabs'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));

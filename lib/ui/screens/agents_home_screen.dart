@@ -12,8 +12,8 @@ import '../widgets/workspaces.dart';
 import 'settings_screen.dart';
 import 'terminal_screen.dart';
 
-/// The home screen, like a chat list: every agent on every connected machine, most urgent first and
-/// within that most recently changed first. Each row shows, as its terminal's top bar does, the summary
+/// The home screen, like a chat list: every agent on every connected machine, grouped by how urgent it is or by
+/// its space ([InboxGroup], the switch on top), and within that most recently changed first. Each row shows, as its terminal's top bar does, the summary
 /// the agent's terminal title gives, and under it its workspace, tab and status.
 /// Tap one for its terminal; swipe either way to reveal the action Settings gives that side (by default
 /// right marks it read or unread, left closes it). Long-press one, or tap its avatar, to select it, as in
@@ -1169,18 +1169,23 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                                   }
                                   return false;
                                 },
-                                // Herdr's sections: each status a title in its colour with its count, no lines.
+                                // Herdr's sections: each status a title in its colour with its count, no lines; or
+                                // each space, under its name and git.
                                 child: ListView(
                                   // Clear of the bottom-right button, over its foot.
                                   padding: const EdgeInsets.only(bottom: 88),
                                   children: [
                                     if (client.fileSkillOffer case final m? when !selecting && (!assistant || m == home))
                                       _fileSkillCard(context, m),
+                                    if (!assistant) _groupSwitch(context),
                                     for (final (j, i) in visible.indexed) ...[
                                       if (j == 0 || tree[visible[j - 1]].section != tree[i].section)
-                                        _sectionTitle(context, _section(tree[i].section),
-                                            tree.where((x) => x.section == tree[i].section).length),
-                                      _tile(context, tree[i].row, showMachine, depth: tree[i].depth),
+                                        if (tree.where((x) => x.section == tree[i].section).length case final count)
+                                          tree[i].section.startsWith('space:')
+                                              ? _spaceTitle(context, tree[i].row, showMachine, count)
+                                              : _sectionTitle(context, _section(tree[i].section), count),
+                                      _tile(context, tree[i].row, showMachine,
+                                          depth: tree[i].depth, underSpace: tree[i].section.startsWith('space:')),
                                       if (assistant) ...[] else if (tree.skip(i + 1).takeWhile((x) => x.depth > tree[i].depth).toList()
                                           case final helpers when helpers.isNotEmpty)
                                         _foldRow(context, '${tree[i].row.$1}/${tree[i].row.$3.paneId}', helpers,
@@ -1422,8 +1427,10 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
 
   /// An agent's row; a sub-agent's ([depth] > 0) is a dense one under its agent's, indented a step each
   /// level, with only its summary (its place is its agent's) and its status mark on its one line.
+  /// [underSpace], its section's title already says where it is, so its second line says how it is and its tab's
+  /// name, if a person gave one.
   Widget _tile(BuildContext context, (String, SessionSnapshot, AgentModel, PaneModel?) row, bool showMachine,
-      {int depth = 0}) {
+      {int depth = 0, bool underSpace = false}) {
     final (machine, snapshot, agent, pane) = row;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
@@ -1502,6 +1509,25 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
             fontWeight: !dimmed && unread ? FontWeight.bold : null,
           ),
         );
+
+    Widget stateText() {
+      final tab = pane == null ? null : snapshot.tabs.where((t) => t.id == pane.tabId).firstOrNull;
+      final name = pane != null && pane.name.isNotEmpty ? pane.name : tab?.label ?? '';
+      final known = status == AgentStatus.unknown ? AgentStatus.idle : status;
+      return Text.rich(
+        TextSpan(children: [
+          // Out of reach, how it is isn't known.
+          offline
+              ? const TextSpan(text: 'Offline')
+              : TextSpan(
+                  text: known.label.replaceAll('…', ''),
+                  style: known == AgentStatus.idle ? null : TextStyle(color: known.on(context))),
+          if (name.isNotEmpty) TextSpan(text: ' · $name', style: dim),
+        ]),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      );
+    }
 
     final rowKeyStr = '$machine/${agent.paneId}';
 
@@ -1622,7 +1648,8 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Normal mode: description on line 1, dimmed space/machine (with icon) on line 2.
+            // Normal mode: description on line 1, dimmed space/machine (with icon) on line 2, or its status and
+            // tab under its space's title.
             // Assistant mode: chat name on line 1, dimmed summary on line 2.
             Row(
               children: [
@@ -1637,11 +1664,11 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
               style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
               child: Row(
                 children: [
-                  if (!chat && space != null) ...[
+                  if (!chat && !underSpace && space != null) ...[
                     ExcludeSemantics(child: ProjectIcon(name: space.git?.name ?? place, icon: space.icon, size: 14)),
                     const SizedBox(width: 6),
                   ],
-                  Expanded(child: chat ? descText(true) : placeText(true)),
+                  Expanded(child: chat ? descText(true) : underSpace ? stateText() : placeText(true)),
                   if (muted) ...[
                     const SizedBox(width: 4),
                     Icon(Icons.notifications_off_outlined, size: 16, color: scheme.outline),
@@ -1744,6 +1771,67 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
           ),
         ),
       );
+
+  /// What the inbox is grouped by, scrolling away with the list.
+  Widget _groupSwitch(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+        child: SegmentedButton<InboxGroup>(
+          showSelectedIcon: false,
+          style: const ButtonStyle(visualDensity: VisualDensity.compact),
+          segments: const [
+            ButtonSegment(value: InboxGroup.priority, label: Text('Priority'), tooltip: 'Group by priority'),
+            ButtonSegment(value: InboxGroup.space, label: Text('Space'), tooltip: 'Group by space'),
+          ],
+          selected: {client.inboxGroup},
+          onSelectionChanged: (picked) => client.setInboxGroup(picked.single),
+        ),
+      );
+
+  /// A space's title over its agents, [row] its first: its project's icon, its name and machine, its git as the
+  /// drawer shows it, then how many agents.
+  Widget _spaceTitle(BuildContext context, (String, SessionSnapshot, AgentModel, PaneModel?) row, bool showMachine,
+      int count) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final (machine, snapshot, _, pane) = row;
+    final ws = snapshot.workspaces.where((w) => w.id == pane?.workspaceId).firstOrNull;
+    final git = ws == null ? null : gitTail(ws, false, scheme);
+    final dim = TextStyle(color: scheme.outline);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 24, 4),
+      child: Row(
+        children: [
+          if (ws != null) ...[
+            ExcludeSemantics(child: ProjectIcon(name: ws.git?.name ?? ws.displayName, icon: ws.icon, size: 18)),
+            const SizedBox(width: 8),
+          ],
+          Expanded(
+            child: Row(
+              children: [
+                Flexible(
+                  child: Text.rich(
+                    TextSpan(children: [
+                      TextSpan(text: ws?.displayName ?? 'No space'),
+                      if (showMachine) TextSpan(text: ' · ${client.nameOf(machine)}', style: dim),
+                    ]),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall,
+                  ),
+                ),
+                if (git != null) ...[
+                  const SizedBox(width: 8),
+                  Flexible(child: DefaultTextStyle.merge(style: theme.textTheme.bodySmall, child: git)),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text('$count', style: theme.textTheme.titleSmall?.merge(dim)),
+        ],
+      ),
+    );
+  }
 
   /// A section's title, as Herdr's: the status in its colour (Pinned in the plain one), then how many, dim.
   Widget _sectionTitle(BuildContext context, AgentStatus? status, int count) {

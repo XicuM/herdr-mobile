@@ -2963,24 +2963,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     final wsPanes = snapshot == null || workspace == null
         ? const <PaneModel>[]
         : snapshot.panes.where((p) => p.workspaceId == workspace.id).toList();
-    final size = MediaQuery.sizeOf(context);
-    final wide = size.width >= 840 && size.shortestSide >= 600;
-    final multiTab = wsTabs.length > 1 || wsPanes.length > 1;
-    final showTabStrip = !assistant && multiTab && (wide || !chat);
-    Color? otherAlertColor;
-    if (!assistant && multiTab) {
-      for (final p in wsPanes) {
-        if (p.id == client.selectedPaneId) continue;
-        final s = AgentStatus.fromString(p.agentStatus);
-        if (s == AgentStatus.blocked) {
-          otherAlertColor = s.on(context);
-          break;
-        }
-        if (s == AgentStatus.done) {
-          otherAlertColor ??= s.on(context);
-        }
-      }
-    }
+    final showTabStrip = !assistant && (wsTabs.length > 1 || wsPanes.length > 1);
     final appBarActions = <Widget>[
       if (assistant && !chat && chatSwitchInBar)
         TextButton.icon(
@@ -3101,7 +3084,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
         notificationPredicate: (_) => false,
         // A step above the terminal's surface, so the current tab stands out joined to the terminal.
         backgroundColor: scheme.surfaceContainerHigh,
-        // The workspace's name, git and tab count: tapping it opens the Workspace & tabs sheet.
+        // The workspace's name and git: tapping it opens the Workspace & tabs sheet.
         // In assistant mode, the chat's name, which tapping it changes.
         title: Tooltip(
           message: assistant ? 'Rename chat' : 'Workspace & tabs',
@@ -3162,45 +3145,10 @@ class _TerminalScreenState extends State<TerminalScreen> {
                             ],
                           ],
                         ),
-                        // Its repo, branch and ↑↓, and tab/pane count when there are multiple.
+                        // Its repo, branch and ↑↓, as the drawer shows under it.
                         if (workspace != null && !assistant)
-                          Builder(builder: (context) {
-                            final git = gitTail(workspace, false, scheme);
-                            if (git == null && !multiTab) return const SizedBox.shrink();
-                            final countLabel = wsTabs.length > 1 ? '${wsTabs.length} tabs' : '${wsPanes.length} panes';
-                            return Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (git != null)
-                                  Flexible(
-                                    child: DefaultTextStyle.merge(
-                                      style: Theme.of(context).textTheme.bodySmall,
-                                      child: git,
-                                    ),
-                                  ),
-                                if (git != null && multiTab)
-                                  Text(' · ',
-                                      style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.outline)),
-                                if (multiTab) ...[
-                                  if (otherAlertColor != null) ...[
-                                    Container(
-                                      width: 6,
-                                      height: 6,
-                                      margin: const EdgeInsets.only(right: 4),
-                                      decoration: BoxDecoration(shape: BoxShape.circle, color: otherAlertColor),
-                                    ),
-                                  ],
-                                  Text(
-                                    countLabel,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodySmall
-                                        ?.copyWith(color: scheme.outline),
-                                  ),
-                                ],
-                              ],
-                            );
-                          }),
+                          if (gitTail(workspace, false, scheme) case final git?)
+                            DefaultTextStyle.merge(style: Theme.of(context).textTheme.bodySmall, child: git),
                       ],
                     ),
                   ),
@@ -3212,8 +3160,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
         // Non-empty so AppBar never auto-injects an EndDrawerButton when there are no other actions.
         actions: appBarActions.isEmpty ? const [SizedBox.shrink()] : appBarActions,
         // The workspace's tabs: top-rounded tabs, the current one filled with the terminal's background so it
-        // joins the terminal below, with its ×, and a + after the last. Hidden on single-tab workspaces and
-        // in narrow Chat mode (where the header sheet holds them).
+        // joins the terminal below, with its ×, and a + after the last. In Chat as in the terminal; hidden
+        // only while there's one, when the header's sheet has New tab.
         bottom: assistant || !showTabStrip
             ? connecting
                 ? const PreferredSize(
