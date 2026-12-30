@@ -201,6 +201,60 @@ class HerdrClientService extends ChangeNotifier {
   /// HerdrApp.kt: the ongoing status notification, alerts, and taps on them.
   static const _android = MethodChannel('herdr/android');
 
+  /// Only Android has a speech engine to hand.
+  bool canSpeak = Platform.isAndroid;
+  Set<String> _aloud = {};
+
+  /// The chat (`machine/pane`) being read aloud, and those that wait for it to end.
+  final speaking = ValueNotifier<String?>(null);
+  final _toSay = <(String, String)>[];
+
+  /// A message is being written, which reading aloud would talk over. Set by the terminal screen.
+  bool Function()? isWriting;
+
+  bool isReadAloud(String m, String paneId) => _aloud.contains('$m/$paneId');
+
+  /// Reads each of [paneId]'s replies aloud as it ends its turn, or no more.
+  void setReadAloud(String m, String paneId, bool on) {
+    _aloud = on ? {..._aloud, '$m/$paneId'} : ({..._aloud}..remove('$m/$paneId'));
+    SharedPreferences.getInstance().then((p) => p.setStringList('read_aloud_panes', _aloud.toList()));
+    if (on && !_alerts) onError?.call('Replies are read only while the app is open: turn on alerts for the rest.');
+    notifyListeners();
+  }
+
+  /// Reads [text] aloud now, instead of anything else.
+  void speak(String m, String paneId, String text) {
+    _toSay.clear();
+    _speak('$m/$paneId', text);
+  }
+
+  void _speak(String key, String text) {
+    speaking.value = key;
+    _native('speak', {'key': key, 'text': text});
+  }
+
+  void stopSpeaking() {
+    _toSay.clear();
+    if (speaking.value == null) return;
+    speaking.value = null;
+    _native('stopSpeaking');
+  }
+
+  /// Reads aloud what the agent in [paneId] ended its turn with, or asks, once [items] are in; not if it has
+  /// moved on meanwhile.
+  Future<void> _readAloud(String m, String paneId, Future<List<ChatItem>?> items, int seq, {required bool asking}) async {
+    _native('awake'); // the phone may sleep before there's something to say
+    final read = await items;
+    final agent = snapshotOf(m)?.agentOf(paneId);
+    if (_disposed || agent == null || (agent.status == 'blocked') != asking) return;
+    if (!asking && (agent.completionSeq ?? 0) != seq) return;
+    if (!isReadAloud(m, paneId) || (isWriting?.call() ?? false)) return;
+    final text = toSpeak(read ?? const [], asking: asking) ?? (asking ? '${chatAgentName(m, paneId)} needs you' : null);
+    if (text == null) return;
+    if (speaking.value == null) return _speak('$m/$paneId', text);
+    _toSay.add(('$m/$paneId', text));
+  }
+
   /// Called when an agent alert notification is tapped to reveal its terminal.
   void Function()? onOpenTerminal;
   bool openTerminalRequested = false;
@@ -221,6 +275,20 @@ class HerdrClientService extends ChangeNotifier {
         _machines.forEach(_close);
         _saveMachines();
         return notifyListeners();
+      }
+      if (call.method == 'spoken') {
+        // One already replaced or stopped says nothing here.
+        if (call.arguments['key'] != speaking.value) return;
+        speaking.value = null;
+        if (call.arguments['error'] case final String error) {
+          _toSay.clear();
+          return onError?.call(error);
+        }
+        if (_toSay.isNotEmpty) {
+          final (key, text) = _toSay.removeAt(0);
+          _speak(key, text);
+        }
+        return;
       }
       if (call.method == 'reply') {
         return _reply(call.arguments['machine'], call.arguments['pane'], call.arguments['text']);
@@ -1104,10 +1172,11 @@ mkdir -p "$d" && cd "$d" && pwd''',
     saved!.saveAgents(m, {'terminals': c.terminals, 'layout': c.layout});
   }
 
-  /// Reads what [paneId] on [m] just said, out of sight, so it's there to read without a connection. Its last
-  /// message comes back, cut short, for the alert.
-  Future<String?> _keepChat(String m, String paneId) async {
-    if (saved == null || !isChat(m, paneId) || (_watching(m) && paneId == selectedPaneId)) return null;
+  /// Reads what [paneId] on [m] just said, out of sight, so it's there to read without a connection. What
+  /// it read comes back, for the alert. To be read [aloud], one on screen or that isn't kept is read too.
+  Future<List<ChatItem>?> _keepChat(String m, String paneId, {bool aloud = false}) async {
+    if (!canChat(m, paneId)) return null;
+    if (!aloud && (saved == null || !isChat(m, paneId) || (_watching(m) && paneId == selectedPaneId))) return null;
     // The turn can end a moment before its last lines are written.
     await Future.delayed(const Duration(seconds: 2));
     if (_disposed || !isConnected(m)) return null;
@@ -1118,7 +1187,7 @@ mkdir -p "$d" && cd "$d" && pwd''',
         await feed.poll();
         if (feed.state != ChatState.loading || !isConnected(m)) break;
       }
-      return lastSaid(feed.items);
+      return feed.items;
     } finally {
       feed.dispose();
     }
@@ -1851,6 +1920,7 @@ mkdir -p "$d" && cd "$d" && pwd''',
     _hideMessageTerminal = p.getBool('hide_message_terminal') ?? false;
     _enterBehavior = EnterBehavior.values.asNameMap()[p.getString('enter_behavior')] ?? EnterBehavior.newline;
     _muted = (p.getStringList('muted_panes') ?? []).toSet();
+    _aloud = (p.getStringList('read_aloud_panes') ?? []).toSet();
     _chatByDefault = p.getBool('chat_by_default') ?? true;
     _chatOptions = ChatOptions(
       thinking: p.getBool('chat_thinking') ?? true,
@@ -3490,7 +3560,7 @@ fi
     }
     // After a dropout [before] is the last snapshot seen, so what changed meanwhile still alerts.
     // Since the agents were kept, too much may have: the list says it.
-    if (before != null && _alerts && !c.restored) _alertChanges(m, before, snapshot);
+    if (before != null && (_alerts || _aloud.isNotEmpty) && !c.restored) _alertChanges(m, before, snapshot);
     // A turn that ends has likely changed its checkout: ask git now rather than with the next minute's.
     if (before != null) {
       final turns = {for (final a in before.agents) a.paneId: a.completionSeq};
@@ -3509,11 +3579,15 @@ fi
     // Until the layout is in, tabbed panes without a running agent are missing, not gone.
     if (c.layout == null || c.restored) return notifyListeners();
     // A pane id has no slash, so the key's machine is all before its last one.
-    final gone =
-        _muted.where((k) => k.substring(0, k.lastIndexOf('/')) == m && !snapshot.panes.any((p) => '$m/${p.id}' == k));
+    bool isGone(String k) => k.substring(0, k.lastIndexOf('/')) == m && !snapshot.panes.any((p) => '$m/${p.id}' == k);
+    final gone = _muted.where(isGone);
     if (gone.isNotEmpty) {
       _muted = _muted.difference(gone.toSet());
       SharedPreferences.getInstance().then((p) => p.setStringList('muted_panes', _muted.toList()));
+    }
+    if (_aloud.any(isGone)) {
+      _aloud = {..._aloud}..removeWhere(isGone);
+      SharedPreferences.getInstance().then((p) => p.setStringList('read_aloud_panes', _aloud.toList()));
     }
     notifyListeners();
   }
@@ -3638,9 +3712,13 @@ fi
       // A turn also ends when the agent stops to ask: that's the needs-you alert, not a second one.
       final finished = wasAgent != null && seq > seen && agent?.status != 'blocked' && pane.agentStatus != 'blocked';
       if (!blocked && !finished) continue;
-      final said = _keepChat(m, pane.id)..ignore();
+      final aloud = canSpeak && isReadAloud(m, pane.id);
+      if (!_alerts && !aloud) continue;
+      final said = _keepChat(m, pane.id, aloud: aloud)..ignore();
       _keep(m, now: true);
       if (_muted.contains('$m/${pane.id}') || (_assistant && !inAssistant(m, pane.id, now))) continue;
+      if (aloud) _readAloud(m, pane.id, said, seq, asking: blocked).ignore();
+      if (!_alerts) continue;
       if (blocked && !_alertBlocked) continue;
       if (finished && !_alertFinished) continue;
       final agentName = (agent?.name.isNotEmpty == true ? agent?.name : wasAgent?.name) ?? '';
@@ -3666,7 +3744,8 @@ fi
         _native('alert', alert);
         // What it said takes the summary's place once it's read, unless the agent has moved on.
         if (finished) {
-          said.then((text) {
+          said.then((items) {
+            final text = lastSaid(items ?? const []);
             final agent = snapshotOf(m)?.agentOf(pane.id);
             if (text == null || _disposed || agent?.completionSeq != seq || agent?.status == 'blocked') return;
             _native('alert', {...alert, 'text': text, 'update': true});

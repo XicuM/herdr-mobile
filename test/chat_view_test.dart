@@ -143,6 +143,39 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('A reply is read aloud and stopped from under it, by writing too', (tester) async {
+    final spoke = <MethodCall>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('herdr/android'), (call) async {
+      if (call.method == 'speak' || call.method == 'stopSpeaking') spoke.add(call);
+      return null;
+    });
+    await open(tester, on: HerdrClientService()..canSpeak = true);
+    await tester.tap(find.byTooltip('Read aloud'));
+    await tester.pump();
+    expect(spoke.single.arguments['text'], startsWith('They pass. See docs and'));
+    await tester.tap(find.byTooltip('Stop reading'));
+    await tester.pump();
+    expect(spoke.last.method, 'stopSpeaking');
+    await tester.tap(find.byTooltip('Read aloud'));
+    await tester.pump();
+    await tester.tap(find.byType(TextField).last);
+    await tester.pump();
+    expect(client.speaking.value, isNull);
+    await tester.tap(find.byTooltip('Read replies aloud'));
+    await tester.pump();
+    expect(client.isReadAloud(m, 'p1'), isTrue);
+    expect(find.byTooltip('Stop reading replies aloud'), findsOneWidget);
+    await tester.tap(find.byTooltip('Read aloud'));
+    await close(tester); // leaving the chat stops it
+    expect(client.speaking.value, isNull);
+  });
+
+  testWidgets('Nothing is offered to read aloud while it works', (tester) async {
+    await open(tester, status: 'working', on: HerdrClientService()..canSpeak = true);
+    expect(find.byTooltip('Read aloud'), findsNothing);
+    await close(tester);
+  });
+
   testWidgets('Unsupported agents have no chat', (tester) async {
     await open(tester, agent: 'aider');
     expect(find.byType(ChatView), findsNothing);

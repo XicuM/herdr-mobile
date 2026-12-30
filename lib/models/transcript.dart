@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:markdown/markdown.dart' as md;
 import 'delivery.dart';
 
 /// The transcript format an agent writes on its computer.
@@ -161,6 +162,88 @@ String? lastSaid(List<ChatItem> items, {int max = 300}) {
     return '${space > max ~/ 2 ? cut.substring(0, space) : cut}…';
   }
   return null;
+}
+
+/// What to read aloud of [items]: the question [asking] stands for, else the agent's last message since the
+/// person's. Null when there's nothing to say, as in a reply that's only code.
+String? toSpeak(List<ChatItem> items, {bool asking = false}) {
+  if (asking) {
+    final questions = activeQuestionIn(items)?.questions;
+    if (questions == null) return null;
+    return [
+      for (final q in questions) ...[
+        q.question,
+        for (final (i, o) in q.options.indexed) '${i + 1}. ${o.label}',
+      ]
+    ].join('\n');
+  }
+  for (final i in items.reversed) {
+    if (i is! ChatMessage || i.queued) continue;
+    return i.mine ? null : spoken(i.text);
+  }
+  return null;
+}
+
+/// [markdown] as it's said, a line for each paragraph or list item: no code blocks nor tables, a link by its
+/// text, an address by its site and a file by its name. Null when that leaves nothing.
+String? spoken(String markdown) {
+  final lines = <String>[];
+  String inline(md.Node n) => switch (n) {
+        md.Element(tag: 'code') => n.textContent.replaceFirstMapped(
+            RegExp(r'^[\w.~@-]*(?:/[\w.@-]+)*/([\w@-]*\.[\w.@-]+)(?::\d+)*$'), (m) => m[1]!),
+        md.Element(tag: 'br') => '\n',
+        md.Element(tag: 'img') => n.attributes['alt'] ?? '',
+        md.Element(:final children) => (children ?? const []).map(inline).join(),
+        _ => n.textContent,
+      };
+  const blocks = {'p', 'ul', 'ol', 'li', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre', 'table', 'hr'};
+  void walk(List<md.Node> nodes, [String mark = '']) {
+    var text = StringBuffer(mark);
+    var said = false;
+    void flush() {
+      if (said) lines.add('$text');
+      text = StringBuffer();
+      said = false;
+    }
+
+    for (final n in nodes) {
+      if (n is! md.Element || !blocks.contains(n.tag)) {
+        final s = inline(n);
+        text.write(s);
+        said = said || s.trim().isNotEmpty;
+        continue;
+      }
+      if (n.tag == 'p' && !said) {
+        // A list item's own paragraph keeps its number.
+        text.write(n.children!.map(inline).join());
+        said = true;
+        flush();
+        continue;
+      }
+      flush();
+      if (const {'pre', 'table', 'hr'}.contains(n.tag)) continue;
+      if (n.tag == 'ol') {
+        final start = int.tryParse(n.attributes['start'] ?? '') ?? 1;
+        for (final (i, li) in n.children!.indexed) {
+          walk((li as md.Element).children ?? const [], '${start + i}. ');
+        }
+      } else {
+        walk(n.children ?? const []);
+      }
+    }
+    flush();
+  }
+
+  walk(md.Document(extensionSet: md.ExtensionSet.gitHubFlavored, encodeHtml: false).parse(markdown));
+  final text = lines
+      .join('\n')
+      .replaceAll(RegExp(r'</?[a-zA-Z][^>\n]*>'), '')
+      .replaceAllMapped(RegExp(r'https?://(?:www\.)?([^\s/:?#]+)[^\s)]*'), (m) => m[1]!)
+      .split('\n')
+      .map((l) => l.trim())
+      .where((l) => l.contains(RegExp(r'[\p{L}\p{N}]', unicode: true)))
+      .join('\n');
+  return text.isEmpty ? null : text;
 }
 
 /// A tool call and, once it's in, its result.

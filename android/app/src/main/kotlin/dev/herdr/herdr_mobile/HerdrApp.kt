@@ -17,6 +17,8 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.BitmapFactory
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -29,6 +31,8 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import androidx.core.content.FileProvider
 import com.google.android.gms.common.moduleinstall.ModuleInstall
 import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
@@ -113,6 +117,9 @@ class HerdrApp : Application() {
                 "openUrl" -> return@setMethodCallHandler openUrl(
                     call.argument<String>("url")!!, result)
                 "cancel" -> call.argument<String>("key")?.let { nm.cancel(it.hashCode()) }
+                "awake" -> awake.acquire(30_000)
+                "speak" -> speak(call.argument<String>("key")!!, call.argument<String>("text")!!)
+                "stopSpeaking" -> stopSpeaking()
                 "retryIn" -> retryIn(call.argument<Number>("ms")!!.toLong())
                 "askPermissions" -> askPermissions()
                 "askBattery" -> askBattery()
@@ -159,6 +166,107 @@ class HerdrApp : Application() {
         val alarms = getSystemService(AlarmManager::class.java) ?: return
         alarms.cancel(retry)
         alarms.setWindow(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + ms, ms / 3, "retry", retry, main)
+    }
+
+    /** Keeps the phone up from a turn's end until its reply has been read aloud. */
+    private val awake by lazy {
+        getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "herdr:speech").apply { setReferenceCounted(false) }
+    }
+    private val audio by lazy { getSystemService(AudioManager::class.java) }
+    private val speechAudio = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+    private var focus: AudioFocusRequest? = null
+    private val onFocus = AudioManager.OnAudioFocusChangeListener {
+        // A call, or something else played: it isn't talked over, nor picked up again halfway.
+        if (it == AudioManager.AUDIOFOCUS_LOSS || it == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) spoken()
+    }
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var speech: Pair<String, String>? = null // whose is read, and what
+    private var speechId = 0
+
+    /** Reads [text] aloud with the phone's own engine, instead of what it was reading; `spoken` tells Dart it ended. */
+    private fun speak(key: String, text: String) {
+        speech = key to text
+        speechId++
+        awake.acquire(600_000)
+        if (ttsReady) return say()
+        if (tts != null) return // starting: it says the latest
+        tts = TextToSpeech(this) { status -> main.post {
+            if (status != TextToSpeech.SUCCESS) {
+                tts?.shutdown()
+                tts = null
+                spoken("This phone has no text-to-speech engine: set one up in Android's settings.")
+            } else {
+                ttsReady = true
+                tts?.setAudioAttributes(speechAudio)
+                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(id: String) {}
+                    override fun onDone(id: String) { main.post { if (id == "$speechId last") spoken() } }
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(id: String) = onError(id, TextToSpeech.ERROR)
+                    override fun onError(id: String, code: Int) {
+                        main.post {
+                            if (id.startsWith("$speechId ")) spoken("The phone's text-to-speech failed ($code).")
+                        }
+                    }
+                })
+                say()
+            }
+        } }
+    }
+
+    private fun say() {
+        val text = speech?.second ?: return
+        val tts = tts ?: return
+        if (!takeFocus()) return spoken() // in a call
+        // A line each, which gives it its pauses, none longer than the engine takes.
+        val parts = text.lines().flatMap { it.chunked(TextToSpeech.getMaxSpeechInputLength() - 1) }
+        parts.forEachIndexed { i, part ->
+            val queued = tts.speak(
+                part, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null,
+                "$speechId ${if (i == parts.lastIndex) "last" else i}")
+            if (queued != TextToSpeech.SUCCESS) {
+                // Its engine was updated or stopped: the next one starts it again.
+                tts.shutdown()
+                this.tts = null
+                ttsReady = false
+                return spoken("The phone's text-to-speech stopped. Try again.")
+            }
+        }
+    }
+
+    private fun takeFocus(): Boolean {
+        val granted = if (Build.VERSION.SDK_INT >= 26) {
+            val request = focus ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                .setAudioAttributes(speechAudio).setOnAudioFocusChangeListener(onFocus, main).build().also { focus = it }
+            audio.requestAudioFocus(request)
+        } else {
+            @Suppress("DEPRECATION")
+            audio.requestAudioFocus(onFocus, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+        }
+        return granted == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+    }
+
+    private fun stopSpeaking() {
+        speech = null
+        speechId++
+        if (ttsReady) tts?.stop()
+        if (Build.VERSION.SDK_INT >= 26) {
+            focus?.let { audio.abandonAudioFocusRequest(it) }
+        } else {
+            @Suppress("DEPRECATION")
+            audio.abandonAudioFocus(onFocus)
+        }
+        if (awake.isHeld) awake.release()
+    }
+
+    /** The reading ended, by itself or for [error]. */
+    private fun spoken(error: String? = null) {
+        val key = speech?.first ?: return
+        stopSpeaking()
+        channel.invokeMethod("spoken", mapOf("key" to key, "error" to error))
     }
 
     private var pick: MethodChannel.Result? = null

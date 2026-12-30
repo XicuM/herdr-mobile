@@ -40,6 +40,9 @@ class ChatView extends StatefulWidget {
   /// What the agent sent, shown where it did.
   final ChatFiles? files;
 
+  /// The buttons under its last reply that read it aloud, given what they'd read.
+  final Widget Function(String text)? readAloud;
+
   const ChatView({
     super.key,
     required this.feed,
@@ -57,6 +60,7 @@ class ChatView extends StatefulWidget {
     this.loadAttachment,
     this.onOpenAttachment,
     this.files,
+    this.readAloud,
   });
 
   @override
@@ -255,7 +259,12 @@ class _ChatViewState extends State<ChatView> {
         items = items.sublist(0, i + 1);
       }
     }
+    // What it says while it works isn't its reply yet.
+    final aloud = widget.readAloud == null || sending.isNotEmpty || feed.resetting || widget.status == 'working'
+        ? null
+        : toSpeak(feed.items, asking: activeQuestion != null);
     final foot = <Widget>[
+      if (aloud != null && activeQuestion == null) widget.readAloud!(aloud),
       ...sending,
       if (feed.resetting && widget.offline == null) _working(context, 'working', 'Starting new conversation…'),
       if (activeQuestion != null)
@@ -268,6 +277,7 @@ class _ChatViewState extends State<ChatView> {
         )
       else if (widget.status == 'blocked')
         _needsYou(context),
+      if (aloud != null && activeQuestion != null) widget.readAloud!(aloud),
       if (widget.shells.isNotEmpty) _shells(context),
       // Out of reach, whether it still runs isn't known.
       if (widget.status == 'working' && !feed.resetting && widget.offline == null) _working(context, 'working', 'Working…'),

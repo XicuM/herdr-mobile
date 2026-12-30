@@ -267,6 +267,121 @@ void main() {
       await written(tester);
     });
 
+    group('read aloud', () {
+      late List<MethodCall> spoke;
+      late String text;
+
+      /// Its agent works on, in front of no one, with alerts as [alerts].
+      Future<HerdrClientService> working(WidgetTester tester, {bool alerts = false, bool aloud = true}) async {
+        spoke = [];
+        text = said('a1', '**Done**, see `lib/ui/a.dart:4`:\n```\nrm -rf\n```');
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(android, (call) async {
+          if (call.method == 'speak' || call.method == 'stopSpeaking') spoke.add(call);
+          return null;
+        });
+        final c = (await client())
+          ..setAlerts(alerts)
+          ..canSpeak = true;
+        c.chatExec = (_) async => (code: 0, out: 'chat s1 1 1 x reset\n$text\n', err: '', truncated: false);
+        c.setConnectedForTesting(m, true);
+        c.resetForTesting(m, [terminal('t1', state: 'working'), terminal('t2', state: 'working')], {'spaces': []});
+        if (aloud) c.setReadAloud(m, 't1', true);
+        return c;
+      }
+
+      void finish(HerdrClientService c, [String t = 't1']) {
+        for (final e in [status('idle'), event('turn', {'turn': 2})]) {
+          c.handleNotificationForTesting(m, {...e, 'params': {...e['params'] as Map, 'terminal': t}});
+        }
+      }
+
+      Future<void> read(WidgetTester tester) async {
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+        await tester.pump();
+      }
+
+      Future<void> ended(WidgetTester tester, String key) async {
+        tester.binding.defaultBinaryMessenger.handlePlatformMessage('herdr/android',
+            const StandardMethodCodec().encodeMethodCall(MethodCall('spoken', {'key': key, 'error': null})), (_) {});
+        await tester.pump();
+      }
+
+      for (final alerts in [true, false]) {
+        testWidgets('A finished reply is, with alerts ${alerts ? 'on' : 'off'}', (tester) async {
+          final c = await working(tester, alerts: alerts);
+          finish(c);
+          await read(tester);
+          expect(spoke.single.method, 'speak');
+          expect(spoke.single.arguments, {'key': '$m/t1', 'text': 'Done, see a.dart:'});
+          expect(c.speaking.value, '$m/t1');
+          await ended(tester, '$m/t1');
+          expect(c.speaking.value, isNull);
+          await written(tester);
+        });
+      }
+
+      testWidgets('Not of a chat it is off for, muted, or while a message is written', (tester) async {
+        final c = await working(tester, alerts: true);
+        finish(c, 't2');
+        await read(tester);
+        c.setMuted('t1', true, m);
+        finish(c);
+        await read(tester);
+        c.setMuted('t1', false, m);
+        c.isWriting = () => true;
+        c.handleNotificationForTesting(m, event('turn', {'turn': 3}));
+        await read(tester);
+        expect(spoke, isEmpty);
+        await written(tester);
+      });
+
+      testWidgets('A question is, with its options, and anything else it waits for by name', (tester) async {
+        final c = await working(tester);
+        c.handleNotificationForTesting(m, status('blocked'));
+        c.handleNotificationForTesting(m, event('turn', {'turn': 2})); // the turn's end can come after
+        await read(tester);
+        expect(spoke.single.arguments['text'], 'Claude needs you');
+        await ended(tester, '$m/t1');
+        c.handleNotificationForTesting(m, status('working'));
+        text = jsonEncode({
+          'type': 'assistant', 'uuid': 'q', 'message': {
+            'id': 'q',
+            'content': [
+              {'type': 'tool_use', 'id': 'c1', 'name': 'AskUserQuestion', 'input': {
+                'questions': [
+                  {'question': 'Which one?', 'header': 'Pick', 'multiSelect': false,
+                   'options': [{'label': 'Red', 'description': ''}, {'label': 'Blue', 'description': ''}]}
+                ]
+              }}
+            ]
+          }
+        });
+        c.handleNotificationForTesting(m, status('blocked'));
+        await read(tester);
+        expect(spoke.last.arguments['text'], 'Which one?\n1. Red\n2. Blue');
+        await written(tester);
+      });
+
+      testWidgets('A second reply waits for the first, and stopping drops both', (tester) async {
+        final c = await working(tester);
+        c.setReadAloud(m, 't2', true);
+        finish(c);
+        finish(c, 't2');
+        await read(tester);
+        expect(spoke, hasLength(1));
+        await ended(tester, 'another/t9'); // one already replaced
+        expect(spoke, hasLength(1));
+        await ended(tester, '$m/t1');
+        expect(spoke.last.arguments['key'], '$m/t2');
+        c.speak(m, 't1', 'Again');
+        c.stopSpeaking();
+        expect(spoke.last.method, 'stopSpeaking');
+        expect(c.speaking.value, isNull);
+        await written(tester);
+      });
+    });
+
     testWidgets('One that asks something first keeps its own alert, with no Reply', (tester) async {
       final c = await finished(tester);
       c.handleNotificationForTesting(m, status('blocked'));
@@ -342,6 +457,16 @@ void main() {
     final long = lastSaid([msg('word ' * 200)])!;
     expect(long.length, lessThanOrEqualTo(301));
     expect(long, endsWith('word…'));
+  });
+
+  test('What is read aloud leaves out what only reads well', () {
+    expect(spoken('## Fixed\n\nIt **works** in `lib/ui/a.dart:12`, not `and/or`; see [the docs](https://x.dev/y) or https://www.herdr.dev/a?b=1.\n\n'
+        '```dart\nvoid main() {}\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n---\n\n- One\n  - Two\n\n3. Three\n\n4. Four\n\n> Quoted 5 < 6 & more'),
+        'Fixed\nIt works in a.dart, not and/or; see the docs or herdr.dev\nOne\nTwo\n3. Three\n4. Four\nQuoted 5 < 6 & more');
+    expect(spoken('```\nonly code\n```'), isNull);
+    ChatMessage msg(String text, {bool mine = false}) => ChatMessage(text, null, text, mine: mine);
+    expect(toSpeak([msg('Old'), msg('And now?', mine: true)]), isNull);
+    expect(toSpeak([msg('First'), msg('word ' * 400)])!.length, greaterThan(1900));
   });
 
   test('Messages not sent yet outlive the app, and go once the agent is ready', () async {

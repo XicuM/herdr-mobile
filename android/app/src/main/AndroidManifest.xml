@@ -9,6 +9,14 @@
     <!-- Install APKs sent by agents from the notification or delivery card. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
 
+    <!-- Reading replies aloud with the screen off: awake from a turn's end until it's read. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE"/>
+        </intent>
+    </queries>
+
     <!-- No backups: the prefs hold the machines' addresses and the sent messages, which may carry secrets. -->
     <application
         android:label="Herdr Mobile"

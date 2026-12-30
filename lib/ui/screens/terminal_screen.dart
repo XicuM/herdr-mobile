@@ -236,6 +236,10 @@ class _TerminalScreenState extends State<TerminalScreen> {
     });
 
     _message.addListener(_onMessageChanged);
+    _messageFocus.addListener(() {
+      if (_messageFocus.hasFocus) widget.client.stopSpeaking();
+    });
+    widget.client.isWriting = _isWriting;
     _messageFocus.onKeyEvent = _onMessageKeyEvent;
     // Shows the Copy button and handles while text is selected, and holds the pane still meanwhile.
     _controller.addListener(() {
@@ -408,7 +412,40 @@ class _TerminalScreenState extends State<TerminalScreen> {
     return KeyEventResult.ignored;
   }
 
+  /// Whether a message is being written here, in front of someone.
+  bool _isWriting() =>
+      _messageFocus.hasFocus &&
+      _message.text.isNotEmpty &&
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+
+  /// Reads the agent's reply, or has each one read as it comes.
+  Widget _readAloudButtons(String m, String paneId, String text) {
+    final client = widget.client;
+    final on = client.isReadAloud(m, paneId);
+    return Row(
+      children: [
+        ValueListenableBuilder(
+          valueListenable: client.speaking,
+          builder: (context, speaking, _) => speaking == '$m/$paneId'
+              ? IconButton(tooltip: 'Stop reading', icon: const Icon(Icons.stop), onPressed: client.stopSpeaking)
+              : IconButton(
+                  tooltip: 'Read aloud',
+                  icon: const Icon(Icons.volume_up_outlined),
+                  onPressed: () => client.speak(m, paneId, text)),
+        ),
+        IconButton(
+          tooltip: on ? 'Stop reading replies aloud' : 'Read replies aloud',
+          isSelected: on,
+          icon: const Icon(Icons.headphones_outlined),
+          selectedIcon: const Icon(Icons.headphones),
+          onPressed: () => client.setReadAloud(m, paneId, !on),
+        ),
+      ],
+    );
+  }
+
   void _onMessageChanged() {
+    if (_isWriting()) widget.client.stopSpeaking();
     if (_historyIndex != -1 && (_historyIndex >= _history.length || _message.text != _history[_historyIndex])) {
       _historyIndex = -1;
     }
@@ -2651,6 +2688,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     final client = widget.client;
     final key = _chat ? '${client.machine}/${client.selectedPaneId}' : null;
     if (key != _feedKey) {
+      if (_feedKey != null && client.speaking.value == _feedKey) client.stopSpeaking();
       _feed?.dispose();
       _feedKey = key;
       _feed = key == null ? null : client.chatFeed(client.machine, client.selectedPaneId!);
@@ -2808,7 +2846,13 @@ class _TerminalScreenState extends State<TerminalScreen> {
 
   @override
   void dispose() {
-    widget.client.viewing(false);
+    final client = widget.client, shown = _feedKey;
+    if (client.isWriting == _isWriting) client.isWriting = null;
+    // Not while the tree is locked: another chat's buttons may listen.
+    scheduleMicrotask(() {
+      if (shown != null && client.speaking.value == shown) client.stopSpeaking();
+    });
+    client.viewing(false);
     _termScroll.dispose();
     _onMessageChanged();
     _message.removeListener(_onMessageChanged);
@@ -3616,6 +3660,9 @@ class _TerminalScreenState extends State<TerminalScreen> {
                           cachedAttachment: (path) => client.cachedAttachment(client.machine, path),
                           loadAttachment: (path) => client.loadAttachment(client.machine, pane.id, path),
                           onOpenAttachment: _openChatAttachment,
+                          readAloud: client.canSpeak
+                              ? (text) => _readAloudButtons(client.machine, pane.id, text)
+                              : null,
                           files: ChatFiles(
                             _sentFiles(pane.id),
                             download: client.downloadDelivery,
@@ -3787,6 +3834,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                         TextField(
                           controller: _message,
                           focusNode: _messageFocus,
+                          onTap: client.stopSpeaking, // the keyboard's microphone would hear it
                           minLines: 1,
                           maxLines: 5,
                           textCapitalization: TextCapitalization.sentences,
