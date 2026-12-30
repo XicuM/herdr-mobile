@@ -3153,6 +3153,57 @@ void main() {
       expect(s.workspaces.firstWhere((w) => w.id == spcHome).displayName, 'notes');
     });
 
+    test("The phone's terminals carry Herdr's space label, and stay the same space once Herdr places them", () async {
+      const root = 'me@raspi', space = '${HerdrClientService.phoneSpace}1';
+      final client = HerdrClientService()..setMachines([root], []);
+      final terminals = [
+        {
+          'address': 't1',
+          'state': 'live',
+          'cwd': '/home/me/proj',
+          'turn': 0,
+          'labels': {
+            HerdrClientService.oldSpaceLabel: space,
+            HerdrClientService.spaceNameLabel: 'Backend',
+            HerdrClientService.tabNameLabel: 'api',
+          },
+          'status': {'app': 'claude-code', 'state': 'working'},
+        },
+      ];
+      client.resetForTesting(root, terminals);
+      final labels = terminals.single['labels'] as Map;
+      expect(labels[HerdrClientService.spaceLabel], space);
+      expect(labels.containsKey(HerdrClientService.oldSpaceLabel), isFalse);
+      var s = client.snapshotOf(root)!;
+      expect((s.workspaces.single.id, s.workspaces.single.displayName, s.tabs.single.label), (space, 'Backend', 'api'));
+
+      // As a Herdr window writes it: no names, and a tab of its own making.
+      client.resetForTesting(root, terminals, {
+        'spaces': [
+          {
+            'id': space,
+            'name': '',
+            'folder': '/home/me/proj',
+            'tabs': [
+              {
+                'id': '${HerdrClientService.adoptedTab}t1',
+                'name': '',
+                'root': {
+                  'type': 'row',
+                  'children': [
+                    {'type': 'block', 'id': 'adopt:p:t1', 'content': {'terminal': 't1'}},
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      });
+      s = client.snapshotOf(root)!;
+      expect((s.workspaces.single.id, s.workspaces.single.displayName, s.tabs.single.label), (space, 'Backend', 'api'));
+      expect(s.agents.single.paneId, 't1');
+    });
+
     test("An agent's finished turn alerts once", () {
       const root = 'me@laptop';
       final calls = <MethodCall>[];

@@ -2241,6 +2241,7 @@ mkdir -p "$d" && cd "$d" && pwd''',
     for (final Map t in terminals) {
       final (m, local) = _local(root, t['address']);
       _conns.putIfAbsent(m, _Conn.new).terminals[local] = t;
+      _relabel(root, t);
     }
     for (final m in [root, ..._machines.where((x) => parentOf(x) == root)]) {
       // One its core can't reach just now has none in the list, but isn't without any.
@@ -2253,6 +2254,16 @@ mkdir -p "$d" && cd "$d" && pwd''',
       _syncDeliveries(m, notifyNew: notifyNew);
       _rebuild(m);
     }
+  }
+
+  /// Gives [t], seen from [root], Herdr's [spaceLabel] in place of the phone's old one.
+  void _relabel(String root, Map t) {
+    final labels = t['labels'] as Map?;
+    final old = labels?[oldSpaceLabel];
+    if (old is! String || old.isEmpty || t['state'] == 'finished') return;
+    final change = {if (labels![spaceLabel] == null) spaceLabel: old, oldSpaceLabel: ''};
+    t['labels'] = {...labels, ...change}..remove(oldSpaceLabel);
+    _conns[root]?.link?.call('terminal.label', {'terminal': t['address'], 'labels': change}).catchError((_) {});
   }
 
   /// One notification of [root]'s event stream, applied as herdr-core's `schema/README.md` says.
@@ -2330,9 +2341,11 @@ mkdir -p "$d" && cd "$d" && pwd''',
   }
 
   /// The labels of a terminal the phone made without the Herdr app: its space ([createTab],
-  /// [createWorkspace]), for a phone-made space ([phoneSpace]) the name given it by [renameWorkspace],
+  /// [createWorkspace]), the Herdr app's own label, so that any Herdr window that reaches this core places it
+  /// in its layout, making the space if it has none by that id; for a phone-made space ([phoneSpace]) the name given it by [renameWorkspace],
   /// and the name given its own tab ([termTab]) by [renameTab].
-  static const spaceLabel = 'herdr-mobile.space',
+  static const spaceLabel = 'herdr.space',
+      oldSpaceLabel = 'herdr-mobile.space', // the phone's own until 3.1, which Herdr doesn't know
       spaceNameLabel = 'herdr-mobile.space_name',
       tabNameLabel = 'herdr-mobile.tab_name',
       deliverLabel = Delivery.label;
@@ -2342,9 +2355,18 @@ mkdir -p "$d" && cd "$d" && pwd''',
   /// tabs: none are the app's, so only the phone can change them.
   static const looseSpace = 'loose:', phoneSpace = 'space:', termTab = 'term:';
 
+  /// The prefix of the id Herdr gives the tab it makes for a terminal labelled with a space ([spaceLabel]).
+  static const adoptedTab = 'adopt:tb:';
+
   /// Whether [workspaceId] is a space owned by the phone rather than the Herdr app.
   static bool isPhoneSpace(String workspaceId) =>
       workspaceId.startsWith(looseSpace) || workspaceId.startsWith(phoneSpace);
+
+  /// Whether [workspaceId] on [m] is the phone's alone: one it made is the Herdr app's too once a window has
+  /// placed it in its layout.
+  bool _isOwnSpace(String m, String workspaceId) =>
+      isPhoneSpace(workspaceId) &&
+      !((_conns[m]?.layout?['spaces'] as List?) ?? const []).any((s) => s['id'] == workspaceId);
 
   static int _spaceSeq = 0;
   static String _newPhoneSpaceId() => '$phoneSpace${DateTime.now().millisecondsSinceEpoch}_${++_spaceSeq}';
@@ -2405,18 +2427,18 @@ mkdir -p "$d" && cd "$d" && pwd''',
         for (final Map t in (s['tabs'] as List?) ?? const []) for (final (a, _) in _terminalsIn(t['root'])) a
     };
     String? labelOf(String a, String key) => (live[a]!['labels'] as Map?)?[key] as String?;
-    String? spaceOf(String a) => labelOf(a, spaceLabel);
+    String? spaceOf(String a) => labelOf(a, spaceLabel) ?? labelOf(a, oldSpaceLabel);
+    // A name the phone gave stands until the layout has one.
+    String named(Object? name, Iterable<String> terminals, String key) => name is String && name.isNotEmpty
+        ? name
+        : terminals.where(live.containsKey).map((a) => labelOf(a, key) ?? '').firstWhere((n) => n.isNotEmpty, orElse: () => '');
     final unplaced = [for (final a in live.keys) if (!inTabs.contains(a)) a];
     final phoneSpaces = <Map<String, Object?>>[];
     final phoneSpaceIds = <String>{};
     for (final a in unplaced) {
       final sid = spaceOf(a);
       if (sid != null && sid.startsWith(phoneSpace) && !appSpaceIds.contains(sid) && phoneSpaceIds.add(sid)) {
-        final name = unplaced
-            .where((x) => spaceOf(x) == sid)
-            .map((x) => labelOf(x, spaceNameLabel) ?? '')
-            .firstWhere((n) => n.isNotEmpty, orElse: () => '');
-        phoneSpaces.add({'id': sid, 'name': name});
+        phoneSpaces.add({'id': sid, 'name': ''});
       }
     }
     String folderOf(String a) => '${live[a]!['cwd'] ?? (live[a]!['foreground'] as Map?)?['cwd'] ?? ''}';
@@ -2439,10 +2461,11 @@ mkdir -p "$d" && cd "$d" && pwd''',
       for (final (j, Map tab) in [
         ...((space['tabs'] as List?) ?? const []),
         for (final a in mine)
-          {'id': '$termTab$a', 'name': labelOf(a, tabNameLabel) ?? '', 'root': {'content': {'terminal': a}}},
+          {'id': '$termTab$a', 'name': '', 'root': {'content': {'terminal': a}}},
       ].indexed) {
         final start = panes.length;
-        for (final (address, name) in _terminalsIn(tab['root'])) {
+        final terminals = [..._terminalsIn(tab['root'])];
+        for (final (address, name) in terminals) {
           if (!live.containsKey(address) || !placed.add(address)) continue;
           add(address, space['id'], tab['id'], name);
         }
@@ -2450,7 +2473,7 @@ mkdir -p "$d" && cd "$d" && pwd''',
             id: tab['id'],
             workspaceId: space['id'],
             number: j + 1,
-            label: tab['name'] ?? '',
+            label: named(tab['name'], [if (terminals.length == 1) terminals.first.$1], tabNameLabel),
             agentStatus: worst(panes.sublist(start))));
       }
       final own = panes.sublist(from);
@@ -2465,11 +2488,13 @@ mkdir -p "$d" && cd "$d" && pwd''',
           : '${(first?['foreground'] as Map?)?['cwd'] ?? first?['cwd'] ?? space['folder'] ?? ''}';
       final gitInfo = c.git[folder];
       final iconRoot = gitInfo?.top ?? folder;
+      final name = named(space['name'],
+          [if ('${space['id']}'.startsWith(phoneSpace)) for (final p in own) p.id], spaceNameLabel);
       workspaces.add(WorkspaceModel(
         id: space['id'],
         number: workspaces.length + 1,
-        name: space['name'] as String? ?? '',
-        label: (space['name'] as String?)?.isNotEmpty == true ? space['name'] : _placeName(folder),
+        name: name,
+        label: name.isNotEmpty ? name : _placeName(folder),
         agentStatus: worst(own),
         folder: folder,
         git: gitInfo,
@@ -3923,7 +3948,7 @@ fi
         );
     return _openCreated(
         m,
-        isPhoneSpace(workspaceId)
+        _isOwnSpace(m, workspaceId)
             ? await alone()
             : await _app(
                 'create tab',
@@ -4015,7 +4040,9 @@ fi
   /// by ending its terminal.
   Future<void> closeTab(String tabId, [String? m]) async {
     final on = m ?? machine;
-    Future<void> end() => _end('close tab', on, _conns[on]?.raw?.panes.where((p) => p.tabId == tabId) ?? const []);
+    // Its own by its terminal: a Herdr window may have given it a tab of the app's meanwhile.
+    Future<void> end() => _end('close tab', on,
+        _conns[on]?.raw?.panes.where((p) => p.tabId == tabId || tabId == '$termTab${p.id}') ?? const []);
     tabId.startsWith(termTab)
         ? await end()
         : await _app('close tab', 'tab.close', {'id': tabId, 'confirmed': true}, on: on, without: end);
@@ -4603,17 +4630,18 @@ tr '\0' '\n' | head -n 50 | tr '\n' '\0' | xargs -0 -r -n1 sh -c 'git diff --no-
     final m = on ?? machine;
     final panes = [...?_conns[m]?.raw?.panes.where((p) => p.workspaceId == workspaceId)];
     Future<void> end() => _end('close workspace', m, panes);
-    if (isPhoneSpace(workspaceId)) return end();
+    if (_isOwnSpace(m, workspaceId)) return end();
     final done = await _app('close workspace', 'space.close', {'id': workspaceId, 'confirmed': true}, on: m, without: end);
     if (done != null) await _end('close workspace', m, panes.where((p) => p.tabId.startsWith(termTab)));
   }
 
   Future<void> renameWorkspace(String workspaceId, String label, {String? on}) async {
     final m = on ?? machine;
-    if (isPhoneSpace(workspaceId)) {
+    final panes = [...?_conns[m]?.raw?.panes.where((p) => p.workspaceId == workspaceId)];
+    if (_isOwnSpace(m, workspaceId)) {
       // A loose folder's space becomes a phone-made one, to carry its name.
       final id = workspaceId.startsWith(looseSpace) ? _newPhoneSpaceId() : workspaceId;
-      for (final p in [...?_conns[m]?.raw?.panes.where((p) => p.workspaceId == workspaceId)]) {
+      for (final p in panes) {
         if (id != workspaceId) _label(m, p.id, spaceLabel, id);
         _label(m, p.id, spaceNameLabel, label);
       }
@@ -4625,7 +4653,21 @@ tr '\0' '\n' | head -n 50 | tr '\n' '\0' | xargs -0 -r -n1 sh -c 'git diff --no-
       notifyListeners();
       return;
     }
-    await _app('rename workspace', 'space.rename', {'id': workspaceId, 'name': label}, on: on);
+    final space = (_conns[m]?.layout?['spaces'] as List?)?.where((s) => s['id'] == workspaceId).firstOrNull as Map?;
+    // One the phone made, with no name in the layout to hide the label's.
+    final byLabel = isPhoneSpace(workspaceId) && '${space?['name'] ?? ''}'.isEmpty;
+    await _app('rename workspace', 'space.rename', {'id': workspaceId, 'name': label},
+        on: on,
+        without: !byLabel
+            ? null
+            : () async {
+                for (final p in panes) {
+                  _label(m, p.id, spaceNameLabel, label);
+                }
+                _rebuild(m);
+                notifyListeners();
+                return true;
+              });
   }
 
   /// Whether [tabId] is one of the Herdr app's tabs, whose pane names only it can change; the phone's own
@@ -4636,13 +4678,25 @@ tr '\0' '\n' | head -n 50 | tr '\n' '\0' | xargs -0 -r -n1 sh -c 'git diff --no-
   /// an empty name goes back to its number, or its terminal's title.
   Future<void> renameTab(String tabId, String name, {String? on}) async {
     final m = on ?? machine;
-    if (isAppTab(tabId)) {
-      await _app('rename tab', 'tab.rename', {'id': tabId, 'name': name}, on: m);
+    bool label(String pane) {
+      _label(m, pane, tabNameLabel, name);
+      _rebuild(m);
+      notifyListeners();
+      return true;
+    }
+
+    if (!isAppTab(tabId)) {
+      label(tabId.substring(termTab.length));
       return;
     }
-    _label(m, tabId.substring(termTab.length), tabNameLabel, name);
-    _rebuild(m);
-    notifyListeners();
+    final tab = [
+      for (final s in (_conns[m]?.layout?['spaces'] as List?) ?? const []) ...(s['tabs'] as List?) ?? const [],
+    ].where((t) => t['id'] == tabId).firstOrNull as Map?;
+    final own = [..._terminalsIn(tab?['root'])];
+    // One a Herdr window made for a terminal of the phone's, with no name in the layout to hide the label's.
+    final byLabel = tabId.startsWith(adoptedTab) && own.length == 1 && '${tab?['name'] ?? ''}'.isEmpty;
+    await _app('rename tab', 'tab.rename', {'id': tabId, 'name': name},
+        on: m, without: byLabel ? () async => label(own.single.$1) : null);
   }
 
   /// Names the pane showing [paneId] in the Herdr app; an empty name unnames it.
@@ -4663,7 +4717,7 @@ tr '\0' '\n' | head -n 50 | tr '\n' '\0' | xargs -0 -r -n1 sh -c 'git diff --no-
     final at = list.indexWhere((w) => w.id == beforeId);
     list.insertAll(at < 0 ? list.length : at, moved);
     notifyListeners();
-    for (final w in moved.where((w) => !isPhoneSpace(w.id))) {
+    for (final w in moved.where((w) => !_isOwnSpace(machine, w.id))) {
       await _app('move workspace', 'space.move', {'id': w.id, 'index': list.indexOf(w) + 1});
     }
   }
