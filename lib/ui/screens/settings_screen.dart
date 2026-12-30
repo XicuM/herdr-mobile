@@ -300,7 +300,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             SwitchListTile(
               secondary: const Icon(Icons.terminal),
               title: const Text('Terminal button'),
-              subtitle: const Text('Show it beside the message box. When the agent needs you, Answer still opens the terminal.'),
+              subtitle: const Text('Show it in the top bar. When the agent needs you, Answer still opens the terminal.'),
               value: client.chatTerminalButton,
               onChanged: client.setChatTerminalButton,
             ),

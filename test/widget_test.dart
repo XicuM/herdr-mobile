@@ -2392,6 +2392,7 @@ void main() {
 
       // The usage chip shows the remaining quota percentage
       final quotaFinder = find.text('15%');
+      expect(find.descendant(of: find.byType(AppBar), matching: quotaFinder), findsNothing); // in the message box
       expect(quotaFinder, findsOneWidget);
 
       // Tap the quota chip to open the usage sheet
@@ -4293,7 +4294,7 @@ void main() {
       expect(find.descendant(of: find.byType(BottomSheet), matching: find.byTooltip('Changes')), findsOneWidget);
     });
 
-    testWidgets('Terminal peek banner shows Back to chat for chat-capable agents in Coder Mode', (tester) async {
+    testWidgets('The top bar button leads back to the chat, with no banner over the terminal', (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
       final client = HerdrClientService()
         ..setMachines(['m1'], [])
@@ -4319,13 +4320,12 @@ void main() {
       expect(find.byType(ChatView), findsOneWidget);
       await tester.tap(find.byTooltip('Show terminal'));
       await tester.pump();
-      expect(find.text('Terminal view'), findsOneWidget);
-      expect(find.text('Back to chat'), findsOneWidget);
+      expect(find.byType(ChatView), findsNothing);
+      expect(find.text('Terminal view'), findsNothing);
 
-      await tester.tap(find.text('Back to chat'));
+      await tester.tap(find.byTooltip('Show as chat'));
       await tester.pump();
       expect(find.byType(ChatView), findsOneWidget);
-      expect(find.text('Terminal view'), findsNothing);
     });
   });
 

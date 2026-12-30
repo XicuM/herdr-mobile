@@ -998,17 +998,17 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('With chat as the default, the bottom bar toggles chat and control keys', (tester) async {
+  testWidgets('With chat as the default, the top bar toggles chat and control keys', (tester) async {
     await open(tester);
     expect(find.byType(ChatView), findsOneWidget);
-    expect(find.descendant(of: find.byType(AppBar), matching: find.byTooltip('Show terminal')), findsNothing);
+    expect(find.descendant(of: find.byType(AppBar), matching: find.byTooltip('Show terminal')), findsOneWidget);
     expect(find.byTooltip('Show terminal'), findsOneWidget);
     expect(find.byTooltip('Control keys'), findsNothing);
     await tester.tap(find.byTooltip('Show terminal'));
     await tester.pump();
     expect(find.byType(ChatView), findsNothing);
     expect(find.byType(KeyboardAccessoryBar), findsOneWidget);
-    expect(find.descendant(of: find.byType(AppBar), matching: find.byTooltip('Show as chat')), findsNothing);
+    expect(find.descendant(of: find.byType(AppBar), matching: find.byTooltip('Show as chat')), findsOneWidget);
     expect(find.byTooltip('Show as chat'), findsOneWidget);
     expect(find.byTooltip('Message box'), findsNothing);
     await tester.tap(find.byTooltip('Show as chat'));
@@ -1876,7 +1876,7 @@ void main() {
               matching: find.byWidgetPredicate((w) => w is Material && w.borderRadius == BorderRadius.circular(24)))
           .first);
       final row = [
-        for (final b in ['Show terminal', 'Model', 'Attach file', 'Send']) tester.getRect(find.byTooltip(b)),
+        for (final b in ['Model', 'Attach file', 'Send']) tester.getRect(find.byTooltip(b)),
       ];
       for (final (i, r) in row.indexed) {
         expect(r.top, greaterThanOrEqualTo(field.bottom), reason: '$i');

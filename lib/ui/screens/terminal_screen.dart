@@ -1227,6 +1227,31 @@ class _TerminalScreenState extends State<TerminalScreen> {
     return [...wsItems, ...global.where((item) => !wsItems.contains(item))];
   }
 
+  /// The quota [agent] has left, beside its model in the message box; a tap opens its usage sheet.
+  Widget _usageButton(AgentModel agent, AgentUsage usage) {
+    final used = usage.highestPercent;
+    // Grey while the reading is old or failed, as the mod dims it.
+    final color = _quotaColor(context, usage.stale ? null : used);
+    return Tooltip(
+      message: 'Usage and quotas',
+      child: InkWell(
+        canRequestFocus: false,
+        borderRadius: BorderRadius.circular(16),
+        onTap: () => _showUsage(agent, usage),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+          // With no quota there's still a balance or the day's spend to open.
+          child: used == null
+              ? Icon(Icons.data_usage, size: 16, color: color)
+              : Text(
+                  '${((1.0 - used).clamp(0.0, 1.0) * 100).round()}%',
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(color: color),
+                ),
+        ),
+      ),
+    );
+  }
+
   /// How much of a quota is [used], as a colour from the status palette: done's green while there's plenty,
   /// draft peach from 75%, needs-you red from 90%; grey when nothing is recorded, so that never looks fine.
   /// Darker on a light theme, as the statuses are.
@@ -2954,13 +2979,13 @@ class _TerminalScreenState extends State<TerminalScreen> {
     }
 
     final chat = _chat && unavailable == null;
-    final chatSwitchInBar = pane != null &&
+    final keysOnly = pane != null &&
         client.canChat(client.machine, pane.id) &&
         client.chatByDefault &&
         !client.hideMessageTerminal;
-    // The keys type into the terminal, which a chat covers. When the bottom bar switches
-    // between chat and terminal, terminal view opens straight onto the control keys.
-    final keyBar = chatSwitchInBar ? !chat : (client.keyBar && !chat);
+    // The keys type into the terminal, which a chat covers. With the chat as the place to write, the
+    // terminal opens straight onto the control keys.
+    final keyBar = keysOnly ? !chat : (client.keyBar && !chat);
 
     // An agent just started, until it's there: its terminal may be asking something first. Not where agents
     // open in their terminals, which show that themselves.
@@ -2976,12 +3001,6 @@ class _TerminalScreenState extends State<TerminalScreen> {
         : snapshot.panes.where((p) => p.workspaceId == workspace.id).toList();
     final showTabStrip = wsTabs.length > 1 || wsPanes.length > 1;
     final appBarActions = <Widget>[
-      if (!chatSwitchInBar && pane != null && client.canChat(client.machine, pane.id) && (!chat || client.chatTerminalButton))
-        IconButton(
-          icon: Icon(chat ? Icons.terminal : Icons.forum_outlined),
-          tooltip: chat ? 'Show terminal' : 'Show as chat',
-          onPressed: () => _setChat(!chat),
-        ),
       // What the space's checkout changed, its changed file count on a chip; hidden when clean or outside git
       // (still reachable inside the Workspace & tabs sheet).
       if (workspace?.git case final git? when git.changed > 0)
@@ -3019,53 +3038,12 @@ class _TerminalScreenState extends State<TerminalScreen> {
             ),
           ),
         ),
-      // The agent's usage from herdr-usage on its machine; hidden when none is recorded.
-      if (currentAgent != null && currentUsage != null)
-        Builder(
-          builder: (context) {
-            // Grey while the reading is old or failed, as the mod dims it.
-            final quotaFg = _quotaColor(context, currentUsage.stale ? null : currentUsage.highestPercent);
-            final quotaBg = quotaFg.withAlpha(35);
-            final pct = currentUsage.highestPercent != null
-                ? ((1.0 - currentUsage.highestPercent!).clamp(0.0, 1.0) * 100).round()
-                : null;
-            return Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: Tooltip(
-                message: 'Usage and quotas',
-                child: Material(
-                  color: quotaBg,
-                  borderRadius: BorderRadius.circular(16),
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    onTap: () => _showUsage(currentAgent, currentUsage),
-                    child: Container(
-                      height: 32,
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      alignment: Alignment.center,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          AgentIcon(name: currentAgent.name, size: 14, color: quotaFg),
-                          if (pct != null) ...[
-                            const SizedBox(width: 4),
-                            Text(
-                              '$pct%',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold,
-                                color: quotaFg,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            );
-          },
+      // Switches the pane between its chat and its terminal, in one place both ways.
+      if (pane != null && client.canChat(client.machine, pane.id) && (!chat || client.chatTerminalButton))
+        IconButton(
+          icon: Icon(chat ? Icons.terminal : Icons.forum_outlined),
+          tooltip: chat ? 'Show terminal' : 'Show as chat',
+          onPressed: () => _setChat(!chat, keepKeyboard: !client.hideMessageTerminal),
         ),
       if (pane != null && snapshot?.agentOf(pane.id) != null) _agentMenu(pane),
     ];
@@ -3359,30 +3337,6 @@ class _TerminalScreenState extends State<TerminalScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            if (!chat && pane != null && client.canChat(client.machine, pane.id) && client.chatByDefault)
-              Material(
-                color: scheme.surfaceContainerHighest,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-                  child: Row(
-                    children: [
-                      Icon(Icons.terminal, size: 16, color: scheme.onSurfaceVariant),
-                      const SizedBox(width: 8),
-                      Text('Terminal view',
-                          style: Theme.of(context).textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant)),
-                      const Spacer(),
-                      TextButton.icon(
-                        style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                        onPressed: () => _setChat(true),
-                        icon: const Icon(Icons.forum_outlined, size: 16),
-                        label: const Text('Back to chat'),
-                      ),
-                    ],
-                  ),
-                ),
-              )
-            else
-              const SizedBox.shrink(),
             Expanded(
               key: const ValueKey('terminal_body'),
               // Connected to its bridge, which can't show it (e.g. a machine it reaches over SSH is down), or
@@ -3667,9 +3621,9 @@ class _TerminalScreenState extends State<TerminalScreen> {
               },
             ),
             // Two places to type: the message box, or the terminal itself with the control keys in the
-            // box's place. On a chat-capable pane with chat as the default, the left button switches
-            // between chat and the terminal's control keys. Otherwise it swaps between the message box
-            // and the control keys. The keys end with the keyboard's button, which shows or hides it.
+            // box's place. On a chat-capable pane with chat as the default, the terminal has only the keys, and
+            // the top bar's button goes back to the chat. Otherwise the left button swaps between the message
+            // box and the control keys. The keys end with the keyboard's button, which shows or hides it.
             // A keyboard that is up stays up across the swap.
             // Neither while a chat starts: what's typed could answer what its agent asks.
             if (!client.hideMessageTerminal && keyBar && !starting)
@@ -3684,15 +3638,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
                     onCtrl: _tapCtrl,
                     onKey: _key,
                     onText: _send,
-                    leave: chatSwitchInBar
-                        ? Theme(
-                            data: onBackground,
-                            child: IconButton(
-                              tooltip: 'Show as chat',
-                              icon: const Icon(Icons.forum_outlined),
-                              onPressed: () => _setChat(true, keepKeyboard: true),
-                            ),
-                          )
+                    leave: keysOnly
+                        ? null
                         : Theme(
                             data: onBackground,
                             child: IconButton(
@@ -3803,23 +3750,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                               Expanded(
                                 child: Row(
                                   children: [
-                                    if (chatSwitchInBar && chat && client.chatTerminalButton)
-                                      IconButton(
-                                        visualDensity: VisualDensity.compact,
-                                        iconSize: 20,
-                                        tooltip: 'Show terminal',
-                                        icon: const Icon(Icons.terminal),
-                                        onPressed: () => _setChat(false, keepKeyboard: true),
-                                      )
-                                    else if (chatSwitchInBar && !chat)
-                                      IconButton(
-                                        visualDensity: VisualDensity.compact,
-                                        iconSize: 20,
-                                        tooltip: 'Show as chat',
-                                        icon: const Icon(Icons.forum_outlined),
-                                        onPressed: () => _setChat(true, keepKeyboard: true),
-                                      )
-                                    else if (!chat)
+                                    if (!chat)
                                       IconButton(
                                         visualDensity: VisualDensity.compact,
                                         iconSize: 20,
@@ -3913,6 +3844,10 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                               : chip();
                                         }(),
                                       ),
+                                    // The agent's usage from herdr-usage on its machine; nothing when none is
+                                    // recorded.
+                                    if (currentAgent != null && currentUsage != null)
+                                      _usageButton(currentAgent, currentUsage),
                                     if (chat && currentAgent != null && pane != null && _feed != null)
                                       ListenableBuilder(
                                         listenable: _feed!,
