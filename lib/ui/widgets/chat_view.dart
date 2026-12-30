@@ -32,6 +32,12 @@ class ChatView extends StatefulWidget {
   final VoidCallback onTerminal;
   final void Function(String text) onRetry;
   final void Function(PendingMessage pending) onSendNow;
+
+  /// Puts a message of the person's back in the message box, from its menu.
+  final void Function(String text, List<ChatAttachment> attachments)? onEdit;
+
+  /// A message was copied from its menu.
+  final VoidCallback? onCopied;
   final Future<bool> Function(QuestionPrompt prompt, List<QuestionAnswer> answers)? onAnswerQuestion;
   final Uint8List? Function(String path)? cachedAttachment;
   final Future<Uint8List?> Function(String path)? loadAttachment;
@@ -55,6 +61,8 @@ class ChatView extends StatefulWidget {
     required this.onTerminal,
     required this.onRetry,
     required this.onSendNow,
+    this.onEdit,
+    this.onCopied,
     this.onAnswerQuestion,
     this.cachedAttachment,
     this.loadAttachment,
@@ -355,6 +363,8 @@ class _ChatViewState extends State<ChatView> {
           cachedAttachment: widget.cachedAttachment,
           loadAttachment: widget.loadAttachment,
           onOpenAttachment: widget.onOpenAttachment,
+          onEdit: widget.onEdit,
+          onCopied: widget.onCopied,
           offline: widget.offline != null,
           files: widget.files,
         ),
@@ -530,6 +540,14 @@ class _ChatViewState extends State<ChatView> {
             cachedAttachment: widget.cachedAttachment,
             loadAttachment: widget.loadAttachment,
             onOpenAttachment: widget.onOpenAttachment,
+            // One that failed leaves the chat for the box; one on its way may still arrive.
+            onEdit: p.error == null || widget.onEdit == null
+                ? null
+                : (text, attachments) {
+                    widget.feed.discard(p);
+                    widget.onEdit!(text, attachments);
+                  },
+            onCopied: widget.onCopied,
             offline: widget.offline != null,
           ),
         );
@@ -782,6 +800,8 @@ class _Bubble extends StatelessWidget {
     this.cachedAttachment,
     this.loadAttachment,
     this.onOpenAttachment,
+    this.onEdit,
+    this.onCopied,
     this.offline = false,
   });
   final String text;
@@ -790,6 +810,8 @@ class _Bubble extends StatelessWidget {
   final Uint8List? Function(String path)? cachedAttachment;
   final Future<Uint8List?> Function(String path)? loadAttachment;
   final void Function(ChatAttachment attachment, Uint8List? bytes)? onOpenAttachment;
+  final void Function(String text, List<ChatAttachment> attachments)? onEdit;
+  final VoidCallback? onCopied;
   final bool offline;
 
   @override
@@ -819,47 +841,54 @@ class _Bubble extends StatelessWidget {
         );
     return Align(
       alignment: Alignment.centerRight,
-      child: Container(
-        constraints: BoxConstraints(maxWidth: pictures.isEmpty ? maxWidth : picturesWidth),
-        margin: const EdgeInsets.only(top: 16, bottom: 8),
-        decoration: BoxDecoration(color: scheme.primaryContainer, borderRadius: shape),
-        child: DefaultTextStyle.merge(
-          // As large as the replies.
-          style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: scheme.onPrimaryContainer),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (pictures.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.all(_pictureGap),
-                  child: ClipRRect(
-                    // The bubble's own corners, less the border.
-                    borderRadius: BorderRadius.vertical(
-                      top: const Radius.circular(24 - _pictureGap),
-                      bottom: Radius.circular(hasMore ? 4 : 24 - _pictureGap),
-                    ).copyWith(bottomRight: const Radius.circular(4)),
-                    child: _tiles(pictures, picturesWidth - 2 * _pictureGap, attachment),
-                  ),
-                ),
-              if (hasMore)
-                Padding(
-                  padding: EdgeInsets.fromLTRB(16, pictures.isEmpty ? 12 : 4, 16, 12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (others.isNotEmpty)
-                        Padding(
-                          padding: EdgeInsets.only(bottom: cleanText.isNotEmpty || extraImages > 0 ? 8 : 0),
-                          child: Wrap(spacing: 8, runSpacing: 8, children: [for (final a in others) attachment(a)]),
-                        ),
-                      if (extraImages > 0)
-                        Text(extraImages == 1 ? '1 image' : '$extraImages images',
-                            style: const TextStyle(fontStyle: FontStyle.italic)),
-                      if (cleanText.isNotEmpty) _Long(cleanText),
-                    ],
-                  ),
-                ),
-            ],
+      child: Padding(
+        padding: const EdgeInsets.only(top: 16, bottom: 8),
+        child: _BubbleMenu(
+          text: cleanText,
+          onEdit: onEdit == null ? null : () => onEdit!(cleanText, parsed.attachments),
+          onCopied: onCopied,
+          child: Container(
+            constraints: BoxConstraints(maxWidth: pictures.isEmpty ? maxWidth : picturesWidth),
+            decoration: BoxDecoration(color: scheme.primaryContainer, borderRadius: shape),
+            child: DefaultTextStyle.merge(
+              // As large as the replies.
+              style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: scheme.onPrimaryContainer),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (pictures.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.all(_pictureGap),
+                      child: ClipRRect(
+                        // The bubble's own corners, less the border.
+                        borderRadius: BorderRadius.vertical(
+                          top: const Radius.circular(24 - _pictureGap),
+                          bottom: Radius.circular(hasMore ? 4 : 24 - _pictureGap),
+                        ).copyWith(bottomRight: const Radius.circular(4)),
+                        child: _tiles(pictures, picturesWidth - 2 * _pictureGap, attachment),
+                      ),
+                    ),
+                  if (hasMore)
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(16, pictures.isEmpty ? 12 : 4, 16, 12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (others.isNotEmpty)
+                            Padding(
+                              padding: EdgeInsets.only(bottom: cleanText.isNotEmpty || extraImages > 0 ? 8 : 0),
+                              child: Wrap(spacing: 8, runSpacing: 8, children: [for (final a in others) attachment(a)]),
+                            ),
+                          if (extraImages > 0)
+                            Text(extraImages == 1 ? '1 image' : '$extraImages images',
+                                style: const TextStyle(fontStyle: FontStyle.italic)),
+                          if (cleanText.isNotEmpty) _Long(cleanText),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -883,6 +912,61 @@ class _Bubble extends StatelessWidget {
       ],
     );
   }
+}
+
+/// A bubble's menu, under it when it's held (or right-clicked), in place of selecting its text.
+class _BubbleMenu extends StatefulWidget {
+  const _BubbleMenu({required this.text, required this.onEdit, required this.onCopied, required this.child});
+  final String text;
+  final VoidCallback? onEdit;
+  final VoidCallback? onCopied;
+  final Widget child;
+
+  @override
+  State<_BubbleMenu> createState() => _BubbleMenuState();
+}
+
+class _BubbleMenuState extends State<_BubbleMenu> {
+  final _menu = MenuController();
+
+  /// The keyboard's, which the Scaffold keeps from what's in it: the menu would open under it.
+  EdgeInsets _insets = EdgeInsets.zero;
+
+  void _open() {
+    if (widget.text.isEmpty && widget.onEdit == null) return;
+    setState(() => _insets = MediaQueryData.fromView(View.of(context)).viewInsets);
+    _menu.open();
+  }
+
+  void _copy() {
+    Clipboard.setData(ClipboardData(text: widget.text));
+    widget.onCopied?.call();
+  }
+
+  @override
+  Widget build(BuildContext context) => SelectionContainer.disabled(
+        child: MediaQuery(
+          data: MediaQuery.of(context).copyWith(viewInsets: _insets),
+          child: MenuAnchor(
+            controller: _menu,
+            menuChildren: [
+              if (widget.text.isNotEmpty)
+                MenuItemButton(
+                    leadingIcon: const Icon(Icons.content_copy), onPressed: _copy, child: const Text('Copy')),
+              if (widget.onEdit case final edit?)
+                MenuItemButton(leadingIcon: const Icon(Icons.edit_outlined), onPressed: edit, child: const Text('Edit')),
+            ],
+            child: GestureDetector(
+              onLongPress: () {
+                Feedback.forLongPress(context);
+                _open();
+              },
+              onSecondaryTap: _open,
+              child: widget.child,
+            ),
+          ),
+        ),
+      );
 }
 
 /// An attachment inside a user message bubble: a picture cropped to its tile, or a file's chip.
@@ -1101,6 +1185,8 @@ class _Item extends StatelessWidget {
     this.cachedAttachment,
     this.loadAttachment,
     this.onOpenAttachment,
+    this.onEdit,
+    this.onCopied,
     this.offline = false,
     this.files,
   });
@@ -1113,6 +1199,8 @@ class _Item extends StatelessWidget {
   final Uint8List? Function(String path)? cachedAttachment;
   final Future<Uint8List?> Function(String path)? loadAttachment;
   final void Function(ChatAttachment attachment, Uint8List? bytes)? onOpenAttachment;
+  final void Function(String text, List<ChatAttachment> attachments)? onEdit;
+  final VoidCallback? onCopied;
   final bool offline;
   final ChatFiles? files;
 
@@ -1131,6 +1219,8 @@ class _Item extends StatelessWidget {
               cachedAttachment: cachedAttachment,
               loadAttachment: loadAttachment,
               onOpenAttachment: onOpenAttachment,
+              onEdit: onEdit,
+              onCopied: onCopied,
               offline: offline,
             ),
             if (queued) Text('Waiting for $agentName to read it', style: theme.textTheme.bodySmall),

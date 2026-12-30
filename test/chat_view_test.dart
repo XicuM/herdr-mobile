@@ -1129,6 +1129,61 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('A message of mine held has a menu to copy it or put it back in the box', (tester) async {
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String;
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await open(tester);
+    log.add(user('u2', 'Look @/f/notes.txt'));
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    Future<void> hold(String text) async {
+      await tester.longPress(find.text(text));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    await hold('Run the tests');
+    expect(find.byType(AdaptiveTextSelectionToolbar), findsNothing); // its text isn't selected
+    expect(tester.getTopLeft(find.text('Copy')).dy, greaterThan(tester.getBottomLeft(find.text('Run the tests')).dy));
+    await tester.tap(find.text('Copy'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(copied, 'Run the tests');
+    expect(find.text('Edit'), findsNothing);
+
+    // After the draft, and with its files.
+    await tester.enterText(find.byType(TextField), 'Draft');
+    await hold('Look');
+    await tester.tap(find.text('Edit'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    final box = tester.widget<TextField>(find.byType(TextField));
+    expect(box.controller!.text, 'Draft\nLook @/f/notes.txt');
+    expect(box.focusNode!.hasFocus, isTrue);
+    expect(sent, isEmpty);
+    await close(tester);
+  });
+
+  testWidgets('The menu of a message opens clear of the keyboard', (tester) async {
+    await open(tester);
+    log.add(user('u2', 'The last one'));
+    await tester.pump(const Duration(seconds: 2));
+    tester.view.viewInsets = FakeViewPadding(bottom: 250 * tester.view.devicePixelRatio);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pump();
+    await tester.pump();
+    await tester.longPress(find.text('The last one'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    final bottom = tester.view.physicalSize.height / tester.view.devicePixelRatio - 250;
+    expect(tester.getBottomLeft(find.text('Edit')).dy, lessThan(bottom));
+    await close(tester);
+  });
+
   testWidgets('Queued message shows Edit in docked tray and Edit moves it back into composer', (tester) async {
     await open(tester, status: 'working');
     await tester.enterText(find.byType(TextField), 'Check the edge case');

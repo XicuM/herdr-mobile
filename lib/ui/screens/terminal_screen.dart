@@ -1457,14 +1457,21 @@ class _TerminalScreenState extends State<TerminalScreen> {
   /// Moves a queued message back into the composer box so the user can edit it.
   void _editQueued(PendingMessage p) {
     _feed?.discard(p);
+    _editInBox(p.text);
+  }
+
+  /// Puts [text] in the message box to edit, after what's already there.
+  void _editInBox(String text) {
     final current = _message.text;
-    final updated = current.trim().isEmpty ? p.text : '$current\n${p.text}';
+    final updated = current.trim().isEmpty ? text : '$current\n$text';
     _message.value = TextEditingValue(
       text: updated,
       selection: TextSelection.collapsed(offset: updated.length),
     );
     if (_draftKey != null) TerminalScreen._drafts[_draftKey!] = updated;
     _messageFocus.requestFocus();
+    // It may have kept the focus with its keyboard put away.
+    if (Platform.isAndroid) SystemChannels.textInput.invokeMethod<void>('TextInput.show').ignore();
   }
 
   /// Compact docked tray showing queued messages directly above the composer.
@@ -3578,6 +3585,18 @@ class _TerminalScreenState extends State<TerminalScreen> {
                           onTerminal: () => _setChat(false, visit: true),
                           onRetry: (text) => _sendChat(text),
                           onSendNow: (p) => client.sendPending(client.machine, pane.id, p),
+                          onEdit: (text, attachments) {
+                            final agent = _currentAgent()?.name;
+                            _editInBox([
+                              if (text.isNotEmpty) text,
+                              for (final a in attachments)
+                                if (a.path case final path?) AttachedImage.formatReference(agent, path).trimRight(),
+                            ].join(' '));
+                          },
+                          onCopied: () {
+                            if (client.systemShowsCopies) return;
+                            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Copied')));
+                          },
                           onAnswerQuestion: _answerQuestion,
                           cachedAttachment: (path) => client.cachedAttachment(client.machine, path),
                           loadAttachment: (path) => client.loadAttachment(client.machine, pane.id, path),
