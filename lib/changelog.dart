@@ -3,6 +3,23 @@ import 'package:flutter/material.dart';
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
+    '3.2.0',
+    [
+      'The bottom bar has Inbox, Spaces and Machines. Spaces lists each computer\'s spaces with their agents; machines are switched and added on Machines. Assistant mode is gone.',
+      'Reply to an agent that has finished straight from its notification, which now shows what it last said.',
+      'Have replies read aloud: one with the speaker under it, or each as the agent finishes.',
+      'Swipe an agent in the list to act on it at once, as in Gmail.',
+      'Swipe the top bar\'s title or the message box\'s buttons sideways to go to the next chat.',
+      'Pick the model and its reasoning effort together, and read an agent\'s plan in the chat.',
+      'The control keys are a fixed grid with everything in sight, and an Enter key. Double-tap Ctrl to lock it.',
+      'One button in the top bar switches between chat and terminal, and the usage is in the message box, after the model.',
+      'Hold a message of yours to copy it or edit it again.',
+      'Tap a line in Changes to quote it in your message.',
+      'Agents started from the phone show in Herdr on every computer.',
+      'Chats read more of what Antigravity, Codex and Claude Code write: how background tasks ended, failed commands and progress.',
+    ]
+  ),
+  (
     '3.1.0',
     [
       'Switch between Assistant and Coder mode from the top left, or from the computer panel in Assistant mode.',
