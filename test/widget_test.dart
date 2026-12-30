@@ -303,15 +303,15 @@ void main() {
       await tester.pump();
       expect(tester.testTextInput.isVisible, isFalse);
       expect(client.keyBar, isFalse);
-      expect(find.text('ESC'), findsNothing);
+      expect(find.text('Esc'), findsNothing);
       expect(find.byType(TextField), findsOneWidget);
 
       // The control keys come only from their button.
       await tester.tap(find.byTooltip('Control keys'));
       await tester.pump();
       expect(client.keyBar, isTrue);
-      expect(find.text('ESC'), findsOneWidget);
-      expect(find.text('CTRL'), findsOneWidget);
+      expect(find.text('Esc'), findsOneWidget);
+      expect(find.text('Ctrl'), findsOneWidget);
       expect(find.byType(TextField), findsNothing);
 
       // Only the keyboard button beside the keys opens it.
@@ -586,7 +586,7 @@ void main() {
       await tester.tap(find.byTooltip('Control keys'));
       await tester.pump();
       expect(find.byType(TextField), findsNothing);
-      expect(find.text('ESC'), findsOneWidget);
+      expect(find.text('Esc'), findsOneWidget);
       await tester.tap(find.byTooltip('Message box'));
       await tester.pump();
       expect(find.byType(TextField), findsOneWidget);

@@ -3,19 +3,33 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:xterm/xterm.dart';
 
-/// The keys a phone keyboard can't type. CTRL is owned by the screen so it also applies to typed keys.
+/// The keys a phone keyboard can't type, all in sight and always in the same place: two rows of six, the arrows
+/// an inverted T under the right thumb beside Enter; one row where it's wide (a phone on its side, a tablet).
+/// CTRL is owned by the screen so it also applies to typed keys.
 class KeyboardAccessoryBar extends StatefulWidget {
   final bool ctrl;
+
+  /// CTRL stays armed after a key, until tapped again.
+  final bool ctrlLocked;
   final VoidCallback onCtrl;
   final void Function(TerminalKey key, {bool shift}) onKey;
   final void Function(String text) onText;
 
+  /// What leaves the keys (back to the message box); ^D takes its place when there's nowhere to go.
+  final Widget? leave;
+
+  /// The button that shows or hides the soft keyboard.
+  final Widget keyboard;
+
   const KeyboardAccessoryBar({
     super.key,
     required this.ctrl,
+    this.ctrlLocked = false,
     required this.onCtrl,
     required this.onKey,
     required this.onText,
+    this.leave,
+    required this.keyboard,
   });
 
   @override
@@ -23,7 +37,11 @@ class KeyboardAccessoryBar extends StatefulWidget {
 }
 
 class _KeyboardAccessoryBarState extends State<KeyboardAccessoryBar> {
+  static const _gap = 4.0;
+  static const _height = 48.0;
+
   Timer? _repeat;
+  int? _held; // the pointer whose arrow repeats
 
   @override
   void dispose() {
@@ -31,65 +49,138 @@ class _KeyboardAccessoryBarState extends State<KeyboardAccessoryBar> {
     super.dispose();
   }
 
-  /// M3 tonal buttons, [width] wide and 48 dp tall like the message box they replace. CTRL turns filled while
-  /// armed; ^C uses the error container. [repeat] keys fire again every 60 ms while held.
-  Widget _key(double width, String label, VoidCallback onTap,
-      {bool repeat = false, bool active = false, bool danger = false}) {
-    final scheme = Theme.of(context).colorScheme;
-    final style = FilledButton.styleFrom(
-      minimumSize: const Size(0, 48),
-      padding: EdgeInsets.zero,
-      backgroundColor: danger ? scheme.errorContainer : null,
-      foregroundColor: danger ? scheme.onErrorContainer : null,
-    );
-    void tap() {
-      HapticFeedback.selectionClick();
-      onTap();
-    }
-
-    final text = FittedBox(fit: BoxFit.scaleDown, child: Text(label));
-    Widget key = active
-        ? FilledButton(style: style, onPressed: tap, child: text)
-        : FilledButton.tonal(style: style, onPressed: tap, child: text);
-
-    if (repeat) {
-      key = GestureDetector(
-        onLongPressStart: (_) {
-          HapticFeedback.selectionClick();
-          onTap();
-          // Holding a second key takes over from the first, whose timer would otherwise never stop.
-          _repeat?.cancel();
-          _repeat = Timer.periodic(const Duration(milliseconds: 60), (_) => onTap());
-        },
-        onLongPressEnd: (_) => _repeat?.cancel(),
-        onLongPressCancel: () => _repeat?.cancel(),
-        child: key,
-      );
-    }
-    return Padding(padding: const EdgeInsets.symmetric(horizontal: 2), child: SizedBox(width: width, child: key));
+  void _press(VoidCallback onTap) {
+    HapticFeedback.selectionClick();
+    onTap();
   }
 
-  /// The keys share the row out, but never narrower than a 48 dp touch target: past that, it scrolls sideways.
+  Widget _key(Widget child, VoidCallback onTap, {Color? background, Color? foreground}) {
+    final scheme = Theme.of(context).colorScheme;
+    final color = foreground ?? scheme.onSecondaryContainer;
+    return Semantics(
+      button: true,
+      child: Material(
+        color: background ?? scheme.secondaryContainer,
+        borderRadius: BorderRadius.circular(12),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          canRequestFocus: false, // the terminal keeps it, and its keyboard
+          onTap: onTap,
+          child: Center(
+            child: IconTheme.merge(
+              data: IconThemeData(color: color, size: 20),
+              child: DefaultTextStyle.merge(
+                style: Theme.of(context).textTheme.labelLarge?.copyWith(color: color),
+                textAlign: TextAlign.center,
+                child: FittedBox(fit: BoxFit.scaleDown, child: child),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _text(String label, VoidCallback onTap, {Color? foreground}) =>
+      _key(Text(label), () => _press(onTap), foreground: foreground);
+
+  /// Acts as the finger lands, then again every 60 ms once held for 300 ms.
+  Widget _arrow(IconData icon, String label, TerminalKey key) {
+    void send() => widget.onKey(key);
+    void release(PointerEvent e) {
+      if (e.pointer != _held) return;
+      _repeat?.cancel();
+      _held = null;
+    }
+
+    return Semantics(
+      button: true,
+      label: label,
+      excludeSemantics: true,
+      onTap: () => _press(send), // a screen reader's tap has no pointer
+      child: Listener(
+        onPointerDown: (e) {
+          _press(send);
+          // Holding a second arrow takes over from the first.
+          _repeat?.cancel();
+          _held = e.pointer;
+          _repeat = Timer(const Duration(milliseconds: 300), () {
+            _repeat = Timer.periodic(const Duration(milliseconds: 60), (_) => send());
+          });
+        },
+        onPointerUp: release,
+        onPointerCancel: release,
+        // The ink only: the listener has already sent it.
+        child: _key(Icon(icon), () {}),
+      ),
+    );
+  }
+
+  Widget _ctrl() {
+    final scheme = Theme.of(context).colorScheme;
+    return Semantics(
+      toggled: widget.ctrl,
+      child: _key(
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Ctrl'),
+            if (widget.ctrlLocked) ...[
+              const SizedBox(width: 2),
+              const Icon(Icons.lock, size: 14, semanticLabel: 'locked'),
+            ],
+          ],
+        ),
+        () => _press(widget.onCtrl),
+        background: widget.ctrl ? scheme.primary : null,
+        foreground: widget.ctrl ? scheme.onPrimary : null,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final w = widget;
+    final scheme = Theme.of(context).colorScheme;
+    final leave = w.leave ?? _text('^D', () => w.onText('\x04'));
+    final esc = _text('Esc', () => w.onKey(TerminalKey.escape));
+    final tab = _text('Tab', () => w.onKey(TerminalKey.tab));
+    final shiftTab = _text('Shift\nTab', () => w.onKey(TerminalKey.tab, shift: true));
+    final interrupt = _text('^C', () => w.onText('\x03'), foreground: scheme.error);
+    final enter = _key(
+      const Icon(Icons.keyboard_return, semanticLabel: 'Enter'),
+      () => _press(() => w.onKey(TerminalKey.enter)),
+      background: scheme.primary,
+      foreground: scheme.onPrimary,
+    );
+    final left = _arrow(Icons.arrow_back, 'Left', TerminalKey.arrowLeft);
+    final down = _arrow(Icons.arrow_downward, 'Down', TerminalKey.arrowDown);
+    final up = _arrow(Icons.arrow_upward, 'Up', TerminalKey.arrowUp);
+    final right = _arrow(Icons.arrow_forward, 'Right', TerminalKey.arrowRight);
+
     return LayoutBuilder(builder: (context, constraints) {
-      final width = (constraints.maxWidth / 9 - 4).clamp(48.0, double.infinity);
-      return SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: [
-            _key(width, 'ESC', () => w.onKey(TerminalKey.escape)),
-            _key(width, '^C', () => w.onText('\x03'), danger: true),
-            _key(width, 'TAB', () => w.onKey(TerminalKey.tab)),
-            _key(width, '⇧TAB', () => w.onKey(TerminalKey.tab, shift: true)),
-            _key(width, 'CTRL', w.onCtrl, active: w.ctrl),
-            _key(width, '←', () => w.onKey(TerminalKey.arrowLeft), repeat: true),
-            _key(width, '↓', () => w.onKey(TerminalKey.arrowDown), repeat: true),
-            _key(width, '↑', () => w.onKey(TerminalKey.arrowUp), repeat: true),
-            _key(width, '→', () => w.onKey(TerminalKey.arrowRight), repeat: true),
-          ],
-        ),
+      final rows = constraints.maxWidth >= 12 * (_height + _gap)
+          ? [
+              [leave, esc, tab, shiftTab, _ctrl(), interrupt, w.keyboard, left, down, up, right, enter],
+            ]
+          : [
+              [esc, tab, shiftTab, _ctrl(), up, enter],
+              [leave, interrupt, w.keyboard, left, down, right],
+            ];
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        spacing: _gap,
+        children: [
+          for (final row in rows)
+            SizedBox(
+              height: _height,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: _gap,
+                children: [for (final key in row) Expanded(child: key)],
+              ),
+            ),
+        ],
       );
     });
   }

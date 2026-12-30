@@ -168,6 +168,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
   Timer? _staleTimer;
   late final AppLifecycleListener _lifecycle;
   bool _ctrl = false;
+  bool _ctrlLocked = false; // it stays armed after a key
+  Timer? _ctrlTap; // runs while a second tap on CTRL would lock it
   SharedPreferences? _prefs;
   List<String> _history = []; // sent messages, newest first, shared by every pane
   List<String> _recentCommands = []; // sent slash commands (`/models`…), newest first, for one-tap resend
@@ -914,14 +916,15 @@ class _TerminalScreenState extends State<TerminalScreen> {
     );
   }
 
-  /// Everything typed or tapped reaches the pane here, with an armed CTRL applied once. Typing while
-  /// scrolled back returns to the live screen first, so you see what you type.
+  /// Everything typed or tapped reaches the pane here, with an armed CTRL applied once, or to every
+  /// key while it's locked. Typing while scrolled back returns to the live screen first, so you see what you
+  /// type.
   void _send(String data) {
     _toLive();
     if (_ctrl) {
       final c = data.length == 1 ? data.codeUnitAt(0) : -1;
       if (c == 0x20 || (c >= 0x40 && c < 0x7f)) data = String.fromCharCode(c & 0x1f);
-      setState(() => _ctrl = false);
+      setState(() => _ctrl = _ctrlLocked);
     }
     _ptyChannel?.sendInput(data);
   }
@@ -930,7 +933,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
   void _key(TerminalKey key, {bool shift = false}) {
     final ctrl = _ctrl;
     _toLive();
-    setState(() => _ctrl = false);
+    setState(() => _ctrl = _ctrlLocked);
     _terminal.keyInput(key, shift: shift, ctrl: ctrl);
   }
 
@@ -2481,7 +2484,30 @@ class _TerminalScreenState extends State<TerminalScreen> {
     ]);
   }
 
-  /// Opens the soft keyboard into the terminal, from the keyboard button beside the control keys.
+  bool get _keyboardUp => _termFocus.hasFocus && MediaQuery.viewInsetsOf(context).bottom > 0;
+
+  /// Arms CTRL for the next key, or lets go of it; a double tap locks it. It opens the keyboard, which has the
+  /// letters it's for, but only once no second tap can come, since the keys move up with it.
+  void _tapCtrl() {
+    final second = _ctrl && (_ctrlTap?.isActive ?? false); // not once a key has used it
+    _ctrlTap?.cancel();
+    if (second) {
+      setState(() => _ctrl = _ctrlLocked = true);
+      if (!_keyboardUp) _openKeyboard();
+      return;
+    }
+    setState(() {
+      _ctrl = !_ctrl;
+      _ctrlLocked = false;
+    });
+    if (!_ctrl) return;
+    _ctrlTap = Timer(kDoubleTapTimeout, () {
+      // Not when an arrow has used it already, or the keys are gone.
+      if (mounted && _ctrl && !_keyboardUp) _openKeyboard();
+    });
+  }
+
+  /// Opens the soft keyboard into the terminal, from the keyboard button among the control keys, or CTRL.
   void _openKeyboard() {
     _termFocus.canRequestFocus = true;
     _view.currentState?.requestKeyboard();
@@ -2568,7 +2594,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
         _termFocus.unfocus();
       }
       // A CTRL armed for the terminal's next key isn't for later.
-      _ctrl = false;
+      _ctrl = _ctrlLocked = false;
     } else if (keyboardUp) {
       // Lift the chat wrapper's focus exclusion before requesting focus so the hand-off completes
       // before the message TextField unmounts on the rebuild.
@@ -2918,6 +2944,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
       if (shown != null && client.speaking.value == shown) client.stopSpeaking();
     });
     client.viewing(false);
+    _ctrlTap?.cancel();
     _termScroll.dispose();
     _onMessageChanged();
     _message.removeListener(_onMessageChanged);
@@ -3759,53 +3786,49 @@ class _TerminalScreenState extends State<TerminalScreen> {
                 child: Container(
                   color: background,
                   padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
-                  child: Row(
-                    children: [
-                      if (chatSwitchInBar)
-                        Theme(
-                          data: onBackground,
-                          child: IconButton(
-                            tooltip: 'Show as chat',
-                            icon: const Icon(Icons.forum_outlined),
-                            onPressed: () => _setChat(true, keepKeyboard: true),
+                  child: KeyboardAccessoryBar(
+                    ctrl: _ctrl,
+                    ctrlLocked: _ctrlLocked,
+                    onCtrl: _tapCtrl,
+                    onKey: _key,
+                    onText: _send,
+                    leave: chatSwitchInBar
+                        ? Theme(
+                            data: onBackground,
+                            child: IconButton(
+                              tooltip: 'Show as chat',
+                              icon: const Icon(Icons.forum_outlined),
+                              onPressed: () => _setChat(true, keepKeyboard: true),
+                            ),
+                          )
+                        : Theme(
+                            data: onBackground,
+                            child: IconButton(
+                              tooltip: 'Message box',
+                              icon: const Icon(Icons.chat_bubble_outline),
+                              onPressed: () {
+                                // Focus moves before the swap, in one frame.
+                                if (MediaQuery.viewInsetsOf(context).bottom > 0) _messageFocus.requestFocus();
+                                // A CTRL armed for the terminal's next key isn't for later.
+                                _ctrl = _ctrlLocked = false;
+                                client.setKeyBar(false);
+                              },
+                            ),
                           ),
-                        )
-                      else
-                        Theme(
-                          data: onBackground,
-                          child: IconButton(
-                            tooltip: 'Message box',
-                            icon: const Icon(Icons.chat_bubble_outline),
-                            onPressed: () {
-                              // Focus moves before the swap, in one frame.
-                              if (MediaQuery.viewInsetsOf(context).bottom > 0) _messageFocus.requestFocus();
-                              client.setKeyBar(false);
-                            },
-                          ),
-                        ),
-                      Expanded(
-                        child: KeyboardAccessoryBar(
-                          ctrl: _ctrl,
-                          onCtrl: () => setState(() => _ctrl = !_ctrl),
-                          onKey: _key,
-                          onText: _send,
-                        ),
-                      ),
-                      Theme(
-                        data: onBackground,
-                        child: _termFocus.hasFocus && MediaQuery.viewInsetsOf(context).bottom > 0
-                            ? IconButton(
-                                tooltip: 'Hide keyboard',
-                                icon: const Icon(Icons.keyboard_hide_outlined),
-                                onPressed: _termFocus.unfocus,
-                              )
-                            : IconButton(
-                                tooltip: 'Keyboard',
-                                icon: const Icon(Icons.keyboard_outlined),
-                                onPressed: _openKeyboard,
-                              ),
-                      ),
-                    ],
+                    keyboard: Theme(
+                      data: onBackground,
+                      child: _keyboardUp
+                          ? IconButton(
+                              tooltip: 'Hide keyboard',
+                              icon: const Icon(Icons.keyboard_hide_outlined),
+                              onPressed: _termFocus.unfocus,
+                            )
+                          : IconButton(
+                              tooltip: 'Keyboard',
+                              icon: const Icon(Icons.keyboard_outlined),
+                              onPressed: _openKeyboard,
+                            ),
+                    ),
                   ),
                 ),
               ),
