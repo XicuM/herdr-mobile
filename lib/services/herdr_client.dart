@@ -40,12 +40,8 @@ enum SwipeAction {
 /// [send] sends the message (Shift+Enter inserts a new line).
 enum EnterBehavior { newline, send }
 
-/// What the inbox's sections are: how urgent its agents are, or the space they're in.
-enum InboxGroup { priority, space }
-
-/// Where assistant mode's chats are on a machine: their space, the folder it's in (to make it again once its
-/// last chat has gone) and the agent a new one runs (its key in [HerdrClientService.agentsOn]).
-typedef AssistantSetup = ({String space, String folder, String agent});
+/// What New last started: the machine, the space there and the agent's key (empty for a terminal).
+typedef LastNew = ({String machine, String space, String agent});
 
 /// One machine's state: for a machine the phone dials ([HerdrClientService.parentOf] null), its herdr-core
 /// link; for one that core reaches, the root's link carries it. Its terminals and layout make [raw].
@@ -156,7 +152,7 @@ class HerdrClientService extends ChangeNotifier {
   /// Panes that never raise an alert, as `machine/pane_id`.
   Set<String> _muted = {};
 
-  InboxGroup _inboxGroup = InboxGroup.priority;
+  LastNew? _lastNew;
 
   /// Whether agents with a chat open in it, rather than in their terminal.
   bool _chatByDefault = true;
@@ -167,10 +163,6 @@ class HerdrClientService extends ChangeNotifier {
   /// The agents switched to the other view, as `machine/pane_id`.
   Set<String> _otherView = {};
 
-  /// Assistant mode: only the chats of one space, on one machine ([assistantMachine], [assistantSetup]).
-  bool _assistant = false;
-  String? _assistantMachine;
-  Map<String, AssistantSetup> _assistantSetups = {};
 
   bool _keyBar = false;
   VolumeKeys _volumeKeys = VolumeKeys.fontSize;
@@ -719,9 +711,7 @@ class HerdrClientService extends ChangeNotifier {
   /// [m]'s SSH target (`user@host`) when a bridge reaches it, once that bridge has listed it.
   String? targetOf(String m) => _targets[m];
 
-  /// [m]'s agents, less those assistant mode leaves out.
-  Iterable<AgentModel> _agentsShown(String m) =>
-      (snapshotOf(m)?.agents ?? const <AgentModel>[]).where((a) => !_assistant || inAssistant(m, a.paneId));
+  Iterable<AgentModel> _agentsShown(String m) => snapshotOf(m)?.agents ?? const <AgentModel>[];
 
   /// What [m]'s agents are doing, e.g. "1 needs you · 2 working", in the alerts' words.
   String summaryOf(String m) {
@@ -818,208 +808,46 @@ class HerdrClientService extends ChangeNotifier {
 
   /// Whether [paneId] on [m] is shown as a chat rather than its terminal.
   bool isChat(String m, String paneId) =>
-      canChat(m, paneId) && (_assistant || _otherView.contains('$m/$paneId') != _chatByDefault);
+      canChat(m, paneId) && _otherView.contains('$m/$paneId') != _chatByDefault;
 
   void setChat(String m, String paneId, bool on) {
-    if (_assistant) return notifyListeners(); // always chats there: coder mode's choice stays as it was
     final key = '$m/$paneId';
     _otherView = on != _chatByDefault ? {..._otherView, key} : ({..._otherView}..remove(key));
     SharedPreferences.getInstance().then((p) => p.setStringList('other_view_panes', _otherView.toList()));
     notifyListeners();
   }
 
-  /// Whether the app shows only the chats of [assistantMachine]'s space, rather than every machine, space and
-  /// tab (coder mode). It only changes what the phone shows: a chat is an agent in an ordinary space.
-  bool get assistant => _assistant;
+  /// What New last started, null when nothing yet.
+  LastNew? get lastNew => _lastNew;
 
-  void setAssistant(bool on) {
-    _assistant = on;
-    SharedPreferences.getInstance().then((p) => p.setBool('assistant_mode', on));
-    if (on) _toAssistantMachine();
-    for (final m in _conns.keys) {
-      if (_conns[m]!.raw != null) _show(m);
-    }
-    notifyListeners();
+  void setLastNew(String m, String space, [Map? agent]) {
+    final last = _lastNew = (machine: m, space: space, agent: '${agent?['key'] ?? ''}');
+    SharedPreferences.getInstance().then((p) => p.setStringList('last_new', [last.machine, last.space, last.agent]));
   }
 
-  /// The one machine assistant mode shows: the one picked there, else the one on screen; empty with none.
-  String get assistantMachine =>
-      _assistantMachine != null && _machines.contains(_assistantMachine) ? _assistantMachine! : _machine;
-
-  void setAssistantMachine(String m) {
-    _assistantMachine = m;
-    _saveAssistant();
-    _toAssistantMachine();
-    notifyListeners();
-  }
-
-  void _toAssistantMachine() {
-    final m = assistantMachine;
-    if (m.isNotEmpty && m != _machine) _setActive(m);
-  }
-
-  /// [m]'s space and default agent in assistant mode, null until they're picked.
-  AssistantSetup? assistantSetup(String m) => _assistantSetups[m];
-
-  void setAssistantSetup(String m, AssistantSetup setup) {
-    _assistantMachine = m;
-    _assistantSetups = {..._assistantSetups, m: setup};
-    _saveAssistant();
-    _toAssistantMachine();
-    notifyListeners();
-  }
-
-  void _saveAssistant() {
-    final machine = _assistantMachine;
-    final setups = jsonEncode({
-      for (final e in _assistantSetups.entries)
-        e.key: {'space': e.value.space, 'folder': e.value.folder, 'agent': e.value.agent}
-    });
-    SharedPreferences.getInstance().then((p) {
-      if (machine != null) p.setString('assistant_machine', machine);
-      p.setString('assistant_setups', setups);
-    });
-  }
-
-  void _loadAssistant(SharedPreferences p) {
-    _assistant = p.getBool('assistant_mode') ?? false;
-    _assistantMachine = p.getString('assistant_machine');
-    try {
-      final saved = jsonDecode(p.getString('assistant_setups') ?? '{}') as Map;
-      _assistantSetups = {
-        for (final e in saved.entries)
-          '${e.key}': (space: '${e.value['space']}', folder: '${e.value['folder']}', agent: '${e.value['agent']}')
-      };
-    } catch (e) {
-      debugPrint('Reading the assistant setup failed: $e');
-    }
-  }
-
-  /// What [m] would start with: the space on screen there, else its first, else its home; and Claude Code,
-  /// else the first agent installed.
-  AssistantSetup suggestedSetup(String m) {
-    final s = snapshotOf(m);
-    final on = s?.panes.where((p) => p.id == _conns[m]?.selectedPaneId).firstOrNull?.workspaceId;
-    final ws = s?.workspaces.where((w) => w.id == on).firstOrNull ?? s?.workspaces.firstOrNull;
-    final agents = assistantAgents(m);
-    return (
-      space: ws?.id ?? _newPhoneSpaceId(),
-      folder: ws?.folder ?? '',
-      agent: '${(agents.where((a) => '${a['key']}'.startsWith('claude')).firstOrNull ?? agents.first)['key']}',
-    );
-  }
-
-  /// A setup in [path] on [m], made there if it's missing; null when it can't be (reported to [onError]).
-  Future<({String space, String folder})?> assistantFolder(String m, String path) async {
-    try {
-      final r = await _exec(m, [
-        'sh',
-        '-c',
-        r'''case $1 in "~") d=$HOME;; "~/"*) d=$HOME/${1#"~/"};; /*) d=$1;; *) d=$HOME/$1;; esac
-mkdir -p "$d" && cd "$d" && pwd''',
-        'sh', path,
-      ]);
-      if (r.code != 0) throw r.err.trim();
-      return (space: _newPhoneSpaceId(), folder: r.out.trim());
-    } catch (e) {
-      onError?.call('Could not use that folder: $e');
-      return null;
-    }
-  }
-
-  /// The agents a chat on [m] can start ([agentsOn]), Claude Code when it isn't known which are there.
-  List<Map> assistantAgents(String m) => switch (agentsOn(m)) {
-        [] => const [
-            {'key': 'claude', 'name': 'Claude Code', 'run': ['claude']}
-          ],
-        final known => known,
-      };
-
-  /// Whether [paneId] on [m] is one of assistant mode's: in its space, or a helper of one that is.
-  bool inAssistant(String m, String paneId, [SessionSnapshot? on]) {
-    final space = _assistantSetups[m]?.space, s = on ?? snapshotOf(m);
-    if (space == null || s == null || m != assistantMachine) return false;
-    String? id = paneId;
-    for (var i = 0; i < 8 && id != null; i++) {
-      final at = s.panes.where((p) => p.id == id).firstOrNull?.workspaceId ?? '';
-      if (at.isNotEmpty) return at == space;
-      id = s.agentOf(id)?.parent;
-    }
-    return false;
-  }
-
-  /// How many agents that assistant mode leaves out need the person.
-  int get waitingInCoder => [
-        for (final m in _machines)
-          if (!isHidden(m))
-            for (final a in snapshotOf(m)?.agents ?? const <AgentModel>[])
-              if (a.status == 'blocked' && !inAssistant(m, a.paneId)) a
-      ].length;
-
-  /// The chat (`machine/pane`) just started, until its agent says it's there.
+  /// The agent (`machine/pane`) just started, until it says it's there.
   String? _starting;
   bool isStarting(String m, String paneId) =>
       _starting == '$m/$paneId' && snapshotOf(m)?.agentOf(paneId) == null;
 
-  /// Starts a chat in assistant mode's space with [agent] (one of [assistantAgents]), by default its own, and
-  /// selects it. A space gone with its last chat is made again in its folder. False when it couldn't.
-  Future<bool> newChat([Map? agent]) async {
-    final m = assistantMachine, setup = _assistantSetups[m];
-    if (setup == null) return false;
-    if (!isConnected(m) || _conns[m]!.restored) {
-      onError?.call('${nameOf(m)} is not connected');
-      return false;
-    }
-    _toAssistantMachine();
-    final agents = assistantAgents(m);
-    final run = agent ?? agents.where((a) => a['key'] == setup.agent).firstOrNull ?? agents.first;
-    final ws = _conns[m]!.raw?.workspaces.where((w) => w.id == setup.space).firstOrNull;
-    final String? pane;
-    if (ws != null && !isPhoneSpace(ws.id)) {
-      pane = await createTab(ws.id, run);
-    } else {
-      var space = setup.space;
-      if (!isPhoneSpace(space)) {
-        space = _newPhoneSpaceId();
-        setAssistantSetup(m, (space: space, folder: setup.folder, agent: setup.agent));
-      }
-      pane = _openCreated(
-          m,
-          await _newTerminal('start a chat', m,
-              cwd: setup.folder,
-              argv: run['run'] as List,
-              space: space.startsWith(looseSpace) ? null : space,
-              spaceName: space.startsWith(phoneSpace) ? ws?.name : null));
-    }
-    if (pane == null) return false;
-    _starting = '$m/$pane';
-    notifyListeners();
-    return true;
-  }
+  /// The agents (keys in [agentsOn]) known to report their status once they're up, so worth waiting for.
+  static const _reporting = {'claude', 'antigravity', 'agy', 'codex', 'opencode'};
 
   /// Whether [pane]'s tab shows other terminals too, so that its name isn't only this one's.
   bool _isSplit(SessionSnapshot s, PaneModel pane) => s.panes.where((p) => p.tabId == pane.tabId).length > 1;
 
-  /// The name a person gave the chat in [paneId], empty for none: its pane's, or its tab's, but not the
+  /// The name a person gave the agent in [paneId], empty for none: its pane's, or its tab's, but not the
   /// agent's, which a new tab in the Herdr app is called.
-  String chatName(String m, String paneId) {
+  String agentLabel(String m, String paneId) {
     final s = snapshotOf(m), pane = s?.panes.where((p) => p.id == paneId).firstOrNull;
     if (s == null || pane == null || pane.tabId.isEmpty) return '';
     if (pane.name.isNotEmpty) return pane.name;
     final label = _isSplit(s, pane) ? '' : s.tabs.where((t) => t.id == pane.tabId).firstOrNull?.label ?? '';
-    return assistantAgents(m).any((a) => a['name'] == label) ? '' : label;
+    return label == 'Claude Code' || agentsOn(m).any((a) => a['name'] == label) ? '' : label;
   }
 
-  /// What a chat is called: its name, else the agent's summary.
-  String chatTitle(String m, String paneId) {
-    final name = chatName(m, paneId);
-    if (name.isNotEmpty) return name;
-    final title = snapshotOf(m)?.panes.where((p) => p.id == paneId).firstOrNull?.terminalTitle ?? '';
-    return title.isEmpty ? 'New chat' : title;
-  }
-
-  /// Names the chat in [paneId]; an empty name goes back to the agent's summary.
-  Future<void> renameChat(String m, String paneId, String name) async {
+  /// Names the agent in [paneId]; an empty name goes back to the agent's summary.
+  Future<void> renameAgent(String m, String paneId, String name) async {
     final s = snapshotOf(m), pane = s?.panes.where((p) => p.id == paneId).firstOrNull;
     if (s == null || pane == null || pane.tabId.isEmpty) return;
     pane.name.isNotEmpty || (_isSplit(s, pane) && isAppTab(pane.tabId))
@@ -1054,16 +882,7 @@ mkdir -p "$d" && cd "$d" && pwd''',
     notifyListeners();
   }
 
-  /// How the inbox is grouped; assistant mode has only one space, so there it's always by priority.
-  InboxGroup get inboxGroup => _assistant ? InboxGroup.priority : _inboxGroup;
-
-  void setInboxGroup(InboxGroup group) {
-    _inboxGroup = group;
-    SharedPreferences.getInstance().then((p) => p.setString('inbox_group', group.name));
-    notifyListeners();
-  }
-
-  bool get chatByDefault => _chatByDefault || _assistant;
+  bool get chatByDefault => _chatByDefault;
 
   /// Every agent follows the new default, those switched by hand included.
   void setChatByDefault(bool on) {
@@ -1914,7 +1733,7 @@ mkdir -p "$d" && cd "$d" && pwd''',
     notifyListeners();
   }
 
-  bool get hideMessageTerminal => _hideMessageTerminal && !_assistant;
+  bool get hideMessageTerminal => _hideMessageTerminal;
 
   void setHideMessageTerminal(bool v) {
     _hideMessageTerminal = v;
@@ -1946,8 +1765,10 @@ mkdir -p "$d" && cd "$d" && pwd''',
     _hideMessageTerminal = p.getBool('hide_message_terminal') ?? false;
     _enterBehavior = EnterBehavior.values.asNameMap()[p.getString('enter_behavior')] ?? EnterBehavior.newline;
     _muted = (p.getStringList('muted_panes') ?? []).toSet();
+    if (p.getStringList('last_new') case [final m, final space, final agent]) {
+      _lastNew = (machine: m, space: space, agent: agent);
+    }
     _aloud = (p.getStringList('read_aloud_panes') ?? []).toSet();
-    _inboxGroup = InboxGroup.values.asNameMap()[p.getString('inbox_group')] ?? InboxGroup.priority;
     _chatByDefault = p.getBool('chat_by_default') ?? true;
     _chatOptions = ChatOptions(
       thinking: p.getBool('chat_thinking') ?? true,
@@ -1979,8 +1800,6 @@ mkdir -p "$d" && cd "$d" && pwd''',
     _spaceColors = _pairs(p.getStringList('space_colors') ?? []);
     final active = p.getString('hc_active');
     _machine = active != null && _machines.contains(active) ? active : _machines.firstOrNull ?? '';
-    _loadAssistant(p);
-    if (_assistant) _toAssistantMachine();
     _machines.forEach(_restore);
   }
 
@@ -2005,7 +1824,6 @@ mkdir -p "$d" && cd "$d" && pwd''',
     _sync();
     final on = _machines
         .where((m) => !_off.contains(m) && (parentOf(m) == null || !_off.contains(parentOf(m)!)))
-        .where((m) => !_assistant || m == assistantMachine)
         .toList();
     if (!_alerts || on.isEmpty) {
       if (!_statusSent || _lastStatus != null) {
@@ -3144,10 +2962,6 @@ fi
     _machines = _machines.where((x) => !gone.contains(x)).toList();
     _names = {..._names}..removeWhere((k, _) => gone.contains(k));
     _off = _off.difference(gone.toSet());
-    if (gone.any(_assistantSetups.containsKey)) {
-      _assistantSetups = {..._assistantSetups}..removeWhere((k, _) => gone.contains(k));
-      _saveAssistant();
-    }
     _saveMachines();
   }
 
@@ -3250,8 +3064,6 @@ fi
     if (name.isNotEmpty) _names[to] = name;
     if (to != m) {
       final (active, off) = (machine, _off.contains(m));
-      if (_assistantSetups[m] case final setup?) _assistantSetups = {..._assistantSetups, to: setup};
-      if (_assistantMachine == m) _assistantMachine = to;
       _forget([m, ..._machines.where((x) => parentOf(x) == m)]);
       if (off) _off = {..._off, to};
       if (active == m || parentOf(active) == m) _setActive(to);
@@ -3451,9 +3263,7 @@ fi
   /// `parent`, on its machine), a level deeper each, unless they're pinned. Pinned ones come first, then by
   /// [sections] (no status counts as idle), then most recently changed first. An agent's [section] is its
   /// own status or a helper's more urgent one, where a helper's done is its own news (idle for its parent),
-  /// and its helpers are in it too; pinned ones are in `pinned`. Grouped by space ([inboxGroup]), a section is
-  /// a space instead (`space:<machine>/<id>`), in the machines' and their spaces' own order so they stay put,
-  /// its agents in the order above.
+  /// and its helpers are in it too; pinned ones are in `pinned`.
   List<({(String, SessionSnapshot, AgentModel, PaneModel?) row, int depth, String section})> agentTree() {
     final rows = <(String, SessionSnapshot, AgentModel, PaneModel?)>[];
     for (final m in _machines) {
@@ -3462,11 +3272,6 @@ fi
       if (s == null) continue;
       final pane = {for (final p in s.panes) p.id: p};
       for (final a in s.agents) {
-        // Assistant mode has its space's chats, and their helpers only while one needs the person.
-        if (_assistant &&
-            (!inAssistant(m, a.paneId, s) || (a.parent != null && !a.pinned && a.status != 'blocked'))) {
-          continue;
-        }
         rows.add((m, s, a, pane[a.paneId]));
       }
     }
@@ -3494,29 +3299,7 @@ fi
     int recent((String, SessionSnapshot, AgentModel, PaneModel?) x, (String, SessionSnapshot, AgentModel, PaneModel?) y) =>
         switch (at(y).compareTo(at(x))) { 0 => (y.$3.stateChangeSeq ?? 0) - (x.$3.stateChangeSeq ?? 0), final c => c };
     int order((String, SessionSnapshot, AgentModel, PaneModel?) r) => r.$3.pinned ? -1 : urgency(r);
-    final bySpace = inboxGroup == InboxGroup.space;
-    // Each space's place; an agent in none goes after its machine's.
-    final places = <String, int>{};
-    if (bySpace) {
-      for (final m in _machines) {
-        for (final ws in snapshotOf(m)?.workspaces ?? const <WorkspaceModel>[]) {
-          places['$m/${ws.id}'] = places.length;
-        }
-        places['$m/'] = places.length;
-      }
-    }
-    String spaceOf((String, SessionSnapshot, AgentModel, PaneModel?) r) {
-      final key = '${r.$1}/${r.$4?.workspaceId ?? ''}';
-      return places.containsKey(key) ? key : '${r.$1}/';
-    }
-
-    int place((String, SessionSnapshot, AgentModel, PaneModel?) r) =>
-        !bySpace || r.$3.pinned ? -1 : places[spaceOf(r)]!;
-    tops.sort((x, y) => place(x) != place(y)
-        ? place(x) - place(y)
-        : order(x) != order(y)
-            ? order(x) - order(y)
-            : recent(x, y));
+    tops.sort((x, y) => order(x) != order(y) ? order(x) - order(y) : recent(x, y));
     final out = <({(String, SessionSnapshot, AgentModel, PaneModel?) row, int depth, String section})>[];
     void add((String, SessionSnapshot, AgentModel, PaneModel?) r, int depth, String section) {
       out.add((row: r, depth: depth, section: section));
@@ -3534,11 +3317,7 @@ fi
       add(
           r,
           0,
-          r.$3.pinned
-              ? 'pinned'
-              : bySpace
-                  ? 'space:${spaceOf(r)}'
-                  : sections[urgency(r)]);
+          r.$3.pinned ? 'pinned' : sections[urgency(r)]);
     }
     return out;
   }
@@ -3571,7 +3350,7 @@ fi
       final s = snapshotOf(m);
       if (s == null) continue;
       for (final a in s.agents) {
-        if (a.status == 'blocked' && (!_assistant || inAssistant(m, a.paneId))) urgent.add((m, a.paneId));
+        if (a.status == 'blocked') urgent.add((m, a.paneId));
       }
     }
     if (urgent.isEmpty) {
@@ -3579,7 +3358,7 @@ fi
         final s = snapshotOf(m);
         if (s == null) continue;
         for (final a in s.agents) {
-          if (a.status == 'done' && (!_assistant || inAssistant(m, a.paneId))) urgent.add((m, a.paneId));
+          if (a.status == 'done') urgent.add((m, a.paneId));
         }
       }
     }
@@ -3709,10 +3488,7 @@ fi
             agents: s.agents.where((a) => panes.any((p) => p.id == a.paneId)).toList(),
           );
     final wasInBefore = before?.panes.any((p) => p.id == c.selectedPaneId) ?? false;
-    if (_assistant) {
-      // A chat gone goes back to the list, not to another terminal.
-      if (wasInBefore && !now.panes.any((p) => p.id == c.selectedPaneId)) c.selectedPaneId = null;
-    } else if (c.selectedPaneId == null || (wasInBefore && !now.panes.any((p) => p.id == c.selectedPaneId))) {
+    if (c.selectedPaneId == null || (wasInBefore && !now.panes.any((p) => p.id == c.selectedPaneId))) {
       // Everything hidden isn't herdr left empty: no new workspace for that.
       c.selectedPaneId = now.panes.isEmpty && s.panes.isNotEmpty ? null : _fallbackPane(m, c.selectedPaneId, before, now);
     }
@@ -3799,7 +3575,7 @@ fi
       if (!_alerts && !aloud) continue;
       final said = _keepChat(m, pane.id, aloud: aloud)..ignore();
       _keep(m, now: true);
-      if (_muted.contains('$m/${pane.id}') || (_assistant && !inAssistant(m, pane.id, now))) continue;
+      if (_muted.contains('$m/${pane.id}')) continue;
       if (aloud) _readAloud(m, pane.id, said, seq, asking: blocked).ignore();
       if (!_alerts) continue;
       if (blocked && !_alertBlocked) continue;
@@ -4004,7 +3780,7 @@ fi
           space: workspaceId.startsWith(looseSpace) ? null : workspaceId,
           spaceName: workspaceId.startsWith(phoneSpace) && ws != null && ws.name.isNotEmpty ? ws.name : null,
         );
-    return _openCreated(
+    final id = _openCreated(
         m,
         _isOwnSpace(m, workspaceId)
             ? await alone()
@@ -4017,6 +3793,11 @@ fi
                   if (agent != null) ...{'name': agent['name'], 'argv': agent['run']},
                 },
                 without: alone));
+    if (id != null && _reporting.contains(agent?['key'])) {
+      _starting = '$m/$id';
+      notifyListeners();
+    }
+    return id;
   }
 
   /// A new terminal on [m] by herdr-core alone: [argv] (else its shell) in [cwd], a tab of its own in
@@ -4206,7 +3987,6 @@ fi
   void _alertDelivery(Delivery d) {
     final m = d.machine;
     if (!_alerts || (_watching(m) && (d.paneId == null || d.paneId == selectedPaneId))) return;
-    if (_assistant && (d.paneId == null || !inAssistant(m, d.paneId!))) return;
     if (d.paneId != null && _muted.contains('$m/${d.paneId}')) return;
     final snap = snapshotOf(m);
     final pane = snap?.panes.where((p) => p.id == d.paneId).firstOrNull;
@@ -4702,10 +4482,6 @@ tr '\0' '\n' | head -n 50 | tr '\n' '\0' | xargs -0 -r -n1 sh -c 'git diff --no-
       for (final p in panes) {
         if (id != workspaceId) _label(m, p.id, spaceLabel, id);
         _label(m, p.id, spaceNameLabel, label);
-      }
-      if (_assistantSetups[m] case final setup? when setup.space == workspaceId && id != workspaceId) {
-        _assistantSetups = {..._assistantSetups, m: (space: id, folder: setup.folder, agent: setup.agent)};
-        _saveAssistant();
       }
       _rebuild(m);
       notifyListeners();

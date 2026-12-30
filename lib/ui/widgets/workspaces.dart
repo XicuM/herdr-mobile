@@ -6,8 +6,8 @@ import '../../models/session.dart';
 import '../../services/herdr_client.dart';
 import 'machines.dart';
 
-/// The machines whose spaces are hidden in the drawer, and the main checkouts (`machine/workspace`) whose
-/// worktrees are; static so it outlives the drawer.
+/// The machines whose spaces are hidden in Spaces, and the main checkouts (`machine/workspace`) whose
+/// worktrees are; static so it outlives the page.
 final _folded = <String>{};
 
 /// GitLab's seven colours for a project without a logo, in its order (`gl-avatar-identicon-bg1`…`7`; purple is there
@@ -64,13 +64,12 @@ class ProjectIcon extends StatelessWidget {
   }
 }
 
-/// The home screen's drawer, modelled on Herdr's spaces sidebar in M3's navigation drawer: every machine under a
-/// section header (its icon, name, a + for a new space while connected, the arrow that hides its spaces, and
-/// its switch, coloured as it is, at the right; hold it to move it); and the connected ones' spaces in the Herdr
-/// app's order, each a line: its coloured mark, its name and on the right its branch ([gitTail]), as Herdr's
-/// sidebar; a linked worktree is nested under its repo's main checkout. Tap one
-/// to open its terminal ([open]); hold it and lift for its actions (or right-click), hold it and drag to
-/// reorder it, with its worktrees. The app keeps the order, so the desktop follows.
+/// The Spaces page, modelled on Herdr's spaces sidebar: each connected machine ([shows]) as a section (its icon,
+/// its name and the arrow that hides its spaces; no header when there's only one), and its spaces in the Herdr app's order, each a line: its project's icon, its name and on the right its
+/// branch ([gitTail]); a linked worktree is nested under its repo's main checkout. Under each, its agents
+/// ([agentsOf]). Tap a space to open its terminal ([open]); hold it and lift for its actions (or right-click),
+/// hold it and drag to reorder it, with its worktrees. The app keeps the order, so the desktop follows.
+/// Machines are switched, added and edited on their own page ([MachineList]).
 class WorkspaceList extends StatelessWidget {
   final HerdrClientService client;
   final VoidCallback open;
@@ -78,22 +77,25 @@ class WorkspaceList extends StatelessWidget {
   /// Whether the current workspace is marked: not when no terminal is showing.
   final bool showCurrent;
 
-  /// When true and there is exactly one connected machine, omit its redundant section header.
-  final bool hideSingleMachineHeader;
+  /// The rows of a space's agents (machine, space), under it.
+  final List<Widget> Function(String m, String space)? agentsOf;
 
   const WorkspaceList({
     super.key,
     required this.client,
     required this.open,
     this.showCurrent = true,
-    this.hideSingleMachineHeader = false,
+    this.agentsOf,
   });
+
+  /// Whether [m]'s spaces are here: it's connected and has said which it has.
+  static bool shows(HerdrClientService client, String m) =>
+      !client.isHidden(m) && client.isConnected(m) && client.errorOf(m) == null && client.snapshotOf(m) != null;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    bool ready(String m) => client.isConnected(m) && client.errorOf(m) == null && client.snapshotOf(m) != null;
     // Requests go to the active machine, so each acts on its row's machine first.
     void at(String m, VoidCallback action) {
       if (client.machine != m) client.switchMachine(m);
@@ -120,7 +122,7 @@ class WorkspaceList extends StatelessWidget {
             autofocus: isCurrent,
             selected: isCurrent,
             // A worktree's branch icon where its repo's name starts; a repo's arrow under its machine's, 36dp
-            // from the drawer's edge.
+            // from the edge.
             contentPadding: tree
                 ? const EdgeInsets.only(left: 52, right: 24)
                 : trailing != null
@@ -162,7 +164,14 @@ class WorkspaceList extends StatelessWidget {
           ),
         ),
       );
-      return drag == null ? tile : ReorderableDelayedDragStartListener(index: drag, child: tile);
+      final line = drag == null ? tile : ReorderableDelayedDragStartListener(index: drag, child: tile);
+      final agents = agentsOf?.call(m, ws.id) ?? const <Widget>[];
+      if (agents.isEmpty) return line;
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        // Rows of the agents' own shape, not the spaces' pills.
+        children: [line, ListTileTheme(data: const ListTileThemeData(), child: Column(children: agents))],
+      );
     }
 
     // A hide/show arrow (v shown, > hidden, as Herdr's) for what [key] names: a machine's spaces or a repo's worktrees.
@@ -179,21 +188,18 @@ class WorkspaceList extends StatelessWidget {
           ),
         );
 
-    final singleReady = hideSingleMachineHeader && client.machines.length == 1 && ready(client.machines.first);
+    final machines = client.machines.where((m) => shows(client, m)).toList();
 
     return StatefulBuilder(
         builder: (context, setState) => ListView(
-              padding: EdgeInsets.only(bottom: hideSingleMachineHeader ? 88 : 16),
+              padding: const EdgeInsets.only(bottom: 88),
               children: [
-                for (final m in client.machines) ...[
-                  if (!singleReady) ...[
+                for (final m in machines) ...[
+                  if (machines.length > 1) ...[
                   // The machine as a section title in Herdr's order: its icon (a computer the phone dials, a server
-                  // one reaches) over the spaces' circles and its name over theirs, in title small; on the right
-                  // while connected a + for a new space, else how it is in a word, then the arrow that hides its
-                  // spaces, and last its switch, coloured as it is (green connected, the error colour on error,
-                  // grey otherwise). Tap its icon, name or word for its page, with the whole error; hold it and lift (or
-                  // right-click) to move it among its siblings. A hairline across the drawer between them.
-                  if (m != client.machines.first)
+                  // one reaches) over the spaces' and its name over theirs; on the right the arrow that hides its
+                  // spaces. A hairline between them.
+                  if (m != machines.first)
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
                       child: Divider(height: 1, thickness: 1, color: scheme.outlineVariant),
@@ -202,11 +208,7 @@ class WorkspaceList extends StatelessWidget {
                     padding: const EdgeInsets.fromLTRB(12, 8, 16, 0),
                     child: Row(
                       children: [
-                        // What it is and how: the part that opens its page, its pill stopping short of the controls.
                         Expanded(
-                          child: InkWell(
-                            customBorder: const StadiumBorder(),
-                            onTap: () => showMachinePage(context, client, m),
                             child: ConstrainedBox(
                               constraints: const BoxConstraints(minHeight: 40),
                               child: Padding(
@@ -229,64 +231,17 @@ class WorkspaceList extends StatelessWidget {
                                           overflow: TextOverflow.ellipsis,
                                           style: theme.textTheme.titleSmall?.copyWith(color: scheme.outline)),
                                     ),
-                                    if (!ready(m) && !client.isOff(m)) ...[
-                                      const SizedBox(width: 8),
-                                      Flexible(
-                                        child: Text(
-                                            client.errorOf(m) != null
-                                                ? 'unreachable'
-                                                : HerdrClientService.parentOf(m) != null &&
-                                                        !client.isConnected(HerdrClientService.parentOf(m)!)
-                                                    ? 'waiting'
-                                                    : 'connecting…',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: theme.textTheme.bodySmall?.copyWith(
-                                                color: client.errorOf(m) != null ? scheme.error : scheme.outline)),
-                                      ),
-                                    ],
                                   ],
                                 ),
                               ),
                             ),
-                          ),
                         ),
-                        if (ready(m)) ...[
-                          Focus(
-                            skipTraversal: true,
-                            child: IconButton(
-                              tooltip: 'New workspace on ${client.nameOf(m)}',
-                              visualDensity: VisualDensity.compact,
-                              color: scheme.outline,
-                              icon: const Icon(Icons.add),
-                              onPressed: () => at(m, client.createWorkspace),
-                            ),
-                          ),
-                          fold(m, 'spaces', setState),
-                        ],
-                        // Smaller than M3's to sit in the header, but still a 48dp target.
-                        SizedBox(
-                          width: 48,
-                          height: 48,
-                          child: Transform.scale(
-                            scale: 0.7,
-                            child: Switch(
-                              value: !client.isOff(m),
-                              activeTrackColor: client.errorOf(m) != null
-                                  ? scheme.error
-                                  : ready(m)
-                                      ? Colors.green
-                                      : scheme.outline,
-                              activeColor: Colors.white,
-                              onChanged: (on) => on ? client.connect(m) : client.disconnect(m),
-                            ),
-                          ),
-                        ),
+                        fold(m, 'spaces', setState),
                       ],
                     ),
                   ),
                   ],
-                  if (ready(m) && (singleReady || !_folded.contains(m)))
+                  if (machines.length == 1 || !_folded.contains(m))
                     Builder(builder: (context) {
                       final spaces = client.snapshotOf(m)!.workspaces;
                       if (spaces.isEmpty) {
@@ -385,10 +340,10 @@ Widget? gitTail(WorkspaceModel ws, bool tree, ColorScheme scheme, {bool selected
       maxLines: 1, overflow: TextOverflow.ellipsis, style: selected ? null : TextStyle(color: scheme.outline));
 }
 
-/// A drawer's items as M3's navigation drawer draws them, but 48dp, as dense as Herdr's sidebar: 12dp in from its
+/// The Spaces page's items as M3's navigation drawer draws them, but 48dp, as dense as Herdr's sidebar: 12dp in from its
 /// sides (each row's own padding), a pill when selected, the icon 16dp into it and the label 12dp after, in
-/// label large. The spaces' drawer and [MachineList].
-ListTileThemeData drawerTiles(ThemeData theme) => ListTileThemeData(
+/// label large.
+ListTileThemeData spaceTiles(ThemeData theme) => ListTileThemeData(
       minTileHeight: 48,
       minVerticalPadding: 8,
       shape: const StadiumBorder(),
@@ -403,86 +358,7 @@ ListTileThemeData drawerTiles(ThemeData theme) => ListTileThemeData(
       subtitleTextStyle: theme.textTheme.bodyMedium,
     );
 
-/// The workspaces panel, as the home screen's button and the terminal's header open it: every machine that's on
-/// with its workspaces. [open] runs once one is picked, to show it.
-class WorkspacesDrawer extends StatefulWidget {
-  final HerdrClientService client;
-  final VoidCallback open;
-
-  final bool showCurrent;
-
-  const WorkspacesDrawer(
-      {super.key, required this.client, required this.open, this.showCurrent = true});
-
-  @override
-  State<WorkspacesDrawer> createState() => _WorkspacesDrawerState();
-}
-
-class _WorkspacesDrawerState extends State<WorkspacesDrawer> {
-  // Branches move and commits come outside the app: opened, it asks git again.
-  @override
-  void initState() {
-    super.initState();
-    widget.client.refreshGit();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Drawer(
-      child: SafeArea(
-        child: ListTileTheme(
-          data: drawerTiles(theme),
-          child: Shortcuts(
-            shortcuts: const {
-              SingleActivator(LogicalKeyboardKey.arrowDown): DirectionalFocusIntent(TraversalDirection.down),
-              SingleActivator(LogicalKeyboardKey.arrowUp): DirectionalFocusIntent(TraversalDirection.up),
-              SingleActivator(LogicalKeyboardKey.arrowDown, alt: true): DirectionalFocusIntent(TraversalDirection.down),
-              SingleActivator(LogicalKeyboardKey.arrowUp, alt: true): DirectionalFocusIntent(TraversalDirection.up),
-            },
-            child: FocusTraversalGroup(
-              policy: ReadingOrderTraversalPolicy(),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // A + adds inside what it's beside: this one a machine, a machine's a space there. At the
-                  // header's right, centred over the machines' switches.
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(28, 20, 20, 6),
-                    child: Row(
-                      children: [
-                        Expanded(child: Text('Spaces', style: theme.textTheme.titleLarge)),
-                        if (canReorderMachines(widget.client))
-                          IconButton(
-                            tooltip: 'Reorder machines',
-                            visualDensity: VisualDensity.compact,
-                            color: theme.colorScheme.onSurface,
-                            icon: const Icon(Icons.swap_vert),
-                            onPressed: () => showReorderMachinesDialog(context, widget.client),
-                          ),
-                        IconButton(
-                          tooltip: 'Add machine',
-                          visualDensity: VisualDensity.compact,
-                          color: theme.colorScheme.onSurface,
-                          icon: const Icon(Icons.add),
-                          onPressed: () => showMachinePage(context, widget.client),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Expanded(
-                      child: WorkspaceList(client: widget.client, open: widget.open, showCurrent: widget.showCurrent)),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// A workspace's menu, from a hold or a right-click in the drawer or search ([HoldMenu]), as Herdr's own:
+/// A workspace's menu, from a hold or a right-click in Spaces or search ([HoldMenu]), as Herdr's own:
 /// Rename and Close, done by the Herdr app on that machine; New worktree and Open worktree in git; Remove
 /// worktree for a linked one. [onShow] runs once a new or opened worktree is selected, to show it.
 Future<void> showWorkspaceContextMenu(
@@ -700,12 +576,12 @@ Future<bool> _showUndoSnackBar(
   return completer.future;
 }
 
-/// Asks for the name of the chat in [paneId] on [m] and gives it; empty goes back to the agent's summary.
-Future<void> renameChatDialog(BuildContext context, HerdrClientService client, String m, String paneId) async {
+/// Asks for the name of the agent in [paneId] on [m] and gives it; empty goes back to its summary.
+Future<void> renameAgentDialog(BuildContext context, HerdrClientService client, String m, String paneId) async {
   final summary = client.snapshotOf(m)?.panes.where((p) => p.id == paneId).firstOrNull?.terminalTitle ?? '';
-  final name = await prompt(context, 'Rename chat', 'Name',
-      initial: client.chatName(m, paneId), hint: summary.isEmpty ? null : summary);
-  if (name != null) await client.renameChat(m, paneId, name.trim());
+  final name = await prompt(context, 'Rename agent', 'Name',
+      initial: client.agentLabel(m, paneId), hint: summary.isEmpty ? null : summary);
+  if (name != null) await client.renameAgent(m, paneId, name.trim());
 }
 
 /// Hides what [keys] name (`machine/id` of panes, tabs or workspaces) at once and runs [close] once the

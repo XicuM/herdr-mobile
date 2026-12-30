@@ -15,13 +15,6 @@ enum _Page {
   const _Page(this.title, this.about, this.icon);
   final String title, about;
 
-  /// The same in assistant mode, which leaves some settings out.
-  String get aboutChats => switch (this) {
-        list => 'What swiping a chat does',
-        chat => 'Text size and what it shows',
-        message => 'The Enter key',
-        _ => about,
-      };
   final IconData icon;
 }
 
@@ -89,14 +82,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         );
 
-    String pageTitle(_Page p) => client.assistant && p == _Page.list ? 'Chat list' : p.title;
     List<Widget> page() => switch (_page) {
       null => [
             for (final p in _Page.values)
               ListTile(
                 leading: Icon(p.icon),
-                title: Text(pageTitle(p)),
-                subtitle: Text(client.assistant ? p.aboutChats : p.about),
+                title: Text(p.title),
+                subtitle: Text(p.about),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => setState(() => _page = p),
               ),
@@ -253,13 +245,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
           ],
       _Page.chat => [
-            if (!client.assistant) const ListTile(
+            const ListTile(
               leading: Icon(Icons.forum_outlined),
               title: Text('Default view'),
               subtitle: Text('What Claude, Antigravity and OpenCode agents open in. The button in the top bar switches just one. '
                   'Other agents always open in their terminal.'),
             ),
-            if (!client.assistant) Padding(
+            Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
               child: SegmentedButton<bool>(
                 segments: const [
@@ -408,7 +400,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
           ],
       _Page.message => [
-            if (!client.assistant) SwitchListTile(
+            SwitchListTile(
               secondary: const Icon(Icons.chat_bubble_outline),
               title: const Text('Hide message bar'),
               subtitle: const Text('Hide the message box and control keys under the terminal. The chat keeps its message box.'),
@@ -454,7 +446,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   onPressed: widget.onClose,
                 )
               : null,
-          title: Text(_page == null ? 'Settings' : pageTitle(_page!)),
+          title: Text(_page == null ? 'Settings' : _page!.title),
           actions: [
             Padding(
               padding: const EdgeInsets.only(right: 12),

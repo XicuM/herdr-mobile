@@ -3,10 +3,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../services/herdr_client.dart';
 
-/// Some machines ([only]: search results, the machines a core reaches on its page), each with its icon (a
+/// Some machines ([only]: all on the Machines page, a search's results), each with its icon (a
 /// computer the phone dials, a server one reaches), how it's doing under its name (a dot and words), and a
-/// switch. Tap one to edit or remove it ([showMachinePage]); reorder machines from the drawer header
-/// ([showReorderMachinesDialog]). The drawer lists every machine ([WorkspaceList]).
+/// switch. Tap one to edit or remove it ([showMachinePage]); the page's top bar reorders them
+/// ([showReorderMachinesDialog]).
 class MachineList extends StatelessWidget {
   final HerdrClientService client;
   final List<String> only;
@@ -109,82 +109,6 @@ Widget? machineStatusIcon(HerdrClientService client, String m, ColorScheme schem
 /// A saved machine [m]'s settings, or with none Add machine: one dialog for both, on every screen.
 void showMachinePage(BuildContext context, HerdrClientService client, [String? m]) =>
     showDialog<void>(context: context, builder: (_) => _MachineDialog(client: client, machine: m));
-
-/// Bottom sheet listing all saved machines with status, switches, reorder and add controls.
-void showMachinesSheet(BuildContext context, HerdrClientService client) {
-  client.discoverMachines();
-  showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    showDragHandle: true,
-    builder: (context) {
-      final theme = Theme.of(context);
-      return ListenableBuilder(
-        listenable: client,
-        builder: (context, _) => ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.75),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 12, 8),
-                child: Row(
-                  children: [
-                    Expanded(child: Text('Machines', style: theme.textTheme.titleLarge)),
-                    if (canReorderMachines(client))
-                      IconButton(
-                        tooltip: 'Reorder machines',
-                        icon: const Icon(Icons.swap_vert),
-                        onPressed: () => showReorderMachinesDialog(context, client),
-                      ),
-                    IconButton(
-                      tooltip: 'Add machine',
-                      icon: const Icon(Icons.add),
-                      onPressed: () => showMachinePage(context, client),
-                    ),
-                  ],
-                ),
-              ),
-              if (client.machines.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.desktop_windows_outlined, size: 40, color: theme.colorScheme.outline),
-                      const SizedBox(height: 12),
-                      Text('No machines', style: theme.textTheme.titleMedium),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Add a computer running Herdr, by its SSH target, to see its agents.',
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                      ),
-                      const SizedBox(height: 16),
-                      FilledButton.icon(
-                        onPressed: () => showMachinePage(context, client),
-                        icon: const Icon(Icons.add),
-                        label: const Text('Add a machine'),
-                      ),
-                    ],
-                  ),
-                )
-              else
-                Flexible(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.only(bottom: 16),
-                    child: MachineList(client: client, only: client.machines),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      );
-    },
-  );
-}
 
 /// Whether any machine has a sibling to reorder with.
 bool canReorderMachines(HerdrClientService client) {
@@ -305,11 +229,11 @@ class _ReorderMachinesDialog extends StatelessWidget {
   }
 }
 
-/// A machine in a dialog over the drawer. A saved one: its status dot by its name, why it fails (with Copy)
-/// when it does, while its switch is the drawer's; its SSH target and name, the command that lets this phone log in there, Forget
+/// A machine in a dialog. A saved one: its status dot by its name, why it fails (with Copy)
+/// when it does, while its switch is the Machines page's; its SSH target and name, the command that lets this phone log in there, Forget
 /// its host key when that's why it fails, and Remove. A new one (no [machine]): where it's dialed from (this
 /// phone, or a connected machine whose herdr-core adds it with `hc machine add`), its target, name and the
-/// key. Remote machines are the drawer's own sections.
+/// key. Remote machines are the Machines page's own rows.
 class _MachineDialog extends StatefulWidget {
   final HerdrClientService client;
   final String? machine;

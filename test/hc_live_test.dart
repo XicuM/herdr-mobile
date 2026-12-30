@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:herdr_mobile/models/transcript.dart';
 import 'package:herdr_mobile/services/chat_feed.dart';
 import 'package:herdr_mobile/services/harness_models.dart';
+import 'package:herdr_mobile/models/session.dart';
 import 'package:herdr_mobile/services/hc.dart';
 import 'package:herdr_mobile/services/herdr_client.dart';
 import 'package:herdr_mobile/services/pty_channel.dart';
@@ -157,33 +158,42 @@ void main() {
     }
   }, skip: !local || Platform.environment['HC_BLOCKED_TEST'] != '1');
 
-  test('Assistant mode starts a chat in its folder, in a space of its own', () async {
+  test('New starts an agent in its space\'s folder, and it can be named', () async {
     TestWidgetsFlutterBinding.ensureInitialized();
     SharedPreferences.setMockInitialValues({});
-    final dir = await Directory.systemTemp.createTemp('herdr-assistant');
+    final dir = await Directory.systemTemp.createTemp('herdr-new');
     final link = await HcLink.local();
-    final client = HerdrClientService()..setMachines(['local'], [], ['local']);
-    await client.connectForTesting('local', link);
+    final client = HerdrClientService()..setMachines(['local'], []);
+    client.switchMachine('local');
+    final space = '${HerdrClientService.phoneSpace}test-${DateTime.now().microsecondsSinceEpoch}';
+    final started = <String>[];
     try {
-      final folder = await client.assistantFolder('local', '${dir.path}/chats');
-      expect(folder?.folder, '${dir.path}/chats');
-      client
-        ..setAssistantSetup('local', (space: folder!.space, folder: folder.folder, agent: 'claude'))
-        ..setAssistant(true);
-      // Not an agent, which would cost: what runs doesn't matter here.
-      expect(await client.newChat({'key': 'sleep', 'name': 'Sleep', 'run': ['sleep', '30']}), isTrue);
-      final pane = client.selectedPaneId!;
-      for (var i = 0; i < 50 && !client.inAssistant('local', pane); i++) {
-        await Future.delayed(const Duration(milliseconds: 100));
+      final first = await link.call('terminal.run', {
+        'argv': ['sleep', '30'],
+        'cwd': dir.path,
+        'labels': {HerdrClientService.spaceLabel: space},
+      }) as Map;
+      started.add(first['address'] as String);
+      await client.connectForTesting('local', link);
+      Future<void> until(bool Function() done) async {
+        for (var i = 0; i < 50 && !done(); i++) {
+          await Future.delayed(const Duration(milliseconds: 100));
+        }
       }
-      expect(client.inAssistant('local', pane), isTrue);
-      expect(client.cwdOf('local', pane), folder.folder);
-      expect(client.snapshotOf('local')!.workspaces.singleWhere((w) => w.id == folder.space).displayName, 'chats');
-      await client.renameChat('local', pane, 'Named');
-      expect(client.chatTitle('local', pane), 'Named');
+
+      PaneModel? pane(String id) => client.snapshotOf('local')?.panes.where((p) => p.id == id).firstOrNull;
+      await until(() => pane(started.first) != null);
+      // Not an agent, which would cost: what runs doesn't matter here.
+      final id = await client.createTab(space, {'key': 'sleep', 'name': 'Sleep', 'run': ['sleep', '30']});
+      started.add(id!);
+      await until(() => pane(id) != null);
+      expect(pane(id)?.workspaceId, space);
+      expect(client.cwdOf('local', id), dir.path);
+      await client.renameAgent('local', id, 'Named');
+      expect(client.agentLabel('local', id), 'Named');
     } finally {
-      if (client.selectedPaneId case final pane? when client.inAssistant('local', pane)) {
-        await link.call('terminal.kill', {'terminal': pane}).catchError((_) => null);
+      for (final id in started) {
+        await link.call('terminal.kill', {'terminal': id}).catchError((_) => null);
       }
       client.dispose();
       await dir.delete(recursive: true);
