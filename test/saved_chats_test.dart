@@ -1,11 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:herdr_mobile/changelog.dart';
 import 'package:herdr_mobile/models/transcript.dart';
 import 'package:herdr_mobile/services/chat_feed.dart';
+import 'package:herdr_mobile/services/hc.dart';
 import 'package:herdr_mobile/services/herdr_client.dart';
 import 'package:herdr_mobile/services/saved_chats.dart';
 import 'package:herdr_mobile/ui/screens/agents_home_screen.dart';
@@ -225,6 +226,123 @@ void main() {
   Map<String, dynamic> event(String type, Map data) =>
       {'method': 'event', 'params': {'terminal': 't1', 'type': type, 'data': data}};
   Map<String, dynamic> status(String state) => event('status', {'status': {'app': 'claude-code', 'state': state}});
+
+  group('alerts', () {
+    late List<MethodCall> native;
+    const android = MethodChannel('herdr/android');
+
+    Future<HerdrClientService> finished(WidgetTester tester) async {
+      native = [];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(android, (call) async {
+        if (call.method == 'alert' || call.method == 'cancel') native.add(call);
+        return null;
+      });
+      final c = (await client())..setAlerts(true);
+      c.chatExec = (_) async =>
+          (code: 0, out: 'chat s1 1 1 x reset\n${said('a1', '**Done**, all `green`')}\n', err: '', truncated: false);
+      c.setConnectedForTesting(m, true);
+      c.resetForTesting(m, [terminal('t1', state: 'working')], {'spaces': []});
+      c.handleNotificationForTesting(m, status('idle'));
+      c.handleNotificationForTesting(m, event('turn', {'turn': 2}));
+      return c;
+    }
+
+    Future<void> reply(WidgetTester tester, String text) async {
+      native.clear();
+      tester.binding.defaultBinaryMessenger.handlePlatformMessage('herdr/android',
+          const StandardMethodCodec().encodeMethodCall(MethodCall('reply', {'machine': m, 'pane': 't1', 'text': text})), (_) {});
+      await tester.pump();
+      await tester.pump();
+    }
+
+    testWidgets('A finished one can be answered, and quietly takes what the agent said', (tester) async {
+      await finished(tester);
+      expect(native.single.arguments['reply'], isTrue);
+      expect(native.single.arguments['update'], isNull);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(native, hasLength(2));
+      expect(native.last.arguments['text'], 'Done, all green');
+      expect(native.last.arguments['update'], isTrue);
+      await written(tester);
+    });
+
+    testWidgets('One that asks something first keeps its own alert, with no Reply', (tester) async {
+      final c = await finished(tester);
+      c.handleNotificationForTesting(m, status('blocked'));
+      expect(native.last.arguments['title'], 'Claude needs you');
+      expect(native.last.arguments['reply'], isFalse);
+      final count = native.length;
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(native, hasLength(count));
+      await written(tester);
+    });
+
+    testWidgets('A reply is sent and its alert goes', (tester) async {
+      final c = await finished(tester);
+      await tester.pump(const Duration(seconds: 2));
+      final sent = <String>[];
+      c.chatSend = (text) async => sent.add(text);
+      await reply(tester, 'Ship it');
+      expect(sent, ['Ship it']);
+      expect(native.single.method, 'cancel');
+      await written(tester);
+    });
+
+    testWidgets('A reply that fails says why, and the chat keeps it', (tester) async {
+      final c = await finished(tester);
+      await tester.pump(const Duration(seconds: 2));
+      c.chatSend = (_) async => throw HcError('blocked', 'blocked');
+      await reply(tester, 'Ship it');
+      expect(native.single.arguments['text'], allOf(contains('waiting for an answer'), contains('Ship it')));
+      final feed = c.chatFeed(m, 't1');
+      expect(feed.pending.single.text, 'Ship it');
+      expect(feed.pending.single.error, isNotNull);
+      feed.dispose();
+      await written(tester);
+    });
+
+    testWidgets('A reply to an agent working again waits its turn', (tester) async {
+      final c = await finished(tester);
+      await tester.pump(const Duration(seconds: 2));
+      final sent = <String>[];
+      c.chatSend = (text) async => sent.add(text);
+      c.handleNotificationForTesting(m, status('working'));
+      await reply(tester, 'Then this');
+      expect(sent, isEmpty);
+      expect(native.single.method, 'cancel');
+      c.handleNotificationForTesting(m, status('idle'));
+      await tester.pump();
+      expect(sent, ['Then this']);
+      await written(tester);
+    });
+
+    testWidgets('A reply never goes to the shell an agent left', (tester) async {
+      final c = await finished(tester);
+      await tester.pump(const Duration(seconds: 2));
+      final sent = <String>[];
+      c.chatSend = (text) async => sent.add(text);
+      c.resetForTesting(m, [{...terminal('t1'), 'status': null}], {'spaces': []});
+      await reply(tester, 'rm it all');
+      for (var i = 0; i < 16; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      expect(sent, isEmpty);
+      expect(native.last.arguments['text'], contains('the agent is gone'));
+      await written(tester);
+    });
+  });
+
+  test('What the agent said last is plain and short', () {
+    ChatMessage msg(String text, {bool mine = false}) => ChatMessage(text, null, text, mine: mine);
+    expect(lastSaid([msg('Do it', mine: true), msg('## Fixed\n\n- **One** in [a.dart](/a.dart)\n```\ncode\n```')]),
+        'Fixed\n• One in a.dart\ncode');
+    expect(lastSaid([msg('Old'), msg('And now?', mine: true)]), isNull);
+    final long = lastSaid([msg('word ' * 200)])!;
+    expect(long.length, lessThanOrEqualTo(301));
+    expect(long, endsWith('word…'));
+  });
 
   test('Messages not sent yet outlive the app, and go once the agent is ready', () async {
     final before = await client();

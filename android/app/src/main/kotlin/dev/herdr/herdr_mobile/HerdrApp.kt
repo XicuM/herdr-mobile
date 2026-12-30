@@ -8,6 +8,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.RemoteInput
 import android.app.Service
 import android.content.ActivityNotFoundException
 import android.content.ContentResolver
@@ -91,13 +92,14 @@ class HerdrApp : Application() {
         channel = MethodChannel(engine.dartExecutor.binaryMessenger, "herdr/android")
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
-                "ready" -> { dartReady = true; flushOpen(); flushShared() }
+                "ready" -> { dartReady = true; flushOpen(); flushShared(); flushReplies() }
                 "status" -> setStatus(call.argument<String>("title")?.let { it to call.argument<String>("text")!! })
                 "alert" -> alert(
                     call.argument<String>("key")!!, call.argument<String>("title")!!, call.argument<String>("text")!!,
                     call.argument<String>("place")!!, call.argument<String>("machine")!!, call.argument<String>("pane")!!,
                     call.argument<Boolean>("urgent")!!, call.argument<ByteArray>("icon"),
                     call.argument<String>("delivery"), call.argument<String>("action"),
+                    call.argument<Boolean>("reply") == true, call.argument<Boolean>("update") == true,
                 )
                 "deliveriesDir" -> return@setMethodCallHandler result.success(
                     File(cacheDir, "deliveries").apply { mkdirs() }.path)
@@ -296,15 +298,24 @@ class HerdrApp : Application() {
     /**
      * One alert per [key] (machine/pane, or machine/delivery/id): a newer one replaces it. Tapping opens that
      * pane. [place] goes in the header, and the agent's logo is the large icon, the only one shown on the
-     * collapsed row. A file an agent sent ([delivery]) has a button, [action], that opens it too.
+     * collapsed row. A file an agent sent ([delivery]) has a button, [action], that opens it too. With [reply]
+     * it can be answered in place. An [update] changes one still showing, without a sound. A lock screen that
+     * hides what's sensitive shows only [title].
      */
     @Suppress("DEPRECATION")
     private fun alert(key: String, title: String, text: String, place: String, machine: String, pane: String,
-                      urgent: Boolean, iconBytes: ByteArray?, delivery: String?, action: String?) {
+                      urgent: Boolean, iconBytes: ByteArray?, delivery: String?, action: String?,
+                      reply: Boolean, update: Boolean) {
         val id = key.hashCode()
-        val b = builder(if (delivery != null) FILES else if (urgent) BLOCKED else FINISHED)
+        if (update && nm.activeNotifications.none { it.id == id }) return
+        val channel = if (delivery != null) FILES else if (urgent) BLOCKED else FINISHED
+        val b = builder(channel)
             .setContentTitle(title)
             .setContentText(text.ifEmpty { null })
+            .setStyle(Notification.BigTextStyle().bigText(text.ifEmpty { null }))
+            .setOnlyAlertOnce(update)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(builder(channel).setContentTitle(title).build())
             .setSubText(place)
             .setLargeIcon(iconBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) })
             .setAutoCancel(true)
@@ -312,6 +323,17 @@ class HerdrApp : Application() {
             .setContentIntent(openIntent(id, machine, pane))
         if (delivery != null && action != null) {
             b.addAction(Notification.Action.Builder(0, action, openIntent(id + 1, machine, pane, delivery)).build())
+        }
+        if (reply) {
+            // Mutable, for Android to put the text in it.
+            val send = PendingIntent.getService(this, id, Intent(this, StatusService::class.java).setAction(REPLY)
+                .putExtra("machine", machine).putExtra("pane", pane),
+                PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0))
+            b.addAction(Notification.Action.Builder(0, "Reply", send)
+                .addRemoteInput(RemoteInput.Builder(REPLY).setLabel("Message").build())
+                // An agent runs commands: not from a locked phone.
+                .apply { if (Build.VERSION.SDK_INT >= 31) setAuthenticationRequired(true) }
+                .build())
         }
         nm.notify(id, b.build())
     }
@@ -360,6 +382,23 @@ class HerdrApp : Application() {
         if (!dartReady) return
         pendingShared = null
         send()
+    }
+
+    private val pendingReplies = mutableListOf<Map<String, String?>>()
+
+    /** Hands what was typed in an alert's Reply to Dart, holding it until Dart has started listening. */
+    fun reply(intent: Intent) {
+        val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(REPLY)?.toString()
+        if (text.isNullOrBlank()) return
+        pendingReplies += mapOf("machine" to intent.getStringExtra("machine"), "pane" to intent.getStringExtra("pane"),
+            "text" to text)
+        flushReplies()
+    }
+
+    private fun flushReplies() {
+        if (!dartReady) return
+        pendingReplies.forEach { channel.invokeMethod("reply", it) }
+        pendingReplies.clear()
     }
 
     /** Asks for the notification permission, then (from MainActivity) for leave to run in the background. */
@@ -413,6 +452,7 @@ class HerdrApp : Application() {
         const val FINISHED = "finished_v3"
         const val FILES = "files"
         const val DISCONNECT = "disconnect"
+        const val REPLY = "reply"
     }
 
     @android.annotation.SuppressLint("NewApi")
@@ -495,6 +535,10 @@ class StatusService : Service() {
         // Disconnecting every machine leaves Dart no status to show, so it stops this service.
         if (intent?.action == HerdrApp.DISCONNECT) {
             if (app.dartReady) app.channel.invokeMethod("disconnect", null)
+            return START_STICKY
+        }
+        if (intent?.action == HerdrApp.REPLY) {
+            app.reply(intent)
             return START_STICKY
         }
         try {

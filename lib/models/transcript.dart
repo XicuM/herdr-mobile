@@ -140,6 +140,29 @@ class ChatMessage extends ChatItem {
   final List<ChatAttachment> attachments;
 }
 
+/// What the agent said last, after the person's last message, for a notification: its Markdown as plain text,
+/// cut at [max] characters. Null when it said nothing since.
+String? lastSaid(List<ChatItem> items, {int max = 300}) {
+  for (final i in items.reversed) {
+    if (i is! ChatMessage || i.queued) continue;
+    if (i.mine) return null;
+    final text = i.text
+        .replaceAll(RegExp(r'^\s*(```|~~~).*$', multiLine: true), '')
+        .replaceAllMapped(RegExp(r'!?\[([^\]]*)\]\([^)]*\)'), (m) => m[1]!)
+        .replaceAll(RegExp(r'^\s*(#{1,6}|>)\s+', multiLine: true), '')
+        .replaceAll(RegExp(r'^\s*[-*+]\s+', multiLine: true), '• ')
+        .replaceAll(RegExp(r'\*\*|`'), '')
+        .replaceAll(RegExp(r'\s*\n\s*'), '\n')
+        .trim();
+    if (text.isEmpty) continue;
+    if (text.runes.length <= max) return text;
+    final cut = String.fromCharCodes(text.runes.take(max));
+    final space = cut.lastIndexOf(RegExp(r'\s'));
+    return '${space > max ~/ 2 ? cut.substring(0, space) : cut}…';
+  }
+  return null;
+}
+
 /// A tool call and, once it's in, its result.
 class ChatCommand extends ChatItem {
   ChatCommand(super.id, super.time, this.name, this.input, {this.byUser = false});

@@ -222,6 +222,9 @@ class HerdrClientService extends ChangeNotifier {
         _saveMachines();
         return notifyListeners();
       }
+      if (call.method == 'reply') {
+        return _reply(call.arguments['machine'], call.arguments['pane'], call.arguments['text']);
+      }
       if (call.method == 'shared') {
         final file = _attached(call.arguments);
         if (file == null) return onError?.call('Could not read what was shared: only files can be attached.');
@@ -1101,12 +1104,13 @@ mkdir -p "$d" && cd "$d" && pwd''',
     saved!.saveAgents(m, {'terminals': c.terminals, 'layout': c.layout});
   }
 
-  /// Reads what [paneId] on [m] just said, out of sight, so it's there to read without a connection.
-  Future<void> _keepChat(String m, String paneId) async {
-    if (saved == null || !isChat(m, paneId) || (_watching(m) && paneId == selectedPaneId)) return;
+  /// Reads what [paneId] on [m] just said, out of sight, so it's there to read without a connection. Its last
+  /// message comes back, cut short, for the alert.
+  Future<String?> _keepChat(String m, String paneId) async {
+    if (saved == null || !isChat(m, paneId) || (_watching(m) && paneId == selectedPaneId)) return null;
     // The turn can end a moment before its last lines are written.
     await Future.delayed(const Duration(seconds: 2));
-    if (_disposed || !isConnected(m)) return;
+    if (_disposed || !isConnected(m)) return null;
     final feed = chatFeed(m, paneId);
     try {
       // A read too large for one answer asks for less the next time.
@@ -1114,9 +1118,53 @@ mkdir -p "$d" && cd "$d" && pwd''',
         await feed.poll();
         if (feed.state != ChatState.loading || !isConnected(m)) break;
       }
+      return lastSaid(feed.items);
     } finally {
       feed.dispose();
     }
+  }
+
+  /// Sends [text], typed in an alert's Reply, to the agent in [paneId] on [m] as its chat would. The alert goes
+  /// once it's in; else it says why it isn't, and the chat keeps the message to send again.
+  Future<void> _reply(String m, String paneId, String text) async {
+    // It can have started the app, or come while a dropped link is dialed again.
+    for (var i = 0; i < 15 && !_disposed && !(isConnected(m) && canChat(m, paneId)); i++) {
+      await Future.delayed(const Duration(seconds: 1));
+    }
+    if (_disposed) return;
+    String? error;
+    if (!canChat(m, paneId)) {
+      // Never to the shell an agent leaves, which would run it.
+      error = isConnected(m) ? 'Not sent: the agent is gone.' : 'Not sent: ${nameOf(m)} is not connected.';
+    } else {
+      final feed = chatFeed(m, paneId);
+      if (snapshotOf(m)?.agentOf(paneId)?.status == 'working' ||
+          modelSwitch(m, paneId) != null ||
+          feed.pending.any((p) => p.queued)) {
+        feed.queue(text);
+      } else {
+        final p = feed.sending(text);
+        await sendPending(m, paneId, p);
+        error = p.error;
+      }
+      feed.dispose();
+    }
+    if (_disposed) return;
+    if (error != null) {
+      return _native('alert', {
+        'key': '$m/$paneId',
+        'title': 'Check your reply',
+        'text': '$error\n\n“$text”',
+        'place': nameOf(m),
+        'machine': m,
+        'pane': paneId,
+        'urgent': false,
+        'reply': true,
+      });
+    }
+    _markSeen(m, paneId);
+    // One that already asks something has its own alert in this one's place.
+    if (snapshotOf(m)?.agentOf(paneId)?.status != 'blocked') _native('cancel', {'key': '$m/$paneId'});
   }
 
   /// Forgets every chat and agent kept on the phone.
@@ -3590,7 +3638,7 @@ fi
       // A turn also ends when the agent stops to ask: that's the needs-you alert, not a second one.
       final finished = wasAgent != null && seq > seen && agent?.status != 'blocked' && pane.agentStatus != 'blocked';
       if (!blocked && !finished) continue;
-      _keepChat(m, pane.id).ignore();
+      final said = _keepChat(m, pane.id)..ignore();
       _keep(m, now: true);
       if (_muted.contains('$m/${pane.id}') || (_assistant && !inAssistant(m, pane.id, now))) continue;
       if (blocked && !_alertBlocked) continue;
@@ -3603,7 +3651,7 @@ fi
       final iconName = agentName.isNotEmpty ? agentName : pane.terminalTitle;
       final iconBytes = agentIconBytes(iconName);
       if (!watching || pane.id != selectedPaneId) {
-        _native('alert', {
+        final alert = {
           'key': '$m/${pane.id}',
           'title': title,
           'text': pane.terminalTitle,
@@ -3611,8 +3659,19 @@ fi
           'machine': m,
           'pane': pane.id,
           'urgent': blocked,
+          // Not to one that asks something: text could answer its prompt.
+          'reply': finished && canChat(m, pane.id),
           if (iconBytes != null) 'icon': iconBytes,
-        });
+        };
+        _native('alert', alert);
+        // What it said takes the summary's place once it's read, unless the agent has moved on.
+        if (finished) {
+          said.then((text) {
+            final agent = snapshotOf(m)?.agentOf(pane.id);
+            if (text == null || _disposed || agent?.completionSeq != seq || agent?.status == 'blocked') return;
+            _native('alert', {...alert, 'text': text, 'update': true});
+          }).ignore();
+        }
       }
       if (Platform.isLinux) {
         if (_alertDesktop) {
