@@ -15,8 +15,8 @@ import 'terminal_screen.dart';
 /// The home screen, like a chat list: every agent on every connected machine, grouped by how urgent it is or by
 /// its space ([InboxGroup], the switch on top), and within that most recently changed first. Each row shows, as its terminal's top bar does, the summary
 /// the agent's terminal title gives, and under it its workspace, tab and status.
-/// Tap one for its terminal; swipe either way to reveal the action Settings gives that side (by default
-/// right marks it read or unread, left closes it). Long-press one, or tap its avatar, to select it, as in
+/// Tap one for its terminal; swipe either way for the action Settings gives that side, done on letting go, as
+/// in Gmail (by default right marks it read or unread, left closes it). Long-press one, or tap its avatar, to select it, as in
 /// Gmail: then taps select more and the top bar pins, mutes or closes them all, and under ⋮ marks them
 /// read or unread. Pinned agents (`herdr.pinned`, shared with Herdr) come first, under Pinned.
 /// The top bar is Gmail's: Settings is on the right, the search finds agents, workspaces, tabs and machines,
@@ -58,9 +58,6 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
 
   /// The selected agents, as (machine, pane id).
   final _selected = <(String, String)>{};
-
-  /// The key (`machine/pane_id`) of the agent row currently slid open, if any.
-  String? _openKey;
 
   /// The agents (`machine/pane_id`) whose helpers are folded away, for the session.
   static final _folded = <String>{};
@@ -439,10 +436,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
   /// time, so each close sees the snapshot after the last and keeps their workspace alive.
   void _close(List<(String, String)> agents) {
     if (agents.isEmpty) return;
-    setState(() {
-      _selected.clear();
-      _openKey = null;
-    });
+    setState(_selected.clear);
     closeWithUndo(context, client, client.assistant
             ? (agents.length == 1 ? 'Chat closed' : 'Chats closed')
             : (agents.length == 1 ? 'Agent closed' : 'Agents closed'),
@@ -1161,38 +1155,29 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                                 assistant ? 'No chats yet' : 'No agents',
                                 assistant ? 'Start one with New chat.' : 'Agents started in herdr show up here.',
                                 null)
-                            : NotificationListener<ScrollNotification>(
-                                onNotification: (notification) {
-                                  if (notification is ScrollStartNotification ||
-                                      notification is ScrollUpdateNotification) {
-                                    if (_openKey != null) setState(() => _openKey = null);
-                                  }
-                                  return false;
-                                },
-                                // Herdr's sections: each status a title in its colour with its count, no lines; or
-                                // each space, under its name and git.
-                                child: ListView(
-                                  // Clear of the bottom-right button, over its foot.
-                                  padding: const EdgeInsets.only(bottom: 88),
-                                  children: [
-                                    if (client.fileSkillOffer case final m? when !selecting && (!assistant || m == home))
-                                      _fileSkillCard(context, m),
-                                    if (!assistant) _groupSwitch(context),
-                                    for (final (j, i) in visible.indexed) ...[
-                                      if (j == 0 || tree[visible[j - 1]].section != tree[i].section)
-                                        if (tree.where((x) => x.section == tree[i].section).length case final count)
-                                          tree[i].section.startsWith('space:')
-                                              ? _spaceTitle(context, tree[i].row, showMachine, count)
-                                              : _sectionTitle(context, _section(tree[i].section), count),
-                                      _tile(context, tree[i].row, showMachine,
-                                          depth: tree[i].depth, underSpace: tree[i].section.startsWith('space:')),
-                                      if (assistant) ...[] else if (tree.skip(i + 1).takeWhile((x) => x.depth > tree[i].depth).toList()
-                                          case final helpers when helpers.isNotEmpty)
-                                        _foldRow(context, '${tree[i].row.$1}/${tree[i].row.$3.paneId}', helpers,
-                                            tree[i].depth + 1),
-                                    ],
+                            // Herdr's sections: each status a title in its colour with its count, no lines; or
+                            // each space, under its name and git.
+                            : ListView(
+                                // Clear of the bottom-right button, over its foot.
+                                padding: const EdgeInsets.only(bottom: 88),
+                                children: [
+                                  if (client.fileSkillOffer case final m? when !selecting && (!assistant || m == home))
+                                    _fileSkillCard(context, m),
+                                  if (!assistant) _groupSwitch(context),
+                                  for (final (j, i) in visible.indexed) ...[
+                                    if (j == 0 || tree[visible[j - 1]].section != tree[i].section)
+                                      if (tree.where((x) => x.section == tree[i].section).length case final count)
+                                        tree[i].section.startsWith('space:')
+                                            ? _spaceTitle(context, tree[i].row, showMachine, count)
+                                            : _sectionTitle(context, _section(tree[i].section), count),
+                                    _tile(context, tree[i].row, showMachine,
+                                        depth: tree[i].depth, underSpace: tree[i].section.startsWith('space:')),
+                                    if (assistant) ...[] else if (tree.skip(i + 1).takeWhile((x) => x.depth > tree[i].depth).toList()
+                                        case final helpers when helpers.isNotEmpty)
+                                      _foldRow(context, '${tree[i].row.$1}/${tree[i].row.$3.paneId}', helpers,
+                                          tree[i].depth + 1),
                                   ],
-                                ),
+                                ],
                               );
 
         final blockedCount =
@@ -1368,14 +1353,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
 
     String sub(String m, Iterable<String?> parts) =>
         [...parts.whereType<String>(), if (showMachine) client.nameOf(m)].where((p) => p.isNotEmpty).join(' · ');
-    return NotificationListener<ScrollNotification>(
-      onNotification: (notification) {
-        if (notification is ScrollStartNotification || notification is ScrollUpdateNotification) {
-          if (_openKey != null) setState(() => _openKey = null);
-        }
-        return false;
-      },
-      child: ListView(
+    return ListView(
         padding: const EdgeInsets.only(bottom: 16),
         children: [
         if (agents.isNotEmpty) ...[
@@ -1421,8 +1399,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
           MachineList(client: client, only: machines),
         ],
       ],
-    ),
-  );
+    );
   }
 
   /// An agent's row; a sub-agent's ([depth] > 0) is a dense one under its agent's, indented a step each
@@ -1529,52 +1506,27 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
       );
     }
 
-    final rowKeyStr = '$machine/${agent.paneId}';
-
-    // Slide right, or left, to reveal the action Settings gives that side. Pressing it performs it.
-    Widget? swipe(SwipeAction action) {
+    // The action Settings gives a side, on the colour it shows once letting go would do it.
+    _RowSwipe? swipe(SwipeAction action) {
       final (icon, label, run) = _actionFor(action, machine, agent) ?? (null, null, null);
-      if (run == null) return null;
-      final bg = action == SwipeAction.close ? scheme.error : scheme.secondaryContainer;
-      final fg = action == SwipeAction.close ? scheme.onError : scheme.onSecondaryContainer;
-      return Material(
-        color: bg,
-        child: InkWell(
-          onTap: () {
-            setState(() => _openKey = null);
-            run();
-          },
-          child: SizedBox(
-            width: 84,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(icon, color: fg, size: 22),
-                const SizedBox(height: 4),
-                Text(label!, style: theme.textTheme.labelMedium?.copyWith(color: fg, fontWeight: FontWeight.bold)),
-              ],
-            ),
-          ),
-        ),
+      if (icon == null || label == null || run == null) return null;
+      final close = action == SwipeAction.close;
+      return (
+        icon: icon,
+        label: label,
+        run: run,
+        leaves: close,
+        color: close ? scheme.error : scheme.primary,
+        onColor: close ? scheme.onError : scheme.onPrimary,
       );
     }
 
-    return _SlideActionRow(
-      key: ValueKey(rowKeyStr),
-      isOpen: _openKey == rowKeyStr,
+    return _SwipeRow(
+      key: ValueKey('$machine/${agent.paneId}'),
       enabled: _selected.isEmpty,
-      onOpen: () {
-        if (_openKey != rowKeyStr) setState(() => _openKey = rowKeyStr);
-      },
-      onClose: () {
-        if (_openKey == rowKeyStr) setState(() => _openKey = null);
-      },
-      onDragStart: () {
-        if (_openKey != null && _openKey != rowKeyStr) setState(() => _openKey = rowKeyStr);
-      },
       tileColor: tileColor,
-      leftAction: swipe(client.swipeRight),
-      rightAction: swipe(client.swipeLeft),
+      right: swipe(client.swipeRight),
+      left: swipe(client.swipeLeft),
       child: GestureDetector(
         onSecondaryTapUp: (d) => _agentMenu(d, machine, agent),
         child: Opacity(
@@ -1615,13 +1567,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                     mark,
                   ],
                 ),
-                onTap: () {
-                  if (_openKey != null) {
-                    setState(() => _openKey = null);
-                    return;
-                  }
-                  _selected.isEmpty ? _openAgent(context, machine, agent.paneId) : _toggle(key);
-                },
+                onTap: () => _selected.isEmpty ? _openAgent(context, machine, agent.paneId) : _toggle(key),
                 onLongPress: () => _toggle(key),
               )
             : ListTile(
@@ -1690,13 +1636,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
             ),
           ],
         ),
-        onTap: () {
-          if (_openKey != null) {
-            setState(() => _openKey = null);
-            return;
-          }
-          _selected.isEmpty ? _openAgent(context, machine, agent.paneId) : _toggle(key);
-        },
+        onTap: () => _selected.isEmpty ? _openAgent(context, machine, agent.paneId) : _toggle(key),
         onLongPress: () => _toggle(key),
         ),
         ),
@@ -1871,203 +1811,143 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
   }
 }
 
-/// A row that slides left or right to reveal an action button that must be pressed to execute.
-class _SlideActionRow extends StatefulWidget {
-  static const actionWidth = 84.0;
+/// What swiping a row one way does; [leaves] when it takes the row out of the list.
+typedef _RowSwipe = ({IconData icon, String label, VoidCallback run, bool leaves, Color color, Color onColor});
 
-  final bool isOpen;
+/// A row swiped as in Gmail: it follows the finger over its action's icon, whose background takes the action's
+/// colour once it's far enough, and letting go there (or a fling) does it. Let go sooner, nothing happens.
+class _SwipeRow extends StatefulWidget {
   final bool enabled;
-  final VoidCallback onOpen;
-  final VoidCallback onClose;
-  final VoidCallback? onDragStart;
-  final Widget? leftAction;
-  final Widget? rightAction;
+
+  /// What swiping to the right, and to the left, does; null when nothing, and the row doesn't move that way.
+  final _RowSwipe? right, left;
   final Color tileColor;
   final Widget child;
 
-  const _SlideActionRow({
+  const _SwipeRow({
     super.key,
-    required this.isOpen,
     required this.enabled,
-    required this.onOpen,
-    required this.onClose,
-    this.onDragStart,
-    required this.leftAction,
-    required this.rightAction,
+    required this.right,
+    required this.left,
     required this.tileColor,
     required this.child,
   });
 
   @override
-  State<_SlideActionRow> createState() => _SlideActionRowState();
+  State<_SwipeRow> createState() => _SwipeRowState();
 }
 
-class _SlideActionRowState extends State<_SlideActionRow> with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-  double _dragExtent = 0.0;
-  bool _isDragging = false;
+class _SwipeRowState extends State<_SwipeRow> with SingleTickerProviderStateMixin {
+  /// How much of the row's width it has to go for letting go to act.
+  static const _far = 0.3;
+  static const _fling = 700.0; // dp/s
+
+  /// How far the row is to the right, in its widths (left is negative).
+  late final _at = AnimationController(vsync: this, lowerBound: -1, upperBound: 1, value: 0);
+
+  bool _dragging = false;
+
+  /// The swipe let go of, while the row settles: by then its action may already read as its opposite.
+  _RowSwipe? _done;
+
+  _RowSwipe? get _action => _done ?? (_at.value > 0 ? widget.right : widget.left);
 
   @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 150),
-      value: 0.0,
-      lowerBound: -1.0,
-      upperBound: 1.0,
-    );
-  }
-
-  @override
-  void didUpdateWidget(_SlideActionRow oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!widget.enabled && _controller.value != 0) {
-      _controller.animateTo(0.0, curve: Curves.easeOut);
-    } else if (!widget.isOpen && oldWidget.isOpen && _controller.value != 0 && !_isDragging) {
-      _controller.animateTo(0.0, curve: Curves.easeOut);
-    }
+  void didUpdateWidget(_SwipeRow old) {
+    super.didUpdateWidget(old);
+    if (_dragging && !widget.enabled) _settle();
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _at.dispose();
     super.dispose();
   }
 
-  void _closeDrawer() {
-    _controller.animateTo(0.0, curve: Curves.easeOut);
-    widget.onClose();
+  TickerFuture _slide(double to) =>
+      _at.animateTo(to, duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
+
+  Future<void> _settle() async {
+    _dragging = false;
+    await _slide(0);
+    // A drag may have taken over; then it has cleared this already.
+    if (mounted && !_dragging) _done = null;
   }
 
-  void _onDragStart(DragStartDetails details) {
-    if (!widget.enabled) return;
-    _isDragging = true;
-    _dragExtent = _controller.value * _SlideActionRow.actionWidth;
-    widget.onDragStart?.call();
+  void _start(DragStartDetails _) {
+    // One on its way out isn't caught again.
+    if (!widget.enabled || (_done?.leaves ?? false)) return;
+    _at.stop();
+    _done = null;
+    _dragging = true;
   }
 
-  void _onDragUpdate(DragUpdateDetails details) {
-    if (!widget.enabled) return;
-    final delta = details.primaryDelta ?? 0.0;
-    _dragExtent = (_dragExtent + delta).clamp(
-        widget.rightAction == null ? 0.0 : -_SlideActionRow.actionWidth,
-        widget.leftAction == null ? 0.0 : _SlideActionRow.actionWidth);
-    _controller.value = _dragExtent / _SlideActionRow.actionWidth;
+  void _update(DragUpdateDetails d) {
+    if (!_dragging) return;
+    final was = _at.value.abs() >= _far;
+    _at.value = (_at.value + d.primaryDelta! / context.size!.width)
+        .clamp(widget.left == null ? 0.0 : -1.0, widget.right == null ? 0.0 : 1.0);
+    if ((_at.value.abs() >= _far) != was) HapticFeedback.selectionClick();
   }
 
-  void _onDragEnd(DragEndDetails details) {
-    if (!widget.enabled) return;
-    _isDragging = false;
-    final velocity = details.primaryVelocity ?? 0.0;
-    if (velocity < -300 || (velocity.abs() <= 300 && _controller.value < -0.3)) {
-      _controller.animateTo(-1.0, curve: Curves.easeOut);
-      widget.onOpen();
-    } else if (velocity > 300 || (velocity.abs() <= 300 && _controller.value > 0.3)) {
-      _controller.animateTo(1.0, curve: Curves.easeOut);
-      widget.onOpen();
-    } else {
-      _controller.animateTo(0.0, curve: Curves.easeOut);
-      widget.onClose();
+  Future<void> _end(DragEndDetails d) async {
+    if (!_dragging) return;
+    final v = d.primaryVelocity ?? 0;
+    final action = _at.value == 0 ? null : _action;
+    // A fling acts the way the row went, and one back calls it off.
+    final act = v.abs() >= _fling ? v.sign == _at.value.sign : _at.value.abs() >= _far;
+    if (action == null || !act) {
+      _settle();
+      return;
     }
+    _done = action;
+    if (!action.leaves) {
+      _settle();
+      action.run();
+      return;
+    }
+    _dragging = false;
+    await _slide(_at.value.sign);
+    if (!mounted) return;
+    action.run();
+    // Gone from the list by now; if it's still there, it shows again.
+    _done = null;
+    _at.value = 0;
   }
 
-  void _onDragCancel() {
-    if (!widget.enabled) return;
-    _isDragging = false;
-    _controller.animateTo(0.0, curve: Curves.easeOut);
-    widget.onClose();
+  Widget _background(BuildContext context) {
+    final action = _action;
+    if (_at.value == 0 || action == null) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    final on = _done != null || _at.value.abs() >= _far;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 150),
+      color: on ? action.color : scheme.surfaceContainerHighest,
+      alignment: _at.value > 0 ? Alignment.centerLeft : Alignment.centerRight,
+      padding: const EdgeInsets.symmetric(horizontal: 24),
+      child: Icon(action.icon, color: on ? action.onColor : scheme.onSurfaceVariant, semanticLabel: action.label),
+    );
   }
 
   @override
-  Widget build(BuildContext context) {
-    return ClipRect(
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onHorizontalDragStart: _onDragStart,
-        onHorizontalDragUpdate: _onDragUpdate,
-        onHorizontalDragEnd: _onDragEnd,
-        onHorizontalDragCancel: _onDragCancel,
-        child: Stack(
-          children: [
-            // Background action button: revealed behind the shifting tile
-            Positioned.fill(
-              child: AnimatedBuilder(
-                animation: _controller,
-                builder: (context, _) {
-                  if (_controller.value == 0) return const SizedBox.shrink();
-                  if (_controller.value < 0) {
-                    final revealWidth = (-_controller.value * _SlideActionRow.actionWidth).clamp(0.0, _SlideActionRow.actionWidth);
-                    return Align(
-                      alignment: Alignment.centerRight,
-                      child: SizedBox(
-                        width: revealWidth,
-                        height: double.infinity,
-                        child: ClipRect(
-                          child: OverflowBox(
-                            alignment: Alignment.center,
-                            minWidth: _SlideActionRow.actionWidth,
-                            maxWidth: _SlideActionRow.actionWidth,
-                            child: widget.rightAction ?? const SizedBox.shrink(),
-                          ),
-                        ),
-                      ),
-                    );
-                  } else {
-                    final revealWidth = (_controller.value * _SlideActionRow.actionWidth).clamp(0.0, _SlideActionRow.actionWidth);
-                    return Align(
-                      alignment: Alignment.centerLeft,
-                      child: SizedBox(
-                        width: revealWidth,
-                        height: double.infinity,
-                        child: ClipRect(
-                          child: OverflowBox(
-                            alignment: Alignment.center,
-                            minWidth: _SlideActionRow.actionWidth,
-                            maxWidth: _SlideActionRow.actionWidth,
-                            child: widget.leftAction ?? const SizedBox.shrink(),
-                          ),
-                        ),
-                      ),
-                    );
-                  }
-                },
-              ),
+  Widget build(BuildContext context) => ClipRect(
+        child: GestureDetector(
+          onHorizontalDragStart: _start,
+          onHorizontalDragUpdate: _update,
+          onHorizontalDragEnd: _end,
+          onHorizontalDragCancel: () {
+            if (_dragging) _settle();
+          },
+          child: AnimatedBuilder(
+            animation: _at,
+            builder: (context, child) => Stack(
+              children: [
+                Positioned.fill(child: _background(context)),
+                FractionalTranslation(translation: Offset(_at.value, 0), child: child),
+              ],
             ),
-            // Foreground row
-            AnimatedBuilder(
-              animation: _controller,
-              builder: (context, child) {
-                return Transform.translate(
-                  offset: Offset(_controller.value * _SlideActionRow.actionWidth, 0),
-                  child: child,
-                );
-              },
-              child: Material(
-                color: widget.tileColor,
-                child: widget.child,
-              ),
-            ),
-            // When open, tapping the shifted tile (not the action button) closes the drawer
-            AnimatedBuilder(
-              animation: _controller,
-              builder: (context, _) {
-                if (_controller.value == 0) return const SizedBox.shrink();
-                return Positioned(
-                  left: _controller.value > 0 ? _SlideActionRow.actionWidth : 0,
-                  right: _controller.value < 0 ? _SlideActionRow.actionWidth : 0,
-                  top: 0,
-                  bottom: 0,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: _closeDrawer,
-                  ),
-                );
-              },
-            ),
-          ],
+            child: Material(color: widget.tileColor, child: widget.child),
+          ),
         ),
-      ),
-    );
-  }
+      );
 }

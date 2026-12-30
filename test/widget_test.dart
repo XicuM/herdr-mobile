@@ -1728,17 +1728,16 @@ void main() {
 
       expect(find.text('Connecting…'), findsOneWidget);
 
-      // With Mute picked for it in Settings, swiping it right reveals Mute, and pressing Mute mutes it
+      // With Mute picked for it in Settings, swiping it right mutes it; let go too soon, it doesn't
       client.setSwipe(right: SwipeAction.mute);
       await tester.pump();
+      await tester.drag(find.text('antigravity-refactor'), const Offset(100, 0));
+      await tester.pumpAndSettle();
+      expect(client.isMuted('w1:p2', '10.0.0.1:7788'), isFalse);
       await tester.drag(find.text('antigravity-refactor'), const Offset(500, 0));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('antigravity-refactor'), findsOneWidget);
-      expect(find.text('Mute'), findsOneWidget);
-      await tester.tap(find.text('Mute'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
       expect(client.isMuted('w1:p2', '10.0.0.1:7788'), isTrue);
       expect(find.byIcon(Icons.notifications_off_outlined), findsOneWidget);
 
@@ -1757,14 +1756,11 @@ void main() {
       expect(client.isMuted('w1:p2'), isTrue);
       expect(find.text('Connecting…'), findsOneWidget); // the selection is over
 
-      // Swiping it left reveals Close, and pressing Close closes it at once with an Undo snackbar.
+      // Swiping it left closes it, with an Undo snackbar.
       await tester.drag(find.text('antigravity-refactor'), const Offset(-500, 0));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      expect(find.text('Close'), findsOneWidget);
-      await tester.tap(find.text('Close'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400)); // the snackbar, after the row
       expect(find.text('antigravity-refactor'), findsNothing);
       expect(find.text('Agent closed'), findsOneWidget);
 

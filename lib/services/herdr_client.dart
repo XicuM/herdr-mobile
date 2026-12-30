@@ -24,7 +24,7 @@ import 'saved_chats.dart';
 /// What the volume keys do on the terminal screen; [volume] leaves them to the system.
 enum VolumeKeys { fontSize, arrows, volume }
 
-/// What swiping an agent's row one way reveals (prefs `swipe_right`, `swipe_left`).
+/// What swiping an agent's row one way does (prefs `swipe_right`, `swipe_left`).
 enum SwipeAction {
   read('Mark read / unread'),
   pin('Pin'),
