@@ -57,12 +57,26 @@ String _basename(String path) {
 final _attachmentRefPattern = RegExp(
   r'(?<=^|\s)(?:'
   r'@"((?:/|~/)[^"]+)"' // 1: quoted @-path
-  r'|@((?:/|~/)[^\s]+)' // 2: unquoted @-path
+  r'|@((?:/|~/)[^\s<]*[^\s<.,;:!?)])' // 2: unquoted @-path, less a tag or punctuation right after it
   r'|@\[([^\]]+)\]' // 3: Antigravity @[label]
   r'|"((?:/|~/)[^"]+/herdr-core/[^"]+/files/[^"]+)"' // 4: quoted Codex herdr-core path
   r'|((?:/|~/)[^\s]+/herdr-core/[^\s]+/files/[^\s]+)' // 5: unquoted Codex herdr-core path
   r')',
 );
+
+final _hcMessage = RegExp(r'^\s*<hc(?: from="([^"]*)")?>(.*)</hc>\s*$', dotAll: true);
+final _pastedTag = RegExp(r'^</?pasted_content(?: id="[^"]*")?>[ \t]*\n?', multiLine: true);
+
+/// A message of the person's without the tags it was wrapped in on its way: `hc send`'s, which say what terminal
+/// it's from, and Claude Code's around what was pasted.
+String _unwrapped(String raw) {
+  var text = raw;
+  if (_hcMessage.firstMatch(raw) case final m?) {
+    final from = m.group(1) ?? '';
+    text = from.isEmpty ? m.group(2)! : 'From $from: ${m.group(2)!.trimLeft()}';
+  }
+  return text.contains('pasted_content') ? text.replaceAll(_pastedTag, '') : text;
+}
 
 /// Extracts attachment references from [raw], returning the cleaned text and deduplicated attachments.
 ///
@@ -89,7 +103,7 @@ final _attachmentRefPattern = RegExp(
     }
   }
 
-  final stripped = raw.replaceAllMapped(_attachmentRefPattern, (m) {
+  final stripped = _unwrapped(raw).replaceAllMapped(_attachmentRefPattern, (m) {
     if (m.group(1) case final p?) {
       add(ChatAttachment(name: _basename(p), path: p));
     } else if (m.group(2) case final p?) {
@@ -394,14 +408,17 @@ class ChatNote extends ChatItem {
 /// The format is Claude Code's own and undocumented, so the rule is that nothing said or run is ever dropped
 /// silently: an entry or block with content this doesn't know becomes a [NoteKind.unsupported] note.
 ///
+/// [first] is the number of the first of [lines] in the whole transcript: what has no id of its own goes by its
+/// line, which stays the same when earlier ones are loaded.
+///
 /// Entries form a tree by `parentUuid`. Parallel tool calls fork it, each result hanging from its own call, so
 /// the branch the last entry is on isn't the whole conversation: what's off it was rewound only where another
 /// prompt, or another reply, took its place.
-List<ChatItem> parseTranscript(Iterable<String> lines) {
+List<ChatItem> parseTranscript(Iterable<String> lines, {int first = 1}) {
   final entries = <Map>[];
   final byId = <String, Map>{};
   final out = <ChatItem>[];
-  var n = 0;
+  var n = first - 1;
   for (final line in lines) {
     n++;
     if (line.trim().isEmpty) continue;
@@ -498,6 +515,20 @@ List<ChatItem> parseTranscript(Iterable<String> lines) {
         }
       }
     }
+    // A manual /compact is written after its boundary and summary, though it asked for them.
+    if (items.length == 1 && items.first is ChatMessage) {
+      final message = items.first as ChatMessage;
+      final list = branch ?? out;
+      if (message.mine && (message.text == '/compact' || message.text.startsWith('/compact ')) && list.isNotEmpty) {
+        if (list.last case ChatNote(kind: NoteKind.compacted) && final compacted) {
+          final after = message.time != null && compacted.time != null && message.time!.isAfter(compacted.time!);
+          if (!after) {
+            list.insert(list.length - 1, message);
+            continue;
+          }
+        }
+      }
+    }
     if (items.isEmpty) continue;
     if (e['uuid'] is String && rewound(e)) {
       if (branch == null) {
@@ -559,6 +590,20 @@ bool _isResult(Map e) {
 }
 
 final ansiPattern = RegExp(r'\x1b\[[0-9;:?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)');
+
+/// What a command wrote, as a terminal would leave it: no escape codes, and of a line drawn over with carriage
+/// returns, as progress is, its last state.
+String _cleanOutput(String s) {
+  final text = s.replaceAll(ansiPattern, '');
+  if (!text.contains('\r')) return text;
+  return text.split('\n').map((line) {
+    var end = line.length;
+    while (end > 0 && line.codeUnitAt(end - 1) == 13) {
+      end--;
+    }
+    return end == 0 ? '' : line.substring(line.lastIndexOf('\r', end - 1) + 1, end);
+  }).join('\n');
+}
 
 String? _tag(String text, String name) =>
     RegExp('<$name>(.*)</$name>', dotAll: true).firstMatch(text)?.group(1)?.replaceAll(ansiPattern, '').trim();
@@ -754,7 +799,7 @@ void _result(ChatCommand call, Map b) {
   } else if (content != null) {
     text.add(content is String ? content : jsonEncode(content));
   }
-  call.output = text.join('\n').replaceAll(ansiPattern, '');
+  call.output = _cleanOutput(text.join('\n'));
 }
 
 const _agyToolResultTypes = {
@@ -799,23 +844,46 @@ String _stripAgyOutputHeader(String s) {
     if (m == null) break;
     out = out.substring(m.end);
   }
-  return out.replaceAll(ansiPattern, '');
+  return _cleanOutput(out);
 }
 
 final _userRequestTag = RegExp(r'<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>', dotAll: true);
 final _additionalMetadataTag = RegExp(r'<ADDITIONAL_METADATA>\s*(.*?)\s*</ADDITIONAL_METADATA>', dotAll: true);
 final _agyFileMention = RegExp(r'@\[([^\]]+)\]\s+is a \[File\]:\s*\n([^\n]+)');
-final _systemMessageTag = RegExp(r'<SYSTEM_MESSAGE>\s*(.*?)\s*</SYSTEM_MESSAGE>', dotAll: true);
+// On a line of its own: the words before it name the tag too.
+final _systemMessageTag = RegExp(r'<SYSTEM_MESSAGE>[ \t]*\n\s*(.*?)\s*(?:</SYSTEM_MESSAGE>|$)', dotAll: true);
+final _agyTaskStart = RegExp(r'^\s*Tool is running as a background task with task id: (\S+)');
+final _agyTaskEnd = RegExp(r'Task id "([^"]+)" (finished|was canceled|failed) with result:');
+final _agyExit = RegExp(r'(?:Command exited with code|The command failed with exit code:) (-?\d+)');
+final _agyFailed = RegExp(r'^\s*The command failed with exit code: ');
+
+/// The background tasks a system message says are over, and how, in Claude Code's words for it.
+Map<String, String> _agyTaskEnds(String text) {
+  final ends = _agyTaskEnd.allMatches(text).toList();
+  return {
+    for (final (i, m) in ends.indexed)
+      m.group(1)!: switch (m.group(2)) {
+        'failed' => 'failed',
+        'was canceled' => 'stopped',
+        _ => switch (_agyExit
+              .firstMatch(text.substring(m.end, i + 1 < ends.length ? ends[i + 1].start : text.length))
+              ?.group(1)) {
+            null || '0' => 'completed',
+            _ => 'failed',
+          },
+      },
+  };
+}
 
 /// Reads Antigravity's (`agy`) transcript (`~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`)
 /// into [ChatItem]s.
 ///
 /// Steps are written in completion order, so a tool result can appear on disk before the `PLANNER_RESPONSE` that
 /// called it. Entries are sorted by `step_index` before pairing tool calls with their results.
-List<ChatItem> parseAgyTranscript(Iterable<String> lines) {
+List<ChatItem> parseAgyTranscript(Iterable<String> lines, {int first = 1}) {
   final parsed = <Map>[];
   final byStep = <int, int>{}; // step_index -> index in parsed
-  var n = 0;
+  var n = first - 1;
   for (final line in lines) {
     n++;
     if (line.trim().isEmpty) continue;
@@ -856,6 +924,8 @@ List<ChatItem> parseAgyTranscript(Iterable<String> lines) {
   // Each call's result is the step as far after its own as its place among the calls. One that was interrupted has
   // none, so the results can't just be handed out in order.
   final calls = <int, ChatCommand>{};
+  final tasks = <ChatCommand>[];
+  final ended = <String, String>{};
 
   for (final e in parsed) {
     final id = e['#'] as String;
@@ -900,7 +970,15 @@ List<ChatItem> parseAgyTranscript(Iterable<String> lines) {
         var rawOut = e['content'] is String ? _stripAgyOutputHeader(e['content'] as String) : '';
         if (rawOut.isEmpty && e['error'] is String) rawOut = e['error'] as String;
         call.output = rawOut;
-        call.failed = e['status'] == 'ERROR' ||
+        if (_agyTaskStart.firstMatch(rawOut)?.group(1) case final task?) {
+          call.task = task;
+          tasks.add(call);
+        }
+        if (call.name == 'manage_task' && call.input['Action'] == 'kill' && e['status'] == 'DONE') {
+          ended.putIfAbsent('${call.input['TaskId']}', () => 'stopped');
+        }
+        call.failed = const {'ERROR', 'CANCELED', 'INVALID'}.contains(e['status']) ||
+            _agyFailed.hasMatch(rawOut) ||
             (e['exit_code'] is num && e['exit_code'] != 0) ||
             (e['error'] is String && (e['error'] as String).isNotEmpty);
         if (e['media'] is List) call.images += (e['media'] as List).length;
@@ -920,6 +998,7 @@ List<ChatItem> parseAgyTranscript(Iterable<String> lines) {
         final raw = '${e['content'] ?? ''}'.trim();
         final match = _systemMessageTag.firstMatch(raw);
         final inner = (match != null ? match.group(1)! : raw).trim();
+        ended.addAll(_agyTaskEnds(inner));
         out.add(ChatNote(id, time, NoteKind.event, 'System message', inner));
       } else if (type == 'EPHEMERAL_MESSAGE' || type == 'CONVERSATION_HISTORY') {
         // Internal system reminders / history bookkeeping.
@@ -932,6 +1011,9 @@ List<ChatItem> parseAgyTranscript(Iterable<String> lines) {
     } catch (_) {
       out.add(_unsupported(id, time, 'a "${e['type']}" entry', {...e}..remove('#')..remove('_order')));
     }
+  }
+  for (final c in tasks) {
+    c.taskEnd = ended[c.task];
   }
   return out;
 }
@@ -1054,16 +1136,16 @@ ChatCommand _ocTool(
       break;
     case 'completed':
       final (out, images) = _ocToolContent(content);
-      call.output = out.replaceAll(ansiPattern, '');
+      call.output = _cleanOutput(out);
       call.images = images;
     case 'error':
       call.failed = true;
       final (out, images) = _ocToolContent(content);
       final error = _ocError(state['error']);
-      call.output = [
+      call.output = _cleanOutput([
         if (out.trim().isNotEmpty) out,
         if (error.isNotEmpty) error,
-      ].join('\n').replaceAll(ansiPattern, '');
+      ].join('\n'));
       call.images = images;
     default:
       extra.add(_unsupported(uid('$msgId:toolstate:$index'), time, 'a "${state['status']}" tool state', state));
@@ -1260,11 +1342,11 @@ List<ChatItem> _ocShell(Map data, String id, DateTime? time, String Function(Str
     case 'running':
       break;
     case 'exited' || 'timeout' || 'killed':
-      call.output = (output ?? '').replaceAll(ansiPattern, '');
+      call.output = _cleanOutput(output ?? '');
       call.failed = status == 'timeout' || status == 'killed' || (exit is num && exit != 0);
     default:
       if (output != null) {
-        call.output = output.replaceAll(ansiPattern, '');
+        call.output = _cleanOutput(output);
         call.failed = exit is num && exit != 0;
       }
       return [
@@ -1314,7 +1396,7 @@ List<ChatItem> _ocSwitch(Map data, String id, DateTime? time, String Function(St
 /// `parts`, as the chat script normalizes its SQLite database.
 ///
 /// As with [parseTranscript], anything with content this doesn't know becomes a [NoteKind.unsupported] note.
-List<ChatItem> parseOpenCodeTranscript(Iterable<String> lines) {
+List<ChatItem> parseOpenCodeTranscript(Iterable<String> lines, {int first = 1}) {
   final out = <ChatItem>[];
   final used = <String>{};
   String uid(String id) {
@@ -1326,7 +1408,7 @@ List<ChatItem> parseOpenCodeTranscript(Iterable<String> lines) {
     return '$id#$n';
   }
 
-  var n = 0;
+  var n = first - 1;
   for (final line in lines) {
     n++;
     if (line.trim().isEmpty) continue;
@@ -1504,7 +1586,10 @@ QuestionPrompt? parseQuestionPrompt(ChatCommand c) {
   return QuestionPrompt(command: c, questions: questions, answers: answers);
 }
 
-final _claudeAnswerPair = RegExp(r'"([^"]+)"="([^"]*)"');
+// Either may have quotes in it, so an answer ends at one with what Claude Code writes after it.
+final _claudeAnswerPair =
+    RegExp(r'"((?:(?!"=").)+)"="(.*?)"(?=, "|\.(?:\s|$)|\s*$| user notes:| selected preview:)', dotAll: true);
+final _agyAnswer = RegExp(r'^A(\d+):[ \t]*', multiLine: true);
 
 Map<String, String> _parseQuestionAnswers(String raw, List<AgentQuestion> questions) {
   final trimmed = raw.trim();
@@ -1541,7 +1626,17 @@ Map<String, String> _parseQuestionAnswers(String raw, List<AgentQuestion> questi
     return out;
   }
 
-  // Plain-text Question / Answer lines (e.g. Antigravity / OpenCode).
+  // Antigravity's: "A1: …", by the question's place, each up to the next.
+  final numbered = _agyAnswer.allMatches(trimmed).toList();
+  for (final (i, m) in numbered.indexed) {
+    final q = int.parse(m.group(1)!) - 1;
+    if (q < 0 || q >= questions.length) continue;
+    out[questions[q].question] =
+        trimmed.substring(m.end, i + 1 < numbered.length ? numbered[i + 1].start : trimmed.length).trim();
+  }
+  if (out.isNotEmpty) return out;
+
+  // Plain-text Question / Answer lines (e.g. OpenCode).
   String? currentQ;
   for (final line in trimmed.split('\n')) {
     final l = line.trim();
@@ -1668,6 +1763,8 @@ const _codexContextPrefixes = [
   '<permissions instructions>',
   '<collaboration_mode>',
   '<INSTRUCTIONS>',
+  '# AGENTS.md instructions for ',
+  '<turn_aborted>',
 ];
 
 const _codexSkippedEvents = {
@@ -1695,19 +1792,15 @@ const _codexSkippedEvents = {
 };
 
 Map<String, Object?> _decodeCodexArgs(Object? raw) {
-  if (raw is Map) {
-    final map = {for (final e in raw.entries) '${e.key}': e.value};
-    if (map['command'] is List) {
-      map['command'] = (map['command'] as List).map((x) => '$x').join(' ');
-    }
-    return map;
-  }
+  Map<String, Object?> joined(Map raw) => {
+        for (final e in raw.entries)
+          '${e.key}': e.key == 'command' && e.value is List ? (e.value as List).join(' ') : e.value,
+      };
+  if (raw is Map) return joined(raw);
   if (raw is String && raw.trim().isNotEmpty) {
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is Map) {
-        return {for (final e in decoded.entries) '${e.key}': e.value};
-      }
+      if (decoded is Map) return joined(decoded);
     } on FormatException {
       // Free-form text tool input (e.g. apply_patch).
     }
@@ -1739,8 +1832,24 @@ Map<String, Object?> _decodeCodexArgs(Object? raw) {
   return (texts.join('\n'), images);
 }
 
+final _codexExit = RegExp(r'^(?:Process exited with code|Exit code:) (-?\d+)\s*$', multiLine: true);
+
+/// What the command itself wrote, out of the JSON a shell call's result comes in.
+String _codexOutputText(String raw) {
+  if (!raw.trimLeft().startsWith('{')) return raw;
+  try {
+    if (jsonDecode(raw) case {'output': final String text, 'metadata': Map _}) return text;
+  } on FormatException {
+    // Not JSON after all.
+  }
+  return raw;
+}
+
 bool _codexOutputFailed(Map payload, String outText) {
   if (payload['is_error'] == true || payload['status'] == 'failed') return true;
+  // Said over the output, where there's one, not in it.
+  final head = outText.split(RegExp(r'^Output:', multiLine: true)).first;
+  if (_codexExit.firstMatch(head)?.group(1) case final code? when code != '0') return true;
   final trimmed = outText.trim();
   if (trimmed.startsWith('{')) {
     try {
@@ -1762,10 +1871,10 @@ bool _codexOutputFailed(Map payload, String outText) {
 ///
 /// As with [parseTranscript], nothing unknown is dropped silently: unknown entries or response items become
 /// [NoteKind.unsupported] notes.
-List<ChatItem> parseCodexTranscript(Iterable<String> lines) {
+List<ChatItem> parseCodexTranscript(Iterable<String> lines, {int first = 1}) {
   final out = <ChatItem>[];
   final calls = <String, ChatCommand>{};
-  var n = 0;
+  var n = first - 1;
 
   void handleCall(Map payload, String id, DateTime? time, String fallbackName) {
     final callId = '${payload['call_id'] ?? payload['id'] ?? id}';
@@ -1797,9 +1906,9 @@ List<ChatItem> parseCodexTranscript(Iterable<String> lines) {
     } else {
       text = '';
     }
-    call.output = text.replaceAll(ansiPattern, '');
+    call.output = _cleanOutput(_codexOutputText(text));
     call.images += images;
-    call.failed = _codexOutputFailed(payload, call.output!);
+    call.failed = _codexOutputFailed(payload, text);
   }
 
   for (final line in lines) {

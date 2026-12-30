@@ -185,6 +185,48 @@ void main() {
         [(title, ''), ('Conversation compacted', 'Two')]);
   });
 
+  test('A manual /compact shows before the compaction it triggered', () {
+    final items = parseTranscript([
+      user('u1', null, 'Done', {'timestamp': '2026-12-29T15:16:00.000Z'}),
+      entry('system', 's1', null, null, {
+        'subtype': 'compact_boundary',
+        'logicalParentUuid': 'u1',
+        'timestamp': '2026-12-29T15:17:19.787Z',
+        'compactMetadata': {'trigger': 'manual', 'preTokens': 278862, 'postTokens': 15800},
+      }),
+      user('u2', 's1', 'Summary text', {'isCompactSummary': true, 'timestamp': '2026-12-29T15:17:19.755Z'}),
+      user('u3', 'u2', '<local-command-caveat>x</local-command-caveat>', {'isMeta': true, 'timestamp': '2026-12-29T15:16:52.376Z'}),
+      user('u4', 'u3', '<command-name>/compact</command-name>\n<command-args></command-args>',
+          {'timestamp': '2026-12-29T15:16:52.376Z'}),
+      user('u5', 'u4', '<local-command-stdout>Compacted (ctrl+o to see full summary)</local-command-stdout>',
+          {'timestamp': '2026-12-29T15:17:19.885Z'}),
+    ]);
+    expect(say(items), [
+      'me: Done',
+      'me: /compact',
+      'compacted: Compacted 279k → 16k',
+      'info: Compacted (ctrl+o to see full summary)',
+    ]);
+
+    // A later /compact after an earlier auto-compaction stays in chronological order.
+    final later = parseTranscript([
+      entry('system', 's1', null, null, {
+        'subtype': 'compact_boundary',
+        'timestamp': '2026-12-29T15:00:00.000Z',
+        'compactMetadata': {'trigger': 'auto', 'preTokens': 200000, 'postTokens': 20000},
+      }),
+      user('u1', 's1', '<command-name>/compact</command-name>', {'timestamp': '2026-12-29T15:05:00.000Z'}),
+    ]);
+    expect(say(later), ['compacted: Compacted 200k → 20k', 'me: /compact']);
+  });
+
+  test('What has no id of its own keeps the same one when earlier lines are loaded', () {
+    final lines = ['{bad', '{worse', '{worst'];
+    for (final parse in [parseTranscript, parseAgyTranscript, parseCodexTranscript, parseOpenCodeTranscript]) {
+      expect(parse(lines.sublist(1), first: 2).map((i) => i.id), parse(lines).skip(1).map((i) => i.id));
+    }
+  });
+
   test('What it does not know is shown as such, never dropped', () {
     final items = parseTranscript([
       entry('assistant', 'a1', null, [{'type': 'hologram', 'x': 'secret'}]),
@@ -695,6 +737,46 @@ void main() {
       expect((items[2] as ChatNote).body, 'Task finished');
     });
 
+    test('A system message starts at its tag, not where the words before it name it', () {
+      final items = parseAgyTranscript([
+        jsonEncode({
+          'step_index': 0,
+          'type': 'SYSTEM_MESSAGE',
+          'content': 'The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\nPlan mode is off\n</SYSTEM_MESSAGE>',
+        }),
+      ]);
+      expect((items.single as ChatNote).body, 'Plan mode is off');
+    });
+
+    test('Background tasks say how they ended, and steps that failed say so', () {
+      var step = 0;
+      List<String> ran(String content, {String status = 'DONE', String name = 'run_command', Map args = const {}}) => [
+            jsonEncode({'step_index': step++, 'type': 'PLANNER_RESPONSE', 'tool_calls': [{'name': name, 'args': args}]}),
+            jsonEncode({'step_index': step++, 'type': 'GENERIC', 'status': status, 'content': content}),
+          ];
+      String task(String id) => 'Created At: x\nTool is running as a background task with task id: $id\nTask Description: y';
+      String system(String text) => jsonEncode({
+            'step_index': step++,
+            'type': 'SYSTEM_MESSAGE',
+            'content': 'A <SYSTEM_MESSAGE> not sent by the user.\n\n<SYSTEM_MESSAGE>\n$text\n</SYSTEM_MESSAGE>',
+          });
+      final items = parseAgyTranscript([
+        for (final id in ['c/1', 'c/2', 'c/3', 'c/4', 'c/5']) ...ran(task(id), status: 'RUNNING'),
+        system('content=Task id "c/1" finished with result:\nDuration: 1s\nCommand exited with code 0.\n'
+            'content=Task id "c/2" finished with result:\nCommand exited with code 1.'),
+        system('content=Task id "c/3" was canceled with result:\nx'),
+        ...ran('killed', name: 'manage_task', args: {'Action': '"kill"', 'TaskId': '"c/4"'}),
+        ...ran('Step was canceled', status: 'CANCELED'),
+        ...ran('Error invalid tool call', status: 'INVALID'),
+        ...ran('\n\t\tThe command failed with exit code: 1\n'),
+        ...ran('10%\r50%\r100%\r\ndone\r\n'),
+      ]);
+      final commands = items.whereType<ChatCommand>().toList();
+      expect([for (final c in commands.take(5)) c.taskEnd], ['completed', 'failed', 'stopped', 'stopped', null]);
+      expect([for (final c in commands.skip(6)) c.failed], [true, true, true, false]);
+      expect(commands.last.output, '100%\ndone\n');
+    });
+
     final agyBrain = Directory('$home/.gemini/antigravity-cli/brain');
     final agyFiles = agyBrain.existsSync()
         ? [
@@ -1128,7 +1210,7 @@ void main() {
         'event: Context',
         'me: Fix tests',
         'thinking: Thought',
-        r'$ flutter test -> {"output":"1 failed","metadata":{"exit_code":1}} (failed)',
+        r'$ flutter test -> 1 failed (failed)',
         r'$ {"input":"*** Begin Patch\n*** End Patch"} -> Patched',
         r'$ git status -> null',
         r'$ codex rollout -> ',
@@ -1138,6 +1220,21 @@ void main() {
         'error: Rate limit',
         'unsupported: Can\'t show this here: a "mystery_item" response item',
       ]);
+    });
+
+    test('a command as a list, an exit code in words and AGENTS.md are read as what they are', () {
+      String item(Map payload) => jsonEncode({'type': 'response_item', 'payload': payload});
+      String asked(String text) => item({'type': 'message', 'role': 'user', 'content': [{'type': 'input_text', 'text': text}]});
+      final items = parseCodexTranscript([
+        asked('# AGENTS.md instructions for /repo\n\n<INSTRUCTIONS>x</INSTRUCTIONS>'),
+        item({'type': 'function_call', 'call_id': 'c1', 'name': 'shell', 'arguments': jsonEncode({'command': ['bash', '-lc', 'false']})}),
+        item({'type': 'function_call_output', 'call_id': 'c1', 'output': 'Process exited with code 1\nOutput:\nno'}),
+        item({'type': 'function_call', 'call_id': 'c2', 'name': 'exec_command', 'arguments': jsonEncode({'cmd': 'cat log'})}),
+        item({'type': 'function_call_output', 'call_id': 'c2', 'output': 'Process exited with code 0\nOutput:\nExit code: 1'}),
+      ]);
+      expect(items.first, isA<ChatNote>().having((n) => n.kind, 'kind', NoteKind.event));
+      expect((items[1] as ChatCommand).summary, 'bash -lc false');
+      expect([for (final c in items.whereType<ChatCommand>()) c.failed], [true, false]);
     });
 
     test('parses Codex request_user_input call and answered output', () {
@@ -1234,6 +1331,20 @@ void main() {
       final ocP = parseQuestionPrompt(oc)!;
       expect(ocP.questions.single.multiSelect, isTrue);
       expect(ocP.questions.single.allowOther, isFalse);
+    });
+
+    test('answers with quotes in them, or numbered, go to their questions', () {
+      Map<String, String> answers(String name, String output) => parseQuestionPrompt(ChatCommand('q', null, name, const {
+            'questions': [
+              {'question': 'Use "x"?', 'options': ['a']},
+              {'question': 'Two?', 'options': ['b']},
+            ]
+          })
+            ..output = output)!
+          .answers;
+      expect(answers('AskUserQuestion', 'Answered: "Use "x"?"="Say "y" now", "Two?"="b". You can now continue.'),
+          {'Use "x"?': 'Say "y" now', 'Two?': 'b'});
+      expect(answers('ask_question', 'Duration: 1m\nA1: a\nmore\nA2: b'), {'Use "x"?': 'a\nmore', 'Two?': 'b'});
     });
 
     test('ChatOptions.apply never folds question commands into ChatCommands', () {
@@ -1333,6 +1444,16 @@ void main() {
         const ChatAttachment(name: 'shot.png', path: '/home/u/.local/state/herdr-core/default/files/t1/shot.png'),
         const ChatAttachment(name: 'my doc.pdf', path: '/home/u/.local/state/herdr-core/default/files/t1/my doc.pdf'),
       ]);
+    });
+
+    test('takes off the tags a message came in, and what follows a path', () {
+      final sent = extractMessageAttachments('<hc from="t86">See @/f/shot.png</hc>');
+      expect(sent.text, 'From t86: See');
+      expect(sent.attachments, const [ChatAttachment(name: 'shot.png', path: '/f/shot.png')]);
+      expect(extractMessageAttachments('<hc>hi</hc>').text, 'hi');
+      final pasted = extractMessageAttachments('\n\n<pasted_content id="ff">\nA\n@/f/a.jpg, B\n</pasted_content id="ff">\n');
+      expect(pasted.text, 'A\n, B');
+      expect(pasted.attachments.single.name, 'a.jpg');
     });
 
     test('leaves emails, relative @-paths, and multiline text intact', () {

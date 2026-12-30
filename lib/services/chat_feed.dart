@@ -348,10 +348,10 @@ class ChatFeed extends ChangeNotifier {
 
   void _parse() {
     items = switch (format) {
-      TranscriptFormat.claude => parseTranscript(_lines),
-      TranscriptFormat.antigravity => parseAgyTranscript(_lines),
-      TranscriptFormat.codex => parseCodexTranscript(_lines),
-      TranscriptFormat.opencode => parseOpenCodeTranscript(_lines),
+      TranscriptFormat.claude => parseTranscript(_lines, first: _first),
+      TranscriptFormat.antigravity => parseAgyTranscript(_lines, first: _first),
+      TranscriptFormat.codex => parseCodexTranscript(_lines, first: _first),
+      TranscriptFormat.opencode => parseOpenCodeTranscript(_lines, first: _first),
     };
     TaskList? latest;
     for (final i in items.reversed) {
