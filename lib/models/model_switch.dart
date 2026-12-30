@@ -53,12 +53,15 @@ class ModelPrompt {
 
 /// A switch of Claude Code's model on its way, from sending `/model` until its screen says how it went.
 class ModelSwitch {
-  ModelSwitch(this.choice, this.baseline);
+  ModelSwitch(this.choice, this.baseline, {this.effort, this.effortBaseline});
 
   final ModelChoice choice;
 
   /// The transcript's model when it began.
   final String? baseline;
+
+  /// The effort to set once the model is, if one was picked with it, and the transcript's when it began.
+  final String? effort, effortBaseline;
 
   /// What Claude asks, while it waits for the person.
   ModelPrompt? prompt;

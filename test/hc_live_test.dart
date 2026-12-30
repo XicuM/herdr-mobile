@@ -203,7 +203,7 @@ void main() {
         expect(listing.commands, isNotEmpty);
         if (agent == 'claude') {
           expect(listing.commands!.map((c) => c.command), containsAll(['/compact', '/clear']));
-          expect(listing.models!.map((c) => c.id), containsAll(['default', 'opus', 'sonnet', 'haiku']));
+          expect(listing.models!.map((c) => c.id), containsAll(['opus', 'sonnet', 'haiku']));
         }
       } finally {
         link.dispose();
@@ -257,9 +257,36 @@ void main() {
       expect(client.modelSwitch('local', address), isNull);
       expect('${await link.call('terminal.read', {'terminal': address})}', contains('Kept model as'));
       expect(client.activeModelFor('local', address, 'claude', null), isNull);
+
+      // A model with its effort, saying yes: the model that's the default already and an effort that isn't
+      // saved, so nothing of the person's changes.
+      final settings = File('${Platform.environment['HOME']}/.claude/settings.json');
+      final byDefault = settings.existsSync() ? (jsonDecode(settings.readAsStringSync()) as Map)['model'] : null;
+      if (byDefault is String && !byDefault.contains('haiku')) {
+        final choice = (await client.fetchModels('local', address, 'claude')).firstWhere((c) => c.id == byDefault);
+        expect(await client.switchModel('local', address, 'claude', choice, effort: 'max'), isNull);
+        // Yes to each thing it asks: about the model, and it may about the effort too.
+        for (var i = 0; i < 4 && client.modelSwitch('local', address) != null; i++) {
+          await until(() {
+            final now = client.modelSwitch('local', address);
+            return now == null || now.prompt != null && !now.answering;
+          });
+          if (client.modelSwitch('local', address)?.prompt case final asked?) {
+            // ignore: avoid_print
+            print('${asked.title} ${asked.options}');
+            final yes = asked.options.firstWhere((o) => o.startsWith('Yes'));
+            expect(await client.answerModelPrompt('local', address, yes), isNull);
+          }
+        }
+        expect(client.modelSwitch('local', address), isNull);
+        expect(client.activeEffortFor('local', address, 'claude'), 'max');
+        final now = '${(await link.call('terminal.read', {'terminal': address}) as Map)['text']}';
+        expect(now, contains('Set model to'));
+        expect(HarnessModels.effortOnScreen('claude', now), 'max');
+      }
     } finally {
       await link.call('terminal.kill', {'terminal': address}).catchError((_) => null);
       client.dispose();
     }
-  }, skip: !local || Platform.environment['HC_MODEL_TEST'] != '1', timeout: const Timeout(Duration(seconds: 90)));
+  }, skip: !local || Platform.environment['HC_MODEL_TEST'] != '1', timeout: const Timeout(Duration(seconds: 150)));
 }

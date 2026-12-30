@@ -2574,26 +2574,16 @@ class _TerminalScreenState extends State<TerminalScreen> {
     _sendMessage(HarnessModels.configFor(agent.name).pickerCommand);
   }
 
-  Future<void> _pickModel(AgentModel agent, String paneId, ModelChoice? choice) async {
+  /// Uses [choice], another model or null for the one in use, at [level], or at its own effort when that's null.
+  Future<void> _applyModel(AgentModel agent, String paneId, ModelChoice? choice, String? level) async {
     setState(() => _modelsFor = null);
-    if (choice == null) return; // the one in use
     final client = widget.client, feed = _feed;
     if (agent.status == 'blocked') return client.onError?.call('Answer in the terminal first.');
     final m = client.machine;
-    final model = client.activeModelFor(m, paneId, agent.name, feed?.model);
-    final effort = client.activeEffortFor(m, paneId, agent.name, model: model, transcriptEffort: feed?.effort);
-    final error = await client.switchModel(m, paneId, agent.name, choice.at(effort), transcriptModel: feed?.model);
-    if (error != null) client.onError?.call(error);
-    if (mounted && feed != null && _feed == feed) feed.poll();
-  }
-
-  /// Uses [model], the one in use, at [level]: another model where each effort is one, else `/effort`.
-  Future<void> _pickEffort(AgentModel agent, String paneId, ModelChoice model, String level) async {
-    if (model.efforts.any((e) => e.id != null)) return _pickModel(agent, paneId, model.at(level));
-    setState(() => _modelsFor = null);
-    final client = widget.client, feed = _feed;
-    if (agent.status == 'blocked') return client.onError?.call('Answer in the terminal first.');
-    final error = await client.switchEffort(client.machine, paneId, level, transcriptEffort: feed?.effort);
+    final error = choice != null
+        ? await client.switchModel(m, paneId, agent.name, choice,
+            transcriptModel: feed?.model, effort: level, transcriptEffort: feed?.effort)
+        : await client.switchEffort(m, paneId, level!, transcriptEffort: feed?.effort);
     if (error != null) client.onError?.call(error);
     if (mounted && feed != null && _feed == feed) feed.poll();
   }
@@ -2608,8 +2598,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
   /// commands being typed.
   Widget _composerPanel(AgentModel agent, String paneId) {
     final client = widget.client, m = client.machine;
-    final maxHeight = ((MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom) * 0.4)
-        .clamp(96.0, 280.0);
+    final height = MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom;
+    final maxHeight = (height * 0.4).clamp(96.0, 280.0);
     if (client.modelSwitch(m, paneId) case ModelSwitch(:final prompt?, :final answering)) {
       return ComposerPanel(
         maxHeight: maxHeight,
@@ -2630,7 +2620,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
         groupId: _modelsFor,
         onTapOutside: (_) => setState(() => _modelsFor = null),
         child: ComposerPanel(
-          maxHeight: maxHeight,
+          // Taller than the others where there's room: the efforts and the button stay under the models.
+          maxHeight: math.max(maxHeight, math.min(380.0, (height - 180) * 0.75)),
           child: ModelList(
             key: ValueKey(_modelsFor),
             harness: agent.name,
@@ -2638,8 +2629,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
             effort: effort,
             initial: client.cachedModels(m, paneId, agent.name),
             fetch: ({bool force = false}) => client.fetchModels(m, paneId, agent.name, force: force),
-            onPick: (choice) => _pickModel(agent, paneId, choice),
-            onEffort: (model, level) => _pickEffort(agent, paneId, model, level),
+            onApply: (choice, level) => _applyModel(agent, paneId, choice, level),
             onTerminal: () => _openModelPicker(agent),
           ),
         ),

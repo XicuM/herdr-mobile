@@ -235,7 +235,9 @@ void main() {
     test('Claude Code: exactly one model is the one in use', () {
       List<String> inUse(String name) =>
           claude.models!.where((c) => HarnessModels.matchesChoice(name, c)).map((c) => c.id).toList();
-      expect(claude.models!.first.label, 'Default');
+      // The default is one of the others, said on it.
+      expect(claude.models!.map((c) => c.id), isNot(contains('default')));
+      expect(claude.models!.where((c) => c.recommended).map((c) => c.id), ['opus']);
       expect(inUse('claude-opus-5-6'), ['opus']);
       expect(inUse('claude-opus-5-6[1m]'), ['opus']);
       expect(inUse('Opus 5.6'), ['opus']);

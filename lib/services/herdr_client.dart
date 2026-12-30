@@ -1628,13 +1628,16 @@ mkdir -p "$d" && cd "$d" && pwd''',
 
   /// Switches the model of the agent in [paneId] on [m] to [choice]. Null once its command is in, else why
   /// it isn't. Claude Code may ask about it first ([modelSwitch]), and its model is what it says it set;
-  /// the others' is taken to be [choice] until their transcript says more.
+  /// the others' is taken to be [choice] until their transcript says more. [effort] is Claude Code's to set
+  /// next, only once it has said the model is set; nothing else is sent to it in between.
   Future<String?> switchModel(
     String m,
     String paneId,
     String harness,
     ModelChoice choice, {
     String? transcriptModel,
+    String? effort,
+    String? transcriptEffort,
   }) async {
     final key = '$m/$paneId';
     if (_switches.containsKey(key)) return null;
@@ -1647,7 +1650,8 @@ mkdir -p "$d" && cd "$d" && pwd''',
       }
       return error;
     }
-    return _switch(m, paneId, ModelSwitch(choice, transcriptModel), cmd);
+    return _switch(
+        m, paneId, ModelSwitch(choice, transcriptModel, effort: effort, effortBaseline: transcriptEffort), cmd);
   }
 
   Future<String?> _switch(String m, String paneId, ModelSwitch sw, String cmd) async {
@@ -1732,6 +1736,7 @@ mkdir -p "$d" && cd "$d" && pwd''',
         notifyListeners();
       }
       if (!sw.sent && !sw.asked) continue;
+      if (!sw.sent && sw.effort != null) continue; // its effort can't go while `/model` is still being sent
       sw.quiet++;
       // Not on the first look: the words of a switch before this one may still be on the screen.
       final outcome = screen == null || sw.quiet < (sw.asked ? 2 : 3) ? null : sw.outcome(screen);
@@ -1744,11 +1749,18 @@ mkdir -p "$d" && cd "$d" && pwd''',
             _pickedEfforts.remove(key); // each model has its own
           }
         }
+        if (sw.effort case final level? when outcome.isNotEmpty) {
+          _switches.remove(key); // the effort's takes its place at once, so what waits still does
+          final error = await switchEffort(m, paneId, level, transcriptEffort: sw.effortBaseline);
+          if (error != null && !_disposed) onError?.call('The model changed, but not its effort: $error');
+          return;
+        }
         return _endSwitch(m, paneId, sw);
       }
       if (sw.quiet >= 16) {
         _endSwitch(m, paneId, sw);
-        onError?.call("Couldn't tell whether the ${sw.what} changed. Check the terminal.");
+        final unsent = sw.effort == null ? '' : ' Its effort was left as it was.';
+        onError?.call("Couldn't tell whether the ${sw.what} changed.$unsent Check the terminal.");
         return;
       }
     }

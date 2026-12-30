@@ -57,7 +57,8 @@ class _Row extends StatelessWidget {
       );
 }
 
-/// The models [harness] can switch to, a line each, the [current] one ticked.
+/// The models [harness] can switch to and, always in sight under them, the efforts of the one marked. Taps
+/// only mark: the button, there once something differs from what's in use, says what it will be and applies it.
 class ModelList extends StatefulWidget {
   const ModelList({
     super.key,
@@ -66,8 +67,7 @@ class ModelList extends StatefulWidget {
     this.effort,
     required this.initial,
     required this.fetch,
-    required this.onPick,
-    required this.onEffort,
+    required this.onApply,
     required this.onTerminal,
   });
 
@@ -79,11 +79,9 @@ class ModelList extends StatefulWidget {
   final List<ModelChoice>? initial;
   final Future<List<ModelChoice>> Function({bool force}) fetch;
 
-  /// The model tapped, or null for the one already in use.
-  final void Function(ModelChoice? choice) onPick;
-
-  /// Another effort tapped, for [model], the one in use.
-  final void Function(ModelChoice model, String level) onEffort;
+  /// Another model, or null for the one in use, at an effort set on its own, or null to leave it. Where each
+  /// effort is a model, it's that model.
+  final void Function(ModelChoice? choice, String? effort) onApply;
   final VoidCallback onTerminal;
 
   @override
@@ -93,8 +91,11 @@ class ModelList extends StatefulWidget {
 class _ModelListState extends State<ModelList> {
   late final _dynamic = HarnessModels.configFor(widget.harness).supportsDynamicList;
   late List<ModelChoice> _models = widget.initial ?? const [];
-  bool _loading = false;
+  bool _loading = false, _showExtra = false;
   String? _error;
+
+  /// What was tapped: a model's id (the list may be read again meanwhile), and an effort.
+  String? _pickedId, _pickedLevel;
 
   @override
   void initState() {
@@ -116,38 +117,54 @@ class _ModelListState extends State<ModelList> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context), scheme = theme.colorScheme;
-    final current = widget.current?.trim() ?? '';
-    final known = _models.any((c) => HarnessModels.matchesChoice(current, c));
-    return ListView(
-      shrinkWrap: true,
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      children: [
-        if (HarnessModels.normalize(widget.harness) == 'claude')
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
-            child: Text('Also sets the default for new sessions there',
-                style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
-          ),
-        // In use, but not one of those offered.
-        if (current.isNotEmpty && !known) _model(context, ModelChoice(id: current, label: current), true),
-        for (final c in _models) ...[
-          _model(context, c, HarnessModels.matchesChoice(current, c)),
-          if (c.efforts.isNotEmpty && HarnessModels.matchesChoice(current, c)) _efforts(c),
-        ],
-        if (_loading)
-          const SizedBox(
-            height: 44,
-            child: Center(child: SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))),
-          ),
-        if (_error != null)
-          _Row(
-            onTap: () => setState(() => _load(force: true)),
-            trailing: const Text('Retry'),
-            child: Text(_error!,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodySmall?.copyWith(color: scheme.error)),
-          ),
+    final name = widget.current?.trim() ?? '';
+    final known = _models.where((c) => HarnessModels.matchesChoice(name, c)).firstOrNull;
+    // In use, but not one of those offered.
+    final inUse = known ?? (name.isEmpty ? null : ModelChoice(id: name, label: name));
+    final marked = _models.where((c) => c.id == _pickedId).firstOrNull ?? inUse;
+    final other = marked != null && marked.id != inUse?.id;
+
+    // Another model's effort is its own, which Claude Code doesn't say, so none is marked until it's picked.
+    final level = marked == null
+        ? null
+        : marked.efforts.any((e) => e.level == _pickedLevel)
+            ? _pickedLevel
+            : !other
+                ? widget.effort
+                : marked.effortIsModel
+                    ? marked.nearest(widget.effort)?.level
+                    : null;
+    final newLevel = level != null && (other || level != widget.effort);
+
+    final extras = [for (final c in _models) if (c.extra && c.id != inUse?.id) c];
+    Widget row(ModelChoice c) => _model(context, c, marked: c.id == marked?.id, inUse: c.id == inUse?.id);
+    final rows = [
+      if (inUse != null && (known == null || known.extra)) row(inUse),
+      for (final c in _models)
+        if (!c.extra) row(c),
+      if (_loading)
+        const SizedBox(
+          height: 44,
+          child: Center(child: SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))),
+        ),
+      if (_error != null)
+        _Row(
+          onTap: () => setState(() => _load(force: true)),
+          trailing: const Text('Retry'),
+          child: Text(_error!,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(color: scheme.error)),
+        ),
+      if (extras.isNotEmpty)
+        _Row(
+          onTap: () => setState(() => _showExtra = !_showExtra),
+          trailing: Icon(_showExtra ? Icons.expand_less : Icons.expand_more, size: 18, color: scheme.onSurfaceVariant),
+          child: Text('More models',
+              style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant)),
+        ),
+      if (_showExtra) ...extras.map(row),
+      if (_showExtra || extras.isEmpty)
         _Row(
           onTap: widget.onTerminal,
           trailing: _dynamic && !_loading && _error == null
@@ -161,38 +178,141 @@ class _ModelListState extends State<ModelList> {
           child: Text('More in terminal…',
               style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant)),
         ),
-      ],
+    ];
+    final foot = [
+      if (marked != null && marked.efforts.isNotEmpty) _efforts(context, marked, level),
+      if (marked != null && (other || newLevel)) _apply(context, marked, other: other, level: newLevel ? level : null),
+    ];
+    return LayoutBuilder(builder: (context, box) {
+      // Too low to keep the foot in sight and still show models: it scrolls with them.
+      final low = box.maxHeight < MediaQuery.textScalerOf(context).scale(200);
+      return Column(mainAxisSize: MainAxisSize.min, children: [
+        Flexible(
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            children: [...rows, if (low) ...foot],
+          ),
+        ),
+        if (!low && foot.isNotEmpty) ...[
+          Divider(height: 1, color: scheme.outlineVariant),
+          ...foot,
+        ],
+      ]);
+    });
+  }
+
+  /// The efforts of [choice], from the least, [level] marked.
+  Widget _efforts(BuildContext context, ModelChoice choice, String? level) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 12, 4),
+      child: Row(children: [
+        Text('Effort', style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+        const SizedBox(width: 12),
+        Expanded(
+          child: ExcludeFocus(
+            // The box keeps it, and with it the keyboard.
+            child: SegmentedButton<String>(
+              expandedInsets: EdgeInsets.zero,
+              showSelectedIcon: false,
+              emptySelectionAllowed: true,
+              style: SegmentedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                visualDensity: VisualDensity.compact,
+                textStyle: theme.textTheme.labelMedium,
+              ),
+              segments: [
+                for (final e in choice.efforts)
+                  ButtonSegment(
+                    value: e.level,
+                    label: FittedBox(
+                        fit: BoxFit.scaleDown, child: Text(HarnessModels.effortLabel(e.level), maxLines: 1)),
+                  ),
+              ],
+              selected: {if (level != null) level},
+              // Tapping the marked one takes the pick back.
+              onSelectionChanged: (s) => setState(() => _pickedLevel = s.firstOrNull),
+            ),
+          ),
+        ),
+      ]),
     );
   }
 
-  /// The efforts of [choice], the model in use, under it.
-  Widget _efforts(ModelChoice choice) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-        child: ExcludeFocus(
-          // The box keeps it, and with it the keyboard.
-          child: Wrap(spacing: 8, children: [
-            for (final e in choice.efforts)
-              ChoiceChip(
-                label: Text(HarnessModels.effortLabel(e.level)),
-                tooltip: '${HarnessModels.effortLabel(e.level)} effort',
-                showCheckmark: false,
-                selected: e.level == widget.effort,
-                onSelected: (_) => e.level == widget.effort ? widget.onPick(null) : widget.onEffort(choice, e.level),
-              ),
-          ]),
+  /// What applying does beyond this conversation, and the button that applies.
+  Widget _apply(BuildContext context, ModelChoice choice, {required bool other, required String? level}) {
+    final theme = Theme.of(context);
+    final claude = HarnessModels.normalize(widget.harness) == 'claude';
+    final note = !claude
+        ? ''
+        : level == 'max'
+            ? '${other ? 'Model also for new sessions. ' : ''}Max is for this session only'
+            : 'Also your default for new sessions';
+    final shown = level ?? (other ? null : widget.effort);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 12, 4),
+      child: Row(children: [
+        Expanded(
+          child: Text(note,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
         ),
-      );
+        const SizedBox(width: 12),
+        ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.6),
+          child: ExcludeFocus(
+            child: FilledButton(
+              onPressed: () => choice.effortIsModel
+                  ? widget.onApply(choice.at(level), null)
+                  : widget.onApply(other ? choice : null, level),
+              child: Text(
+                'Use ${[choice.label, if (shown != null) HarnessModels.effortLabel(shown)].join(' · ')}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+        ),
+      ]),
+    );
+  }
 
-  Widget _model(BuildContext context, ModelChoice choice, bool selected) {
-    final scheme = Theme.of(context).colorScheme;
-    return _Row(
-      selected: selected,
-      onTap: () => widget.onPick(selected ? null : choice),
-      trailing: selected ? Icon(Icons.check, size: 18, color: scheme.primary) : null,
-      child: Text(choice.label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: selected ? scheme.primary : null)),
+  Widget _model(BuildContext context, ModelChoice choice, {required bool marked, required bool inUse}) {
+    final theme = Theme.of(context), scheme = theme.colorScheme;
+    final detail = [
+      if (choice.recommended) 'Recommended',
+      if (choice.detail case final d? when d.isNotEmpty && d != choice.id) d,
+    ].join(' · ');
+    return ColoredBox(
+      color: marked ? scheme.secondaryContainer : Colors.transparent,
+      child: _Row(
+        selected: marked,
+        onTap: () => setState(() => _pickedId = inUse ? null : choice.id),
+        trailing: inUse ? Icon(Icons.check, size: 18, color: scheme.primary, semanticLabel: 'In use') : null,
+        child: Row(children: [
+          Flexible(
+            flex: 0,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.6),
+              child: Text(choice.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(color: marked ? scheme.onSecondaryContainer : null)),
+            ),
+          ),
+          if (detail.isNotEmpty) ...[
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(detail,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+            ),
+          ],
+        ]),
+      ),
     );
   }
 }

@@ -11,6 +11,8 @@ class ModelChoice {
     this.detail,
     this.resolved,
     this.efforts = const [],
+    this.recommended = false,
+    this.extra = false,
   });
 
   final String id;
@@ -24,13 +26,25 @@ class ModelChoice {
   /// or the harness hasn't said.
   final List<EffortChoice> efforts;
 
-  /// This model at [level], for a harness where each level is a model of its own; at the nearest thing to it when
-  /// it hasn't that one: medium, else its first.
+  /// The one the harness's default stands for now.
+  final bool recommended;
+
+  /// The harness keeps it out of its short list, as an older one.
+  final bool extra;
+
+  /// Each of its efforts is a model of its own.
+  bool get effortIsModel => efforts.any((e) => e.id != null);
+
+  /// [level], or the nearest thing to it when it hasn't that one: medium, else its first. Null when it has none.
+  EffortChoice? nearest(String? level) =>
+      efforts.where((e) => e.level == level).firstOrNull ??
+      efforts.where((e) => e.level == 'medium').firstOrNull ??
+      efforts.firstOrNull;
+
+  /// This model at the [nearest] to [level], for a harness where each level is a model of its own.
   ModelChoice at(String? level) {
-    if (!efforts.any((e) => e.id != null)) return this;
-    final effort = efforts.where((e) => e.level == level).firstOrNull ??
-        efforts.where((e) => e.level == 'medium').firstOrNull ??
-        efforts.first;
+    if (!effortIsModel) return this;
+    final effort = nearest(level)!;
     return ModelChoice(id: effort.id!, label: '$label (${HarnessModels.effortLabel(effort.level)})');
   }
 }
@@ -292,14 +306,30 @@ printf '%s\n' "$now"
       try {
         final d = jsonDecode(line);
         if (d case {'type': 'control_response', 'response': {'response': final Map r}}) {
+          final listed = [for (final m in r['models'] as List? ?? const []) if (m is Map) m];
+          final byDefault = listed.where((m) => m['value'] == 'default').firstOrNull?['resolvedModel'];
+          final standsFor = byDefault == null
+              ? null
+              : listed
+                  .where((m) => m['value'] is String && m['displayName'] is String)
+                  .where((m) => m['value'] != 'default' && m['resolvedModel'] == byDefault)
+                  .firstOrNull?['value'];
           final models = [
             for (final m in r['models'] as List? ?? const [])
               if (m case {'value': final String id, 'displayName': final String name})
                 id == 'default'
                     ? ModelChoice(id: id, label: 'Default', detail: m['description'] as String?, efforts: _levels(m))
                     : ModelChoice(
-                        id: id, label: name, resolved: m['resolvedModel'] as String? ?? id, efforts: _levels(m)),
+                        id: id,
+                        label: name,
+                        detail: m['description'] as String?,
+                        resolved: m['resolvedModel'] as String? ?? id,
+                        efforts: _levels(m),
+                        recommended: id == standsFor,
+                        extra: m['overflow'] == true),
           ];
+          // Its default is one of the others: said on that one, not listed twice.
+          if (standsFor != null) models.removeWhere((c) => c.id == 'default');
           final commands = _commands(r['commands']);
           if (models.isEmpty && commands.isEmpty) return null;
           return (models: models.isEmpty ? null : models, commands: commands.isEmpty ? null : commands);

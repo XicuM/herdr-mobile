@@ -118,6 +118,11 @@ void main() {
     await tester.pump();
   }
 
+  /// The levels the model list offers.
+  List<String> efforts(WidgetTester tester) => [
+        for (final s in tester.widget<SegmentedButton<String>>(find.byType(SegmentedButton<String>)).segments) s.value,
+      ];
+
   /// Ends the feed's and the terminal's timers.
   Future<void> close(WidgetTester tester) async {
     await tester.pumpWidget(const SizedBox());
@@ -1691,19 +1696,28 @@ void main() {
       expect(find.byType(BottomSheet), findsNothing);
       expect(find.text('Sonnet'), findsOneWidget);
       expect(find.text('Fable'), findsOneWidget);
-      // The one in use is ticked, and tapping it only closes the list.
+      // The one in use is ticked, and a tap on another only marks it: back on it there's nothing to apply.
       expect(find.descendant(of: find.byType(ModelList), matching: find.byIcon(Icons.check)), findsOneWidget);
+      await tester.tap(find.text('Sonnet'));
+      await tester.pumpAndSettle();
+      expect(find.text('Use Sonnet'), findsOneWidget);
       await tester.tap(find.text('Opus'));
       await tester.pumpAndSettle();
-      expect(find.byType(ModelList), findsNothing);
+      expect(find.byType(FilledButton), findsNothing);
       expect(sent, isEmpty);
+      await tester.tap(find.byTooltip('Model'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ModelList), findsNothing);
 
       var screen = '';
       client.screenText = () async => screen;
       await tester.tap(find.byTooltip('Model'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Sonnet'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Use Sonnet'));
       await tester.pump();
+      expect(find.byType(ModelList), findsNothing);
       expect(sent, ['/model sonnet']);
       expect(find.byType(ChatView), findsOneWidget);
       expect(find.text('Opus 5.6'), findsOneWidget); // until Claude says so
@@ -1821,8 +1835,11 @@ void main() {
       await tester.tap(find.byTooltip('Model and effort'));
       await tester.pumpAndSettle();
       expect(find.text('Gemini Neon'), findsOneWidget);
-      expect(find.byType(ChoiceChip), findsNWidgets(2));
-      await tester.tap(find.widgetWithText(ChoiceChip, 'Low'));
+      expect(efforts(tester), ['low', 'medium']);
+      await tester.tap(find.text('Low'));
+      await tester.pumpAndSettle();
+      expect(sent, isEmpty);
+      await tester.tap(find.text('Use Gemini Neon · Low'));
       await tester.pumpAndSettle();
       expect(sent, ['/model gemini-4-neon-low']);
       expect(find.text('Gemini Neon · Low'), findsOneWidget);
@@ -1832,6 +1849,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Gemini Carbon'));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('Use Gemini Carbon · High'));
+      await tester.pumpAndSettle();
 
       expect(sent.last, '/model gemini-4-carbon-high');
       expect(find.byType(ChatView), findsOneWidget);
@@ -1839,7 +1858,7 @@ void main() {
       await close(tester);
     });
 
-    testWidgets('Claude\'s effort shows beside its model, and a chip changes it once Claude says so', (tester) async {
+    testWidgets('Claude\'s effort shows beside its model, and changes once Claude says so', (tester) async {
       await open(tester, agent: 'claude');
       final read = client.chatExec!;
       client.chatExec = (argv) async => argv.any((a) => a.contains('"subtype":"initialize"'))
@@ -1879,9 +1898,11 @@ void main() {
       client.screenText = () async => screen;
       await tester.tap(find.byTooltip('Model and effort'));
       await tester.pumpAndSettle();
-      expect(find.byType(ChoiceChip), findsNWidgets(3));
-      expect(tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Medium')).selected, isTrue);
-      await tester.tap(find.widgetWithText(ChoiceChip, 'High'));
+      expect(efforts(tester), ['low', 'medium', 'high']);
+      expect(tester.widget<SegmentedButton<String>>(find.byType(SegmentedButton<String>)).selected, {'medium'});
+      await tester.tap(find.text('High'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Use Opus 5.6 · High'));
       await tester.pump();
       expect(sent, ['/effort high']);
       expect(client.modelSwitch(m, 'p1'), isNotNull); // messages wait
@@ -1954,6 +1975,8 @@ void main() {
       await tester.tap(find.byTooltip('Model'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Opus'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Use Opus'));
       screen = asks();
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
@@ -2049,6 +2072,8 @@ void main() {
       expect(find.text('Sonnet'), findsNothing);
       client.screenText = () async => '';
       await tester.tap(find.text('Opus 5.5'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Use Opus 5.5'));
       await tester.pump();
       expect(sent, ['/model claude-opus-5-5']);
       client.screenText = () async => '  ⎿  Set model to Opus 5.5\n';
@@ -2056,6 +2081,143 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       await tester.pumpAndSettle();
       expect(client.modelSwitch(m, 'p1'), isNull);
+      await close(tester);
+    });
+
+    /// Opus 5.6 in use at Medium, among what Claude Code lists.
+    Future<void> openList(WidgetTester tester) async {
+      Map model(String id, String resolved, String name, String description, {bool effort = true, bool old = false}) => {
+            'value': id,
+            'resolvedModel': resolved,
+            'displayName': name,
+            'description': description,
+            if (effort) 'supportedEffortLevels': ['low', 'medium', 'high', 'xhigh', 'max'],
+            if (old) 'overflow': true,
+          };
+      listing = jsonEncode({
+        'type': 'control_response',
+        'response': {
+          'response': {
+            'models': [
+              model('default', 'claude-opus-5-6', 'Default (recommended)', 'Opus 5.6 · For complex work'),
+              model('opus', 'claude-opus-5-6', 'Opus 5.6', 'For complex work and everyday tasks'),
+              model('sonnet', 'claude-sonnet-5-6', 'Sonnet 5.6', 'Most efficient for simpler tasks'),
+              model('fable', 'claude-fable-5-2', 'Fable 5.2', 'For your toughest challenges'),
+              model('haiku', 'claude-haiku-5-5', 'Haiku 5.5', 'Fastest for quick answers'),
+              model('claude-haiku-4-5', 'claude-haiku-4-5', 'Haiku 4.5', 'Fastest', effort: false, old: true),
+            ],
+          },
+        },
+      });
+      addTearDown(() => listing = null);
+      await open(tester);
+      log.add(jsonEncode({
+        'type': 'assistant',
+        'uuid': 'ml1',
+        'effort': 'medium',
+        'message': {'id': 'ml1', 'model': 'claude-opus-5-6', 'content': [{'type': 'text', 'text': 'Hello'}]},
+      }));
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      await tester.tap(find.byTooltip('Model and effort'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('A model and its effort are picked together, the effort sent once the model is set', (tester) async {
+      await openList(tester);
+      var screen = '';
+      client.screenText = () async => screen;
+      expect(find.text('Default'), findsNothing);
+      expect(find.text('Recommended · For complex work and everyday tasks'), findsOneWidget);
+      await tester.tap(find.text('Sonnet 5.6'));
+      await tester.pumpAndSettle();
+      // Its own effort isn't known, so none is claimed.
+      expect(tester.widget<SegmentedButton<String>>(find.byType(SegmentedButton<String>)).selected, isEmpty);
+      expect(find.text('Use Sonnet 5.6'), findsOneWidget);
+      await tester.tap(find.text('Low'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Use Sonnet 5.6 · Low'));
+      await tester.pump();
+      expect(sent, ['/model sonnet']);
+      await tester.enterText(find.byType(TextField), 'hello');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pump();
+      screen = '  ⎿  Set model to Sonnet 5.6\n';
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+      expect(sent, ['/model sonnet', '/effort low']); // the message still waits
+      screen += '  ⎿  Set effort level to low\n';
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+      expect(sent, ['/model sonnet', '/effort low', 'hello']);
+      expect(find.text('Sonnet 5.6 · Low'), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('A model declined, or never confirmed, leaves the effort alone', (tester) async {
+      for (final declined in [true, false]) {
+        await openList(tester);
+        final errors = <String>[];
+        client.onError = errors.add;
+        var screen = declined
+            ? '  Switch model?\n  Slower\n  ❯ 1. Yes, switch\n    2. No, go back\n  enter to confirm · esc to cancel\n'
+            : '';
+        client.screenText = () async => screen;
+        await tester.tap(find.text('Sonnet 5.6'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Low'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Use Sonnet 5.6 · Low'));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        if (declined) screen = '  ⎿  Kept model as Opus 5.6\n';
+        for (var i = 0; i < 24; i++) {
+          await tester.pump(const Duration(milliseconds: 500));
+        }
+        expect(client.modelSwitch(m, 'p1'), isNull);
+        expect(sent, ['/model sonnet']);
+        expect(errors, declined ? isEmpty : [contains('Its effort was left as it was')]);
+        await close(tester);
+      }
+    });
+
+    testWidgets('Older models are under More models, and one without efforts shows none', (tester) async {
+      await openList(tester);
+      expect(find.text('Haiku 4.5'), findsNothing);
+      expect(find.text('More in terminal…'), findsNothing);
+      await tester.ensureVisible(find.text('More models'));
+      await tester.tap(find.text('More models'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Haiku 4.5'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Haiku 4.5'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SegmentedButton<String>), findsNothing);
+      expect(find.text('Use Haiku 4.5'), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('The list fits a small phone with the keyboard up, and large text', (tester) async {
+      tester.view
+        ..physicalSize = const Size(360, 720)
+        ..devicePixelRatio = 1
+        ..viewInsets = const FakeViewPadding(bottom: 260);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await openList(tester);
+      await tester.tap(find.text('Sonnet 5.6'));
+      await tester.pumpAndSettle();
+      await tester.dragUntilVisible(find.text('Max'), find.byType(ModelList), const Offset(0, -40));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Max'));
+      await tester.pumpAndSettle();
+      await tester.dragUntilVisible(find.text('Use Sonnet 5.6 · Max'), find.byType(ModelList), const Offset(0, -40));
+      expect(find.textContaining('Max is for this session only'), findsOneWidget);
+      expect(tester.takeException(), isNull);
       await close(tester);
     });
 
