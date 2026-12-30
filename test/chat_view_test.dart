@@ -65,6 +65,17 @@ class UploadClient extends HerdrClientService {
 final png = base64Decode(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
 
+/// Counts the tries to attach a terminal, each of which asks for the link first.
+class AttachClient extends HerdrClientService {
+  int attaches = 0;
+
+  @override
+  HcLink? terminalLinkOf(String m) {
+    if (StackTrace.current.toString().contains('PtyChannel.connect')) attaches++;
+    return null;
+  }
+}
+
 void main() {
   late List<String> log;
   late List<String> sent;
@@ -140,7 +151,7 @@ void main() {
     await tester.pump();
     expect(find.byType(ChatView), findsOneWidget);
     expect(find.byTooltip('Control keys'), findsNothing); // they type into the terminal
-    expect(find.byType(TerminalView), findsOneWidget); // still attached under it
+    expect(find.byType(TerminalView), findsOneWidget); // under it, though not attached
     expect(find.text('Run the tests'), findsOneWidget);
     await tester.tap(find.byTooltip('Show terminal'));
     await tester.pump();
@@ -542,8 +553,50 @@ void main() {
     await tester.pump();
     await tester.tap(find.byTooltip('Send'));
     await tester.pump(const Duration(milliseconds: 200));
-    expect(sent, isEmpty);
+    expect(sent, ['/model']); // by herdr-core, as the terminal is only now attaching
     expect(find.byType(ChatView), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('A chat attaches its terminal only for its own view or a question', (tester) async {
+    final on = AttachClient();
+    await open(tester, on: on);
+    await tester.pump(const Duration(seconds: 3));
+    expect(find.byType(ChatView), findsOneWidget);
+    expect(on.attaches, 0);
+    expect(find.text('Reconnecting…'), findsNothing);
+
+    await tester.tap(find.byTooltip('Show terminal'));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(on.attaches, greaterThan(0));
+    await tester.tap(find.byTooltip('Show as chat'));
+    await tester.pump(const Duration(seconds: 2));
+    final before = on.attaches;
+    await tester.pump(const Duration(seconds: 20));
+    expect(on.attaches, before, reason: 'let go with its view');
+    expect(find.text('Reconnecting…'), findsNothing);
+
+    log.add(jsonEncode({
+      'type': 'assistant', 'uuid': 'a9', 'message': {
+        'id': 'a9',
+        'content': [
+          {
+            'type': 'tool_use', 'id': 'q9', 'name': 'AskUserQuestion',
+            'input': {
+              'questions': [
+                {'header': 'Target', 'question': 'Which target?', 'options': [{'label': 'Android'}, {'label': 'Linux'}]}
+              ]
+            }
+          }
+        ]
+      }
+    }));
+    client.setSnapshotForTesting(snap(status: 'blocked'));
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    expect(find.text('Which target?'), findsOneWidget);
+    expect(find.byType(ChatView), findsOneWidget);
+    expect(on.attaches, greaterThan(before));
     await close(tester);
   });
 

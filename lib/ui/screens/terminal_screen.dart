@@ -160,6 +160,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
   int _historyIndex = -1;
   String _savedDraft = '';
   PtyChannel? _ptyChannel;
+  String? _shownPane; // whose screen (`machine/pane`) the terminal has
   double _swiped = 0; // how far a swipe between chats has gone ([_swipeTabs])
   bool _stale = false; // the pane hasn't streamed for a while: the screen is its last frame, dimmed
   bool _allFiles = false; // every file the agent sent is listed, not only the newest
@@ -942,7 +943,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
     final files = command == null ? _attached : const <Attachment>[];
     if (files.any((a) => a.path == null)) return false; // still uploading: it would go without it
     final text = _withReferences(typed, files);
-    if (_ptyChannel == null || !widget.client.connected) return false;
+    final fromChat = _chat;
+    if ((_ptyChannel == null && !fromChat) || !widget.client.connected) return false;
     // Its Enter would answer what Claude asks about the switch; a chat message waits for it instead.
     final pane = widget.client.selectedPaneId;
     if (pane != null &&
@@ -973,6 +975,14 @@ class _TerminalScreenState extends State<TerminalScreen> {
     final channel = _ptyChannel;
     if (chat) {
       _sendChat(text);
+    } else if (fromChat) {
+      // Its terminal is only now attaching: herdr-core types it, whatever this has streamed yet.
+      final client = widget.client;
+      if (pane != null) {
+        client.sendChat(client.machine, pane, text).then((error) {
+          if (error != null) client.onError?.call(error);
+        });
+      }
     } else if (text.isEmpty) {
       channel?.sendInput('\r');
     } else {
@@ -2572,7 +2582,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     _visiting = visit ? '${widget.client.machine}/$pane' : null;
     if (visit) {
       setState(() {});
-      _connectChat();
+      _connectTerminal();
     } else {
       widget.client.setChat(widget.client.machine, pane, on);
     }
@@ -2715,10 +2725,26 @@ class _TerminalScreenState extends State<TerminalScreen> {
       _feed?.dispose();
       _feedKey = key;
       _feed = key == null ? null : client.chatFeed(client.machine, client.selectedPaneId!);
+      _feed?.addListener(_onFeed);
     }
     final state = WidgetsBinding.instance.lifecycleState;
     final seen = state == null || state == AppLifecycleState.resumed || state == AppLifecycleState.inactive;
     client.connected && seen ? _feed?.start() : _feed?.stop();
+  }
+
+  /// A question that shows up or goes changes whether the terminal is needed.
+  void _onFeed() {
+    if (mounted && _needsTerminal != (_ptyChannel != null)) _connectTerminal();
+  }
+
+  /// Whether the terminal is attached: in its own view, and under a chat only while its agent asks a question,
+  /// whose answer is keys typed there, or is starting, when it may end at once with its reason. Otherwise a chat
+  /// does without, as attaching gives the terminal this phone's size and streams everything it prints.
+  bool get _needsTerminal {
+    if (!_chat) return true;
+    final client = widget.client;
+    return client.isStarting(client.machine, client.selectedPaneId!) ||
+        (_currentAgent()?.status == 'blocked' && _hasActiveQuestion());
   }
 
   /// Slash commands that start a fresh conversation without opening a terminal menu.
@@ -2780,6 +2806,10 @@ class _TerminalScreenState extends State<TerminalScreen> {
   Future<bool> _answerQuestion(QuestionPrompt prompt, List<QuestionAnswer> answers) async {
     final channel = _ptyChannel, feed = _feed;
     if (channel == null || feed == null) return false;
+    // Attached when the question came up, so it may still be on its way.
+    for (var i = 0; i < 100 && mounted && _ptyChannel == channel && !channel.attached.value; i++) {
+      await Future.delayed(const Duration(milliseconds: 50));
+    }
     bool asking() =>
         mounted &&
         _ptyChannel == channel &&
@@ -2812,7 +2842,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
 
   bool _hasActiveQuestion() => activeQuestionIn(_feed?.items ?? const []) != null;
 
-  /// (Re)attaches when the selected pane or bridge address changes, or the app comes back on screen.
+  /// (Re)attaches when the selected pane or bridge address changes, or the app comes back on screen, and lets go
+  /// when it's not needed ([_needsTerminal]).
   void _connectTerminal() {
     _connectChat();
     final client = widget.client;
@@ -2827,8 +2858,19 @@ class _TerminalScreenState extends State<TerminalScreen> {
       _ptyChannel = null;
       return;
     }
+    if (!_needsTerminal) {
+      if (pty == null) return;
+      pty.dispose();
+      _ptyChannel = null;
+      _onAttached(); // not stale: just not wanted
+      return;
+    }
     if (pty != null && pty.paneId == paneId && pty.machine == client.machine) return;
     pty?.dispose();
+    // Another pane's screen isn't this one's last frame.
+    final shown = '${client.machine}/$paneId';
+    if (_shownPane != null && _shownPane != shown) _terminal.write('\x1b[0m\x1b[?1049l\x1b[r\x1b[2J\x1b[3J\x1b[H');
+    _shownPane = shown;
     if (_controller.selection != null) _controller.clearSelection(); // the old pane's text
     final m = client.machine;
     _ptyChannel = PtyChannel(
@@ -2946,7 +2988,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
   Widget build(BuildContext context) {
     final client = widget.client;
     final scheme = Theme.of(context).colorScheme;
-    final background = _background ?? scheme.surface;
+    // A chat's is the theme's: its terminal, off, may have another pane's.
+    final background = _chat ? scheme.surface : _background ?? scheme.surface;
     // The message bar's own buttons sit on the pane's background, which may be light in a dark theme or dark
     // in a light one: then they take the inverse colour.
     final onBackground = ThemeData.estimateBrightnessForColor(background) == scheme.brightness
@@ -3620,7 +3663,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                           ),
                         ),
                       ),
-                    // The conversation covers the terminal, which stays attached under it at its size.
+                    // The conversation covers the terminal, which is attached only when needed ([_needsTerminal]).
                     if (chat && _feed != null)
                       Positioned.fill(
                         child: ChatView(
