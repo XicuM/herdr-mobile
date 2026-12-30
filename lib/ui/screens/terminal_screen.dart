@@ -160,6 +160,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
   int _historyIndex = -1;
   String _savedDraft = '';
   PtyChannel? _ptyChannel;
+  double _swiped = 0; // how far a swipe between chats has gone ([_swipeTabs])
   bool _stale = false; // the pane hasn't streamed for a while: the screen is its last frame, dimmed
   bool _allFiles = false; // every file the agent sent is listed, not only the newest
   String? _ended; // why herdr-core ended or refused the stream (its program exited), until it streams again
@@ -2012,6 +2013,38 @@ class _TerminalScreenState extends State<TerminalScreen> {
     }
   }
 
+  /// [child], where a sideways swipe goes to the chat beside this one in the tab strip. Only on a chat's top bar
+  /// and its message box's buttons: over the conversation and the terminal a sideways drag scrolls what's wide.
+  Widget _swipeTabs({required bool on, required Widget child}) => GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onHorizontalDragStart: on ? (_) => _swiped = 0 : null,
+        onHorizontalDragUpdate: on ? (d) => _swiped += d.delta.dx : null,
+        onHorizontalDragEnd: on
+            ? (d) {
+                final v = d.primaryVelocity ?? 0;
+                // Far enough, or a flick the way it went.
+                if (_swiped.abs() < 64 && (v.abs() < 300 || v.sign != _swiped.sign)) return;
+                _stepChat(_swiped < 0 ? 1 : -1);
+              }
+            : null,
+        child: child,
+      );
+
+  /// Shows the chat [step] places along the strip. Terminals are passed over, as there's no swiping back from one.
+  void _stepChat(int step) {
+    final client = widget.client, tabs = _tabs()?.$1, panes = client.snapshot?.panes;
+    if (tabs == null || panes == null) return;
+    final chats = [
+      for (final t in tabs)
+        for (final p in panes)
+          if (p.tabId == t.id && client.isChat(client.machine, p.id)) p.id,
+    ];
+    final i = chats.indexOf(client.selectedPaneId ?? '');
+    if (i < 0 || i + step < 0 || i + step >= chats.length) return;
+    HapticFeedback.selectionClick();
+    client.selectPane(chats[i + step]);
+  }
+
   /// The workspace's tabs, and the current one's index in them.
   (List<TabModel>, int)? _tabs() {
     final snapshot = widget.client.snapshot;
@@ -3086,7 +3119,13 @@ class _TerminalScreenState extends State<TerminalScreen> {
         backgroundColor: scheme.surfaceContainerHigh,
         // The workspace's name and git: tapping it opens the Workspace & tabs sheet.
         // In assistant mode, the chat's name, which tapping it changes.
-        title: Tooltip(
+        title: _swipeTabs(
+          on: chat && !assistant,
+          // As wide as the bar leaves it, so there's room to swipe beside a short name.
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            heightFactor: 1,
+            child: Tooltip(
           message: assistant ? 'Rename chat' : 'Workspace & tabs',
           child: InkWell(
             onTap: !assistant
@@ -3155,6 +3194,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
                 ],
               ),
             ),
+          ),
+        ),
           ),
         ),
         // Non-empty so AppBar never auto-injects an EndDrawerButton when there are no other actions.
@@ -3795,7 +3836,9 @@ class _TerminalScreenState extends State<TerminalScreen> {
                             contentPadding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
                           ),
                         ),
-                        Padding(
+                        _swipeTabs(
+                          on: chat && !assistant,
+                          child: Padding(
                           padding: const EdgeInsets.fromLTRB(6, 0, 6, 6),
                           child: Row(
                             children: [
@@ -4004,6 +4047,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                               ),
                             ],
                           ),
+                        ),
                         ),
                       ],
                     ),

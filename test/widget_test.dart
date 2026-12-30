@@ -4241,6 +4241,55 @@ void main() {
       expect(client.selectedPaneId, 'w1:p2');
     });
 
+    testWidgets('Swiping the top bar or the message box buttons steps through the chats, past terminals, only in a chat',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      Map<String, dynamic> tab(int n) => {'tab_id': 't$n', 'workspace_id': 'w1', 'number': n, 'label': 'tab$n'};
+      Map<String, dynamic> pane(int n) => {'pane_id': 'p$n', 'workspace_id': 'w1', 'tab_id': 't$n', 'agent_status': 'idle'};
+      final client = HerdrClientService()
+        ..setMachines(['m1'], [])
+        ..switchMachine('m1')
+        ..setSnapshotForTesting(SessionSnapshot.fromJson({
+          'workspaces': [
+            {'workspace_id': 'w1', 'number': 1, 'label': 'app', 'active_tab_id': 't1'},
+          ],
+          'tabs': [tab(1), tab(2), tab(3)],
+          'panes': [pane(1), pane(2), pane(3)],
+          'agents': [
+            {'name': 'claude', 'pane_id': 'p1', 'status': 'idle'},
+            {'name': 'claude', 'pane_id': 'p3', 'status': 'idle'},
+          ],
+        }))
+        ..selectPane('p1');
+      await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
+      await tester.pump();
+      final title = find.byTooltip('Workspace & tabs'), clip = find.byTooltip('Attach file');
+      Future<void> swipe(Finder at, double dx) async {
+        await tester.drag(at, Offset(dx, 0));
+        await tester.pump();
+      }
+
+      await swipe(clip, 120); // nothing before the first
+      expect(client.selectedPaneId, 'p1');
+      await swipe(clip, -30); // too short
+      expect(client.selectedPaneId, 'p1');
+      await swipe(clip, -120);
+      expect(client.selectedPaneId, 'p3', reason: 'p2 is a plain terminal');
+      await swipe(clip, -120); // nor after the last
+      expect(client.selectedPaneId, 'p3');
+      await swipe(title, 120);
+      expect(client.selectedPaneId, 'p1');
+      expect(find.byType(BottomSheet), findsNothing);
+
+      await swipe(find.byType(ChatView), -200);
+      expect(client.selectedPaneId, 'p1');
+      client.setChat('m1', 'p1', false);
+      await tester.pump();
+      expect(find.byType(ChatView), findsNothing);
+      await swipe(title, -120);
+      expect(client.selectedPaneId, 'p1');
+    });
+
     testWidgets('Changes chip hides from AppBar when clean and is still in Workspace & tabs sheet', (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
       final client = _CannedChanges([])
