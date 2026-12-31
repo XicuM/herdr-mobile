@@ -33,6 +33,9 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
+import android.view.textclassifier.TextClassificationManager
+import android.view.textclassifier.TextLanguage
 import androidx.core.content.FileProvider
 import com.google.android.gms.common.moduleinstall.ModuleInstall
 import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
@@ -44,6 +47,8 @@ import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.util.Locale
+import java.util.concurrent.Executors
 
 /**
  * Runs the Flutter engine with the process instead of the activity, so the Dart side keeps its bridge
@@ -183,8 +188,12 @@ class HerdrApp : Application() {
     }
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private var defaultVoice: Voice? = null
     private var speech: Pair<String, String>? = null // whose is read, and what
     private var speechId = 0
+    private val speechWorker = Executors.newSingleThreadExecutor {
+        Thread(it, "herdr-tts-lang").apply { isDaemon = true }
+    }
 
     /** Reads [text] aloud with the phone's own engine, instead of what it was reading; `spoken` tells Dart it ended. */
     private fun speak(key: String, text: String) {
@@ -200,6 +209,7 @@ class HerdrApp : Application() {
                 spoken("This phone has no text-to-speech engine: set one up in Android's settings.")
             } else {
                 ttsReady = true
+                defaultVoice = runCatching { tts?.defaultVoice }.getOrNull()
                 tts?.setAudioAttributes(speechAudio)
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(id: String) {}
@@ -219,19 +229,59 @@ class HerdrApp : Application() {
 
     private fun say() {
         val text = speech?.second ?: return
+        val id = speechId
+        if (Build.VERSION.SDK_INT < 29) return speakNow(id, text, null)
+        speechWorker.execute {
+            val lang = detectLanguage(text)
+            main.post { if (id == speechId) speakNow(id, text, lang) }
+        }
+    }
+
+    private fun detectLanguage(text: String): Locale? {
+        if (Build.VERSION.SDK_INT < 29) return null
+        return runCatching {
+            val tcm = getSystemService(TextClassificationManager::class.java) ?: return null
+            val sample = text.trim().take(1000)
+            if (sample.isEmpty()) return null
+            val detected = tcm.textClassifier.detectLanguage(TextLanguage.Request.Builder(sample).build())
+            if (detected.localeHypothesisCount == 0) return null
+            val top = detected.getLocale(0)
+            if (detected.getConfidenceScore(top) < 0.5f) return null
+            val locale = top.toLocale()
+            if (locale.language.isEmpty() || locale.language == "und") null else locale
+        }.getOrNull()
+    }
+
+    private fun applyLanguage(tts: TextToSpeech, lang: Locale?) {
+        val fallback = runCatching { tts.defaultVoice }.getOrNull() ?: defaultVoice
+        if (lang != null && lang.language != fallback?.locale?.language) {
+            if (tts.setLanguage(lang) >= TextToSpeech.LANG_AVAILABLE) return
+        }
+        // Restore the default voice/language so a previous utterance's language doesn't stick.
+        if (fallback != null) {
+            tts.voice = fallback
+        } else {
+            tts.language = Locale.getDefault()
+        }
+    }
+
+    private fun speakNow(id: Int, text: String, lang: Locale?) {
         val tts = tts ?: return
+        if (!ttsReady) return
         if (!takeFocus()) return spoken() // in a call
+        applyLanguage(tts, lang)
         // A line each, which gives it its pauses, none longer than the engine takes.
         val parts = text.lines().flatMap { it.chunked(TextToSpeech.getMaxSpeechInputLength() - 1) }
         parts.forEachIndexed { i, part ->
             val queued = tts.speak(
                 part, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null,
-                "$speechId ${if (i == parts.lastIndex) "last" else i}")
+                "$id ${if (i == parts.lastIndex) "last" else i}")
             if (queued != TextToSpeech.SUCCESS) {
                 // Its engine was updated or stopped: the next one starts it again.
                 tts.shutdown()
                 this.tts = null
                 ttsReady = false
+                defaultVoice = null
                 return spoken("The phone's text-to-speech stopped. Try again.")
             }
         }
