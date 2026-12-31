@@ -4396,7 +4396,7 @@ void main() {
       expect(client.selectedPaneId, 'w1:p2');
     });
 
-    testWidgets('Swiping the top bar or the message box buttons steps through the chats, past terminals, only in a chat',
+    testWidgets('Swiping the chat area steps through the chats with animation, past terminals, only in a chat',
         (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
       Map<String, dynamic> tab(int n) => {'tab_id': 't$n', 'workspace_id': 'w1', 'number': n, 'label': 'tab$n'};
@@ -4418,30 +4418,47 @@ void main() {
         ..selectPane('p1');
       await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
       await tester.pump();
+      final chat = find.byType(ChatView);
       final title = find.byTooltip('Workspace & tabs'), clip = find.byTooltip('Attach file');
-      Future<void> swipe(Finder at, double dx) async {
+      final swipeTransform = find.ancestor(
+        of: chat,
+        matching: find.byWidgetPredicate((w) => w is Transform && w.transform.getTranslation().x != 0),
+      );
+      Future<void> swipe(Finder at, double dx, {bool settle = true}) async {
         await tester.drag(at, Offset(dx, 0));
         await tester.pump();
+        if (settle) {
+          await tester.pump(const Duration(milliseconds: 250));
+        }
       }
 
-      await swipe(clip, 120); // nothing before the first
-      expect(client.selectedPaneId, 'p1');
-      await swipe(clip, -30); // too short
+      // Top bar and composer bottom row no longer switch chats.
+      await swipe(title, -120);
       expect(client.selectedPaneId, 'p1');
       await swipe(clip, -120);
+      expect(client.selectedPaneId, 'p1');
+
+      await swipe(chat, 120); // nothing before the first
+      expect(client.selectedPaneId, 'p1');
+      expect(swipeTransform, findsNothing);
+      await swipe(chat, -30); // too short
+      expect(client.selectedPaneId, 'p1');
+      expect(swipeTransform, findsNothing);
+      await swipe(chat, -120, settle: false);
       expect(client.selectedPaneId, 'p3', reason: 'p2 is a plain terminal');
-      await swipe(clip, -120); // nor after the last
+      expect(swipeTransform, findsOneWidget, reason: 'incoming chat slides in');
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(swipeTransform, findsNothing, reason: 'transform removed once settled');
+      await swipe(chat, -120); // nor after the last
       expect(client.selectedPaneId, 'p3');
-      await swipe(title, 120);
+      await swipe(chat, 120);
       expect(client.selectedPaneId, 'p1');
       expect(find.byType(BottomSheet), findsNothing);
 
-      await swipe(find.byType(ChatView), -200);
-      expect(client.selectedPaneId, 'p1');
       client.setChat('m1', 'p1', false);
       await tester.pump();
       expect(find.byType(ChatView), findsNothing);
-      await swipe(title, -120);
+      await swipe(find.byType(TerminalView), -120);
       expect(client.selectedPaneId, 'p1');
     });
 

@@ -129,7 +129,7 @@ class TerminalScreen extends StatefulWidget {
   State<TerminalScreen> createState() => _TerminalScreenState();
 }
 
-class _TerminalScreenState extends State<TerminalScreen> {
+class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProviderStateMixin {
   // OSC 52 (`52;c;<base64>`): the pane asks for text on the clipboard, as a program over ssh does. A `?`
   // payload asks to read it back, which is not answered. Over 1 MB of text (base64 is 4/3 of that) is dropped.
   final _terminal = Terminal(
@@ -163,7 +163,12 @@ class _TerminalScreenState extends State<TerminalScreen> {
   String _savedDraft = '';
   PtyChannel? _ptyChannel;
   String? _shownPane; // whose screen (`machine/pane`) the terminal has
-  double _swiped = 0; // how far a swipe between chats has gone ([_swipeTabs])
+  late final AnimationController _swipeCtrl;
+  double _swipeDx = 0; // live drag offset while dragging ([_swipeTabs])
+  double _swipeFrom = 0; // starting offset for settle / slide-in animation
+  bool _swiping = false;
+  double get _currentSwipeOffset =>
+      _swiping ? _swipeDx : _swipeFrom * (1 - Curves.easeOutCubic.transform(_swipeCtrl.value));
   bool _stale = false; // the pane hasn't streamed for a while: the screen is its last frame, dimmed
   bool _allFiles = false; // every file the agent sent is listed, not only the newest
   String? _ended; // why herdr-core ended or refused the stream (its program exited), until it streams again
@@ -221,6 +226,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
   @override
   void initState() {
     super.initState();
+    _swipeCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 220));
     widget.client.viewing(true);
     _terminal.onOutput = _send;
     _terminal.onResize = (cols, rows, _, __) {
@@ -2105,36 +2111,82 @@ class _TerminalScreenState extends State<TerminalScreen> {
     }
   }
 
-  /// [child], where a sideways swipe goes to the chat beside this one in the tab strip. Only on a chat's top bar
-  /// and its message box's buttons: over the conversation and the terminal a sideways drag scrolls what's wide.
-  Widget _swipeTabs({required bool on, required Widget child}) => GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onHorizontalDragStart: on ? (_) => _swiped = 0 : null,
-        onHorizontalDragUpdate: on ? (d) => _swiped += d.delta.dx : null,
-        onHorizontalDragEnd: on
-            ? (d) {
-                final v = d.primaryVelocity ?? 0;
-                // Far enough, or a flick the way it went.
-                if (_swiped.abs() < 64 && (v.abs() < 300 || v.sign != _swiped.sign)) return;
-                _stepChat(_swiped < 0 ? 1 : -1);
-              }
-            : null,
-        child: child,
+  /// [child], where a sideways swipe over the chat area goes to the chat beside this one in the tab strip,
+  /// dragging live with rubber-band resistance at the ends and sliding the incoming chat in on release.
+  Widget _swipeTabs({required Widget child}) => ClipRect(
+        child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onHorizontalDragStart: (_) {
+            _swipeCtrl.stop();
+            _swiping = true;
+            _swipeDx = 0;
+            _swipeFrom = 0;
+          },
+          onHorizontalDragUpdate: (d) {
+            final (chats, i) = _chatPeers();
+            final nextDx = _swipeDx + d.delta.dx;
+            final hasTarget = nextDx < 0 ? (i >= 0 && i + 1 < chats.length) : (i > 0);
+            setState(() {
+              _swipeDx = hasTarget ? nextDx : (_swipeDx + d.delta.dx * 0.25).clamp(-48.0, 48.0);
+            });
+          },
+          onHorizontalDragEnd: (d) {
+            final dx = _swipeDx;
+            final v = d.primaryVelocity ?? 0;
+            _swiping = false;
+            _swipeDx = 0;
+            final trigger = dx.abs() >= 64 || (v.abs() >= 300 && v.sign == dx.sign);
+            if (trigger && _stepChat(dx < 0 ? 1 : -1)) {
+              _swipeFrom = (dx < 0 ? 1 : -1) * (MediaQuery.sizeOf(context).width * 0.28).clamp(80.0, 160.0);
+            } else {
+              _swipeFrom = dx;
+            }
+            setState(() {});
+            if (_swipeFrom != 0) _swipeCtrl.forward(from: 0);
+          },
+          onHorizontalDragCancel: () {
+            if (!_swiping) return;
+            _swipeFrom = _swipeDx;
+            _swiping = false;
+            _swipeDx = 0;
+            setState(() {});
+            if (_swipeFrom != 0) _swipeCtrl.forward(from: 0);
+          },
+          child: AnimatedBuilder(
+            animation: _swipeCtrl,
+            child: child,
+            builder: (context, child) {
+              final dx = _currentSwipeOffset;
+              if (dx == 0) return child!;
+              final opacity = (1 - (dx.abs() / MediaQuery.sizeOf(context).width) * 0.5).clamp(0.6, 1.0);
+              return Transform.translate(
+                offset: Offset(dx, 0),
+                child: Opacity(opacity: opacity, child: child),
+              );
+            },
+          ),
+        ),
       );
 
-  /// Shows the chat [step] places along the strip. Terminals are passed over, as there's no swiping back from one.
-  void _stepChat(int step) {
+  /// The chat pane IDs across the current workspace's tabs, and the selected pane's index in them.
+  (List<String>, int) _chatPeers() {
     final client = widget.client, tabs = _tabs()?.$1, panes = client.snapshot?.panes;
-    if (tabs == null || panes == null) return;
+    if (tabs == null || panes == null) return (const [], -1);
     final chats = [
       for (final t in tabs)
         for (final p in panes)
           if (p.tabId == t.id && client.isChat(client.machine, p.id)) p.id,
     ];
-    final i = chats.indexOf(client.selectedPaneId ?? '');
-    if (i < 0 || i + step < 0 || i + step >= chats.length) return;
+    return (chats, chats.indexOf(client.selectedPaneId ?? ''));
+  }
+
+  /// Shows the chat [step] places along the strip. Terminals are passed over, as there's no swiping back from one.
+  bool _stepChat(int step) {
+    final (chats, i) = _chatPeers();
+    if (i < 0 || i + step < 0 || i + step >= chats.length) return false;
     HapticFeedback.selectionClick();
-    client.selectPane(chats[i + step]);
+    widget.client.selectPane(chats[i + step]);
+    return true;
   }
 
   /// The workspace's tabs, and the current one's index in them.
@@ -3042,6 +3094,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     _staleTimer?.cancel();
     _bgTimer?.cancel();
     _terminal.removeListener(_scheduleFindBackground);
+    _swipeCtrl.dispose();
     super.dispose();
   }
 
@@ -3184,13 +3237,10 @@ class _TerminalScreenState extends State<TerminalScreen> {
         // A step above the terminal's surface, so the current tab stands out joined to the terminal.
         backgroundColor: scheme.surfaceContainerHigh,
         // The workspace's name and git: tapping it opens the Workspace & tabs sheet.
-        title: _swipeTabs(
-          on: chat,
-          // As wide as the bar leaves it, so there's room to swipe beside a short name.
-          child: Align(
-            alignment: AlignmentDirectional.centerStart,
-            heightFactor: 1,
-            child: Tooltip(
+        title: Align(
+          alignment: AlignmentDirectional.centerStart,
+          heightFactor: 1,
+          child: Tooltip(
           message: 'Workspace & tabs',
           child: InkWell(
             onTap: () => _showTabsSheet(workspace),
@@ -3252,7 +3302,6 @@ class _TerminalScreenState extends State<TerminalScreen> {
             ),
           ),
         ),
-          ),
         ),
         actions: appBarActions,
         // The workspace's tabs: top-rounded tabs, the current one filled with the terminal's background so it
@@ -3658,7 +3707,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
                     // The conversation covers the terminal, which is attached only when needed ([_needsTerminal]).
                     if (chat && _feed != null)
                       Positioned.fill(
-                        child: ChatView(
+                        child: _swipeTabs(
+                          child: ChatView(
                           key: ValueKey(_feedKey),
                           feed: _feed!,
                           status: currentAgent?.status,
@@ -3721,6 +3771,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                               ));
                             },
                           ),
+                        ),
                         ),
                       ),
                 ],
@@ -3872,9 +3923,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                             contentPadding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
                           ),
                         ),
-                        _swipeTabs(
-                          on: chat,
-                          child: Padding(
+                        Padding(
                           padding: const EdgeInsets.fromLTRB(6, 0, 6, 6),
                           child: Row(
                             children: [
@@ -4043,7 +4092,6 @@ class _TerminalScreenState extends State<TerminalScreen> {
                               ),
                             ],
                           ),
-                        ),
                         ),
                       ],
                     ),
