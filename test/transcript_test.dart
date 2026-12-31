@@ -260,6 +260,58 @@ void main() {
     expect(say(parseTranscript([result('r1', 'gone', 't1', 'out')])), ['\$  -> out']);
   });
 
+  test('A Skill isMeta expansion merges into its Skill command', () {
+    final skillCall = jsonEncode({
+      'type': 'assistant',
+      'uuid': 'a1',
+      'parentUuid': null,
+      'message': {
+        'id': 'm1',
+        'content': [
+          {'type': 'tool_use', 'id': 'toolu_skill', 'name': 'Skill', 'input': {'skill': 'podarcis'}}
+        ]
+      }
+    });
+    final skillMeta = entry(
+      'user',
+      'u2',
+      'r1',
+      [{'type': 'text', 'text': 'Base directory for this skill: /home/u/.claude/skills/podarcis\n\n# Podarcis'}],
+      {
+        'isMeta': true,
+        'sourceToolUseID': 'toolu_skill',
+        'invokedSkill': {'name': 'podarcis', 'path': 'userSettings:podarcis'},
+      },
+    );
+    final items = parseTranscript([
+      skillCall,
+      result('r1', 'a1', 'toolu_skill', 'Launching skill: podarcis'),
+      skillMeta,
+      user('u3', 'u2', 'Another Claude session sent a message:\n<agent-message from="a">hi</agent-message>',
+          {'isMeta': true}),
+    ]);
+    expect(items, hasLength(2));
+    expect(
+      items.first,
+      isA<ChatCommand>()
+          .having((c) => c.name, 'name', 'Skill')
+          .having((c) => c.summary, 'summary', 'podarcis')
+          .having((c) => c.output, 'output', 'Launching skill: podarcis\n\nBase directory for this skill: /home/u/.claude/skills/podarcis\n\n# Podarcis'),
+    );
+    expect(items.last, isA<ChatNote>().having((n) => n.kind, 'kind', NoteKind.event));
+
+    // Partial tail load without the earlier Skill tool_use.
+    final tail = parseTranscript([skillMeta]);
+    expect(tail, hasLength(1));
+    expect(
+      tail.single,
+      isA<ChatCommand>()
+          .having((c) => c.name, 'name', 'Skill')
+          .having((c) => c.input['skill'], 'skill', 'podarcis')
+          .having((c) => c.output, 'output', 'Base directory for this skill: /home/u/.claude/skills/podarcis\n\n# Podarcis'),
+    );
+  });
+
   // Every message and command in this computer's own transcripts, counted from the raw JSON, is shown once.
   final home = Platform.environment['HOME'] ?? '';
   final projects = Directory('$home/.claude/projects');

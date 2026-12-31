@@ -749,6 +749,25 @@ List<ChatItem> _user(Map e, String id, DateTime? time, Map<String, ChatCommand> 
   }
   final kind = (e['origin'] as Map?)?['kind'];
   if (e['isMeta'] == true || (kind != null && kind != 'human') || text.startsWith('<task-notification>')) {
+    if (e['isMeta'] == true && e['sourceToolUseID'] is String) {
+      final sourceId = e['sourceToolUseID'] as String;
+      final clean = _cleanOutput(text);
+      if (calls[sourceId] case final call?) {
+        if (clean.trim().isNotEmpty) {
+          call.output = call.output == null || call.output!.trim().isEmpty
+              ? clean
+              : '${call.output!.trimRight()}\n\n$clean';
+        }
+        call.images += images;
+        return out;
+      }
+      if (e['invokedSkill'] case {'name': final String name}) {
+        final call = calls[sourceId] = ChatCommand(sourceId, time, 'Skill', {'skill': name})
+          ..output = clean
+          ..images = images;
+        return out..add(call);
+      }
+    }
     return out..add(_event(id, time, text));
   }
   return out..add(ChatMessage(id, time, text, mine: true, images: images));
