@@ -736,6 +736,24 @@ class AppLocalizationsEn extends AppLocalizations {
       'Anything uncommitted in it is lost for good.';
 
   @override
+  String get wsCreatingWorktree => 'Creating worktree…';
+
+  @override
+  String get wsRemovingWorktree => 'Removing worktree…';
+
+  @override
+  String get wsMainCheckout => 'Main checkout';
+
+  @override
+  String wsDeleteBranch(String branch) {
+    return 'Also delete branch $branch';
+  }
+
+  @override
+  String get wsRemoveWorktreeBaseDeleteBranch =>
+      'Its checkout and branch are deleted and its space closed.';
+
+  @override
   String get wsRenameAgent => 'Rename agent';
 
   @override

@@ -741,6 +741,24 @@ class AppLocalizationsCa extends AppLocalizations {
       'Qualsevol canvi sense confirmar es perdrà per sempre.';
 
   @override
+  String get wsCreatingWorktree => 'Creant worktree…';
+
+  @override
+  String get wsRemovingWorktree => 'Eliminant worktree…';
+
+  @override
+  String get wsMainCheckout => 'Còpia principal';
+
+  @override
+  String wsDeleteBranch(String branch) {
+    return 'Elimina també la branca $branch';
+  }
+
+  @override
+  String get wsRemoveWorktreeBaseDeleteBranch =>
+      'Se n\'eliminen la còpia i la branca, i se\'n tanca l\'espai.';
+
+  @override
   String get wsRenameAgent => 'Canvia el nom de l\'agent';
 
   @override

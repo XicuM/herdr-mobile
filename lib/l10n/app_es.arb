@@ -228,6 +228,11 @@
   "wsRemoveWorktreeBase": "Se elimina su copia y se cierra su espacio. Su rama se conserva.",
   "wsRemoveWorktreeDirty": "Tiene cambios sin confirmar, que se perderán para siempre.",
   "wsRemoveWorktreeUnknown": "Cualquier cambio sin confirmar se perderá para siempre.",
+  "wsCreatingWorktree": "Creando worktree…",
+  "wsRemovingWorktree": "Eliminando worktree…",
+  "wsMainCheckout": "Copia principal",
+  "wsDeleteBranch": "Eliminar también la rama {branch}",
+  "wsRemoveWorktreeBaseDeleteBranch": "Se eliminan su copia y su rama, y se cierra su espacio.",
   "wsRenameAgent": "Renombrar agente",
 
   "newChooseMachine": "Elegir equipo",

@@ -939,14 +939,16 @@ void main() {
       expect(find.text('tmu_wide_noc'), findsOneWidget);
       expect(find.textContaining('main', findRichText: true), findsOneWidget); // main too, with its ↑2
 
-      // Only a repo with worktrees has the arrow, which hides them and shows them again.
+      // Only a repo with worktrees has the arrow, which hides them (showing their count) and shows them again.
       expect(find.byTooltip('Hide worktrees'), findsOneWidget);
       await tester.tap(find.byTooltip('Hide worktrees'));
       await tester.pump();
       expect(find.text('wide-noc'), findsNothing);
+      expect(find.text('1'), findsOneWidget);
       await tester.tap(find.byTooltip('Show worktrees'));
       await tester.pump();
       expect(find.text('wide-noc'), findsOneWidget);
+      expect(find.text('1'), findsNothing);
 
       // Single connected machine hides its redundant header in the Spaces tab.
       expect(find.byTooltip('Hide spaces'), findsNothing);
@@ -968,6 +970,94 @@ void main() {
       await rightClick('openpiton');
       expect(find.text('Open worktree'), findsOneWidget);
       expect(find.text('Remove worktree'), findsNothing);
+    });
+
+    testWidgets('Spaces marks orphan worktrees, Open worktree tags main/open, Remove offers branch delete',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      const m = '100.1.2.3:7788';
+      final client = HerdrClientService()..setMachines([m], []);
+      final wtList = [
+        'worktree /p/app',
+        'branch refs/heads/main',
+        '',
+        'worktree /w/orphan',
+        'branch refs/heads/feat/orphan',
+      ].join('\n');
+      final core = _FakeHcLink((method, params) {
+        if (method == 'events.subscribe') return {'channel': 1, 'terminals': const []};
+        if (method == 'machine.list') return {'machines': const []};
+        if (method == 'machine.exec') {
+          final argv = (params['argv'] as List).cast<String>();
+          if (argv.contains('worktree') && argv.contains('list')) {
+            return {'code': 0, 'stdout': base64.encode(utf8.encode(wtList)), 'stderr': ''};
+          }
+          if (argv.contains('status')) {
+            return {'code': 0, 'stdout': '', 'stderr': ''};
+          }
+          if (argv.first == 'sh' && argv.length > 3 && argv.last == '/w/orphan') {
+            return {
+              'code': 0,
+              'stdout': base64.encode(utf8.encode('/w/orphan\t/p/app/.git\tfeat/orphan\t0\t0\t0\n')),
+              'stderr': '',
+            };
+          }
+          return {'code': 0, 'stdout': '', 'stderr': ''};
+        }
+        return {};
+      });
+      await client.connectForTesting(m, core);
+      client
+        ..switchMachine(m)
+        ..resetForTesting(m, [
+          {
+            'address': 't1',
+            'state': 'live',
+            'cwd': '/w/orphan',
+            'title': '',
+            'turn': 0,
+            'status_ms': 0,
+            'labels': const <String, String>{},
+            'status': null,
+          },
+        ]);
+
+      await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: client)));
+      await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Spaces')));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      // Standalone (orphan) linked worktree still shows the branch cue.
+      expect(find.byIcon(Icons.call_split), findsOneWidget);
+
+      Future<void> rightClick(String text) async {
+        final g = await tester.startGesture(tester.getCenter(find.text(text)),
+            kind: PointerDeviceKind.mouse, buttons: kSecondaryMouseButton);
+        await g.up();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+      }
+
+      // Open worktree distinguishes main checkout and marks already-open checkouts.
+      await rightClick('orphan');
+      await tester.tap(find.text('Open worktree'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byIcon(Icons.folder_outlined), findsOneWidget);
+      expect(find.textContaining('Main checkout'), findsOneWidget);
+      expect(find.byIcon(Icons.check), findsOneWidget);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pump(const Duration(seconds: 1));
+
+      // Remove worktree offers the optional "Also delete branch" checkbox.
+      await rightClick('orphan');
+      await tester.tap(find.text('Remove worktree'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Also delete branch feat/orphan'), findsOneWidget);
+      expect(find.byType(CheckboxListTile), findsOneWidget);
+      await tester.tap(find.text('Keep'));
+      await tester.pump();
     });
 
     testWidgets("The terminal's header leads back to Spaces, for another workspace",

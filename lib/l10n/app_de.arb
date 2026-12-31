@@ -228,6 +228,11 @@
   "wsRemoveWorktreeBase": "Der Checkout wird gelöscht und der Bereich geschlossen. Der Branch bleibt erhalten.",
   "wsRemoveWorktreeDirty": "Es gibt nicht committete Änderungen, die unwiderruflich verloren gehen.",
   "wsRemoveWorktreeUnknown": "Alle nicht committeten Änderungen gehen unwiderruflich verloren.",
+  "wsCreatingWorktree": "Worktree wird erstellt…",
+  "wsRemovingWorktree": "Worktree wird entfernt…",
+  "wsMainCheckout": "Haupt-Checkout",
+  "wsDeleteBranch": "Branch {branch} auch löschen",
+  "wsRemoveWorktreeBaseDeleteBranch": "Sein Checkout und sein Branch werden gelöscht und sein Bereich geschlossen.",
   "wsRenameAgent": "Agent umbenennen",
 
   "newChooseMachine": "Gerät wählen",

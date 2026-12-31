@@ -740,6 +740,24 @@ class AppLocalizationsDe extends AppLocalizations {
       'Alle nicht committeten Änderungen gehen unwiderruflich verloren.';
 
   @override
+  String get wsCreatingWorktree => 'Worktree wird erstellt…';
+
+  @override
+  String get wsRemovingWorktree => 'Worktree wird entfernt…';
+
+  @override
+  String get wsMainCheckout => 'Haupt-Checkout';
+
+  @override
+  String wsDeleteBranch(String branch) {
+    return 'Branch $branch auch löschen';
+  }
+
+  @override
+  String get wsRemoveWorktreeBaseDeleteBranch =>
+      'Sein Checkout und sein Branch werden gelöscht und sein Bereich geschlossen.';
+
+  @override
   String get wsRenameAgent => 'Agent umbenennen';
 
   @override

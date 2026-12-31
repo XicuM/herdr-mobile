@@ -228,6 +228,11 @@
   "wsRemoveWorktreeBase": "S'elimina la seva còpia i es tanca el seu espai. La branca es conserva.",
   "wsRemoveWorktreeDirty": "Té canvis sense confirmar, que es perdran per sempre.",
   "wsRemoveWorktreeUnknown": "Qualsevol canvi sense confirmar es perdrà per sempre.",
+  "wsCreatingWorktree": "Creant worktree…",
+  "wsRemovingWorktree": "Eliminant worktree…",
+  "wsMainCheckout": "Còpia principal",
+  "wsDeleteBranch": "Elimina també la branca {branch}",
+  "wsRemoveWorktreeBaseDeleteBranch": "Se n'eliminen la còpia i la branca, i se'n tanca l'espai.",
   "wsRenameAgent": "Canvia el nom de l'agent",
 
   "newChooseMachine": "Tria equip",

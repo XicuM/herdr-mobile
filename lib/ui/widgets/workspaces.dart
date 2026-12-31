@@ -30,6 +30,14 @@ String shortPath(String path) {
   return path.replaceFirst(RegExp(r'^(/home/[^/]+|/Users/[^/]+|/root)(?=/|$)'), '~');
 }
 
+/// Shortens a nested worktree folder path to `…/<parent>/<leaf>` when it has 3 or more segments.
+String _shortWorktreePath(String path) {
+  final s = shortPath(path);
+  final parts = s.split('/').where((p) => p.isNotEmpty).toList();
+  if (parts.length >= 3) return '…/${parts[parts.length - 2]}/${parts.last}';
+  return s;
+}
+
 /// A project's avatar as GitLab draws it: its custom [emoji], its logo ([icon]), or else the first letter of its
 /// [name] on one of GitLab's seven colours. GitLab picks the colour by the project's id, which a checkout doesn't
 /// know, so here it is picked by the name: the same for a project everywhere, though not always the one GitLab shows.
@@ -171,14 +179,33 @@ class WorkspaceList extends StatelessWidget {
                   ),
               ]),
             ),
-            subtitle: Text(
-              shortPath(ws.folder),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: isCurrent ? scheme.onSecondaryContainer.withValues(alpha: 0.8) : scheme.outline,
-              ),
-            ),
+            subtitle: () {
+              final subtitleColor =
+                  isCurrent ? scheme.onSecondaryContainer.withValues(alpha: 0.8) : scheme.outline;
+              final subtitleStyle = theme.textTheme.bodySmall?.copyWith(color: subtitleColor);
+              if (ws.git?.linked == true && !tree) {
+                return Row(
+                  children: [
+                    Icon(Icons.call_split, size: 13, color: subtitleColor),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
+                        shortPath(ws.folder),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: subtitleStyle,
+                      ),
+                    ),
+                  ],
+                );
+              }
+              return Text(
+                tree ? _shortWorktreePath(ws.folder) : shortPath(ws.folder),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: subtitleStyle,
+              );
+            }(),
             trailing: trailing,
             onTap: () => at(m, () {
               client.selectWorkspace(ws.id);
@@ -191,18 +218,31 @@ class WorkspaceList extends StatelessWidget {
     }
 
     // A hide/show arrow (v shown, > hidden, as Herdr's) for what [key] names: a machine's spaces or a repo's worktrees.
-    Widget fold(String key, String what, void Function(VoidCallback) setState) => Focus(
-          skipTraversal: true,
-          child: IconButton(
-            tooltip: _folded.contains(key) ? context.l10n.wsShow(what) : context.l10n.wsHide(what),
-            visualDensity: VisualDensity.compact,
-            color: scheme.outline,
-            icon: Icon(_folded.contains(key) ? Icons.chevron_right : Icons.expand_more),
-            onPressed: () => setState(() {
-              if (!_folded.remove(key)) _folded.add(key);
-            }),
-          ),
+    Widget fold(String key, String what, void Function(VoidCallback) setState, {int? count}) {
+      final folded = _folded.contains(key);
+      final button = Focus(
+        skipTraversal: true,
+        child: IconButton(
+          tooltip: folded ? context.l10n.wsShow(what) : context.l10n.wsHide(what),
+          visualDensity: VisualDensity.compact,
+          color: scheme.outline,
+          icon: Icon(folded ? Icons.chevron_right : Icons.expand_more),
+          onPressed: () => setState(() {
+            if (!_folded.remove(key)) _folded.add(key);
+          }),
+        ),
+      );
+      if (folded && count != null) {
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('$count', style: theme.textTheme.labelSmall?.copyWith(color: scheme.outline)),
+            button,
+          ],
         );
+      }
+      return button;
+    }
 
     final machines = client.machines.where((m) => shows(client, m)).toList();
 
@@ -312,7 +352,8 @@ class WorkspaceList extends StatelessWidget {
                                       drag: blocks.length < 2 ? null : i,
                                       trailing: block.length < 2
                                           ? null
-                                          : fold('$m/${block.first.id}', 'worktrees', setState)),
+                                          : fold('$m/${block.first.id}', 'worktrees', setState,
+                                              count: block.length - 1)),
                                   if (!_folded.contains('$m/${block.first.id}'))
                                     for (final w in block.skip(1)) row(m, w, tree: true),
                                 ]),
@@ -403,6 +444,26 @@ Future<void> showWorkspaceContextMenu(
     ],
   );
   if (picked == null || picked.isEmpty || !context.mounted) return;
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? showProgress(
+    ScaffoldMessengerState? messenger,
+    String text,
+  ) =>
+      messenger?.showSnackBar(
+        SnackBar(
+          duration: const Duration(minutes: 10),
+          content: Row(
+            children: [
+              const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              const SizedBox(width: 12),
+              Expanded(child: Text(text)),
+            ],
+          ),
+        ),
+      );
   switch (picked) {
     case 'rename':
       // Empty goes back to naming it after its folder.
@@ -422,12 +483,24 @@ Future<void> showWorkspaceContextMenu(
     case 'close':
       closeWithUndo(context, client, l10n.wsClosed, ['$m/${ws.id}'], () => client.deleteWorkspace(ws.id, on: m));
     case 'new':
+      final messenger = ScaffoldMessenger.maybeOf(context);
       final branch = await prompt(context, l10n.wsNewWorktree, l10n.wsBranch, hint: l10n.wsBranchHint);
-      if (branch != null && branch.isNotEmpty && await client.createWorktree(ws, branch, on: m)) {
+      if (branch != null && branch.isNotEmpty) {
+        final progress = showProgress(messenger, l10n.wsCreatingWorktree);
+        bool ok;
+        try {
+          ok = await client.createWorktree(ws, branch, on: m);
+        } finally {
+          progress?.close();
+        }
         // It can take minutes: another machine may be on screen by now.
-        if (client.machine == m) onShow?.call();
+        if (ok && client.machine == m) onShow?.call();
       }
     case 'open':
+      final openPaths = {
+        for (final w in client.snapshotOf(m)?.workspaces ?? const <WorkspaceModel>[])
+          if (w.git?.top case final p?) p,
+      };
       final path = await showDialog<String>(
         context: context,
         builder: (dialogContext) => FutureBuilder(
@@ -440,11 +513,18 @@ Future<void> showWorkspaceContextMenu(
               else if (!snap.hasData)
                 const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))
               else
-                for (final c in snap.data!)
+                for (final (i, c) in snap.data!.indexed)
                   ListTile(
-                    leading: const Icon(Icons.call_split),
+                    leading: Icon(i == 0 ? Icons.folder_outlined : Icons.call_split),
                     title: Text(c.branch ?? context.l10n.wsDetached),
-                    subtitle: Text(c.path, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    subtitle: Text(
+                      i == 0 ? '${context.l10n.wsMainCheckout} · ${shortPath(c.path)}' : shortPath(c.path),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: openPaths.contains(c.path)
+                        ? Icon(Icons.check, size: 18, color: Theme.of(context).colorScheme.outline)
+                        : null,
                     onTap: () => Navigator.pop(dialogContext, c.path),
                   ),
             ],
@@ -456,31 +536,67 @@ Future<void> showWorkspaceContextMenu(
         onShow?.call();
       }
     case 'remove':
+      final messenger = ScaffoldMessenger.maybeOf(context);
       // A checkout gone is gone: asked first, with no Undo.
       final changed = await client.hasChanges(ws, on: m);
       if (!context.mounted) return;
-      final sure = await showDialog<bool>(
+      final branch = ws.git?.branch;
+      final res = await showDialog<({bool confirm, bool deleteBranch})>(
         context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: Text(dialogContext.l10n.wsRemoveWorktreeTitle(ws.displayName)),
-          content: Text([
-            dialogContext.l10n.wsRemoveWorktreeBase,
-            if (changed != false)
-              changed == true
-                  ? dialogContext.l10n.wsRemoveWorktreeDirty
-                  : dialogContext.l10n.wsRemoveWorktreeUnknown,
-          ].join('\n\n')),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: Text(dialogContext.l10n.commonKeep)),
-            TextButton(
-              style: TextButton.styleFrom(foregroundColor: Theme.of(dialogContext).colorScheme.error),
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: Text(dialogContext.l10n.commonRemove),
+        builder: (dialogContext) {
+          var deleteBranch = false;
+          return StatefulBuilder(
+            builder: (dialogContext, setState) => AlertDialog(
+              title: Text(dialogContext.l10n.wsRemoveWorktreeTitle(ws.displayName)),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text([
+                    deleteBranch
+                        ? dialogContext.l10n.wsRemoveWorktreeBaseDeleteBranch
+                        : dialogContext.l10n.wsRemoveWorktreeBase,
+                    if (changed != false)
+                      changed == true
+                          ? dialogContext.l10n.wsRemoveWorktreeDirty
+                          : dialogContext.l10n.wsRemoveWorktreeUnknown,
+                  ].join('\n\n')),
+                  if (branch != null && branch.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    CheckboxListTile(
+                      value: deleteBranch,
+                      onChanged: (v) => setState(() => deleteBranch = v ?? false),
+                      title: Text(dialogContext.l10n.wsDeleteBranch(branch)),
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      dense: true,
+                    ),
+                  ],
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext, (confirm: false, deleteBranch: false)),
+                  child: Text(dialogContext.l10n.commonKeep),
+                ),
+                TextButton(
+                  style: TextButton.styleFrom(foregroundColor: Theme.of(dialogContext).colorScheme.error),
+                  onPressed: () => Navigator.pop(dialogContext, (confirm: true, deleteBranch: deleteBranch)),
+                  child: Text(dialogContext.l10n.commonRemove),
+                ),
+              ],
             ),
-          ],
-        ),
+          );
+        },
       );
-      if (sure == true) await client.removeWorktree(ws, on: m);
+      if (res != null && res.confirm) {
+        final progress = showProgress(messenger, l10n.wsRemovingWorktree);
+        try {
+          await client.removeWorktree(ws, on: m, deleteBranch: res.deleteBranch);
+        } finally {
+          progress?.close();
+        }
+      }
   }
 }
 

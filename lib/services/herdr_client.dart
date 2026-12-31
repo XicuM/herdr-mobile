@@ -5125,8 +5125,8 @@ done''',
     if (git == null || branch.isEmpty) return false;
     var dir = '~/.herdr/worktrees';
     try {
-      final res = await linkOf(parentOf(m) ?? m)!.call('file.read', {'path': '.config/herdr-app/settings.json'}) as Map;
-      final set = (jsonDecode(res['text']) as Map)['worktrees']?['directory'];
+      final res = await readFile(m, '.config/herdr-app/settings.json');
+      final set = res == null ? null : (jsonDecode(res.text) as Map)['worktrees']?['directory'];
       if (set is String && set.trim().isNotEmpty) dir = set.trim();
     } catch (_) {}
     // Herdr's folder name for a branch: what isn't a letter, digit, `.`, `_` or `-` becomes `-`.
@@ -5138,7 +5138,7 @@ done''',
         r'''dir=$1; case $dir in "~") dir=$HOME;; "~/"*) dir=$HOME/${dir#"~/"};; esac
 path=$dir/$4/$5
 cd "$3" || exit
-if git show-ref --verify --quiet "refs/heads/$2"; then git worktree add "$path" "$2"; else git worktree add -b "$2" "$path" HEAD; fi >&2 && printf %s "$path"''',
+if git show-ref --verify --quiet "refs/heads/$2"; then git worktree add "$path" "$2"; elif git show-ref --verify --quiet "refs/remotes/origin/$2"; then git worktree add --track -b "$2" "$path" "origin/$2"; else git worktree add -b "$2" "$path" HEAD; fi >&2 && printf %s "$path"''',
         'sh', dir, branch, git.top, git.name, slug.isEmpty ? 'branch' : slug,
       ], timeout: 600);
       if (r.code != 0) throw r.err.trim();
@@ -5205,9 +5205,9 @@ tr '\0' '\n' | head -n 50 | tr '\n' '\0' | xargs -0 -r -n1 sh -c 'git diff --no-
     ];
   }
 
-  /// Removes [ws]'s linked worktree checkout on [on], uncommitted changes and all (its branch stays), then closes
-  /// its space.
-  Future<void> removeWorktree(WorkspaceModel ws, {required String on}) async {
+  /// Removes [ws]'s linked worktree checkout on [on], uncommitted changes and all (its branch stays unless
+  /// [deleteBranch] is true), then closes its space.
+  Future<void> removeWorktree(WorkspaceModel ws, {required String on, bool deleteBranch = false}) async {
     final m = on, git = ws.git!;
     final main = git.repo.endsWith('/.git') ? git.repo.substring(0, git.repo.length - 5) : git.repo;
     try {
@@ -5216,6 +5216,14 @@ tr '\0' '\n' | head -n 50 | tr '\n' '\0' | xargs -0 -r -n1 sh -c 'git diff --no-
     } catch (e) {
       onError?.call('Could not remove worktree: $e');
       return;
+    }
+    if (deleteBranch && git.branch != null && git.branch!.isNotEmpty) {
+      try {
+        final b = await _exec(m, ['git', '-C', main, 'branch', '-D', git.branch!]);
+        if (b.code != 0) throw b.err.trim();
+      } catch (e) {
+        onError?.call('Could not delete branch: $e');
+      }
     }
     _conns[m]?.git.remove(ws.folder);
     await deleteWorkspace(ws.id, on: m);

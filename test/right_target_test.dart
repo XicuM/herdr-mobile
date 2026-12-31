@@ -224,8 +224,46 @@ void main() {
     expect(await client.createWorktree(space('/w/fix'), 'feat', on: m), isTrue);
     expect(work.calls, isEmpty);
     expect([for (final (_, p) in home.calls) if (p['argv'] case final List a when a.contains('remove')) a.last], ['/w/fix']);
+    expect([for (final (_, p) in home.calls) if (p['argv'] case final List a when a.contains('-D')) a], isEmpty);
     expect([for (final (method, p) in home.calls) if (method == 'terminal.run') p['cwd']], ['/w/feat']);
     expect(client.machine, other);
+  });
+
+  test('createWorktree reads settings.json on a reached machine and removeWorktree deletes branch when asked', () async {
+    SharedPreferences.setMockInitialValues({});
+    const vps = '$m/m/vps';
+    String? readOn;
+    String? createDir;
+    final deletedBranches = <List>[];
+    final home = FakeCore((method, params) {
+      if (method == 'machine.list') {
+        return {'machines': [{'name': 'vps', 'target': 'vps', 'state': 'connected'}]};
+      }
+      if (method == 'file.read' && params['path'] == '.config/herdr-app/settings.json') {
+        readOn = params['on'] as String?;
+        return {'text': jsonEncode({'worktrees': {'directory': '/custom/wt'}}), 'lines': 1};
+      }
+      if (method == 'machine.exec') {
+        final argv = (params['argv'] as List).cast<String>();
+        if (argv.first == 'herdr-app') throw HcError('spawn_failed', 'none');
+        if (argv.contains('feat')) {
+          createDir = argv[4];
+          return {'code': 0, 'stdout': base64.encode(utf8.encode('/custom/wt/app/feat')), 'stderr': ''};
+        }
+        if (argv.contains('branch') && argv.contains('-D')) {
+          deletedBranches.add(argv);
+          return {'code': 0, 'stdout': '', 'stderr': ''};
+        }
+      }
+      return null;
+    });
+    final client = HerdrClientService()..setMachines([m], []);
+    await client.connectForTesting(m, home);
+    expect(await client.createWorktree(space('/w/fix'), 'feat', on: vps), isTrue);
+    expect(readOn, 'vps');
+    expect(createDir, '/custom/wt');
+    await client.removeWorktree(space('/w/fix'), on: m, deleteBranch: true);
+    expect(deletedBranches, [['git', '-C', '/p/app', 'branch', '-D', 'fix']]);
   });
 
   group('Changing the target of a machine a core reaches', () {

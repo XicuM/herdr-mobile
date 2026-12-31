@@ -244,6 +244,12 @@
   "wsRemoveWorktreeBase": "Its checkout is deleted and its space closed. Its branch is kept.",
   "wsRemoveWorktreeDirty": "It has uncommitted changes, which are lost for good.",
   "wsRemoveWorktreeUnknown": "Anything uncommitted in it is lost for good.",
+  "wsCreatingWorktree": "Creating worktree…",
+  "wsRemovingWorktree": "Removing worktree…",
+  "wsMainCheckout": "Main checkout",
+  "wsDeleteBranch": "Also delete branch {branch}",
+  "@wsDeleteBranch": { "placeholders": { "branch": { "type": "String" } } },
+  "wsRemoveWorktreeBaseDeleteBranch": "Its checkout and branch are deleted and its space closed.",
   "wsRenameAgent": "Rename agent",
 
   "newChooseMachine": "Choose machine",

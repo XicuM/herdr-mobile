@@ -1428,6 +1428,36 @@ abstract class AppLocalizations {
   /// **'Anything uncommitted in it is lost for good.'**
   String get wsRemoveWorktreeUnknown;
 
+  /// No description provided for @wsCreatingWorktree.
+  ///
+  /// In en, this message translates to:
+  /// **'Creating worktree…'**
+  String get wsCreatingWorktree;
+
+  /// No description provided for @wsRemovingWorktree.
+  ///
+  /// In en, this message translates to:
+  /// **'Removing worktree…'**
+  String get wsRemovingWorktree;
+
+  /// No description provided for @wsMainCheckout.
+  ///
+  /// In en, this message translates to:
+  /// **'Main checkout'**
+  String get wsMainCheckout;
+
+  /// No description provided for @wsDeleteBranch.
+  ///
+  /// In en, this message translates to:
+  /// **'Also delete branch {branch}'**
+  String wsDeleteBranch(String branch);
+
+  /// No description provided for @wsRemoveWorktreeBaseDeleteBranch.
+  ///
+  /// In en, this message translates to:
+  /// **'Its checkout and branch are deleted and its space closed.'**
+  String get wsRemoveWorktreeBaseDeleteBranch;
+
   /// No description provided for @wsRenameAgent.
   ///
   /// In en, this message translates to:
