@@ -428,8 +428,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
     return ValueListenableBuilder(
       valueListenable: client.speaking,
       builder: (context, speaking, _) => speaking == '$m/$paneId'
-          ? IconButton(tooltip: 'Stop reading', icon: const Icon(Icons.stop), onPressed: client.stopSpeaking)
-          : IconButton(
+          ? IconButton.filled(tooltip: 'Stop reading', icon: const Icon(Icons.stop), onPressed: client.stopSpeaking)
+          : IconButton.filledTonal(
               tooltip: 'Read aloud',
               icon: const Icon(Icons.volume_up_outlined),
               onPressed: () => client.speak(m, paneId, text)),
@@ -1578,12 +1578,17 @@ class _TerminalScreenState extends State<TerminalScreen> {
     if (Platform.isAndroid) SystemChannels.textInput.invokeMethod<void>('TextInput.show').ignore();
   }
 
-  /// Compact docked tray showing queued messages directly above the composer.
+  /// Collapsible Material 3 tonal card showing queued messages directly above the composer.
   Widget _queuedTray(AgentModel agent, String paneId) {
     final feed = _feed;
     if (feed == null) return const SizedBox.shrink();
     final queued = feed.pending.where((p) => p.queued).toList();
-    if (queued.isEmpty) return const SizedBox.shrink();
+    if (queued.isEmpty) {
+      if (_queuedExpandedFor == _draftKey) _queuedExpandedFor = null;
+      return const SizedBox.shrink();
+    }
+    final expanded = _queuedExpandedFor != null && _queuedExpandedFor == _draftKey;
+    final label = queued.length == 1 ? 'Queued' : 'Queued · ${queued.length}';
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final client = widget.client;
@@ -1592,54 +1597,105 @@ class _TerminalScreenState extends State<TerminalScreen> {
       padding: const EdgeInsets.fromLTRB(8, 4, 8, 2),
       child: Material(
         color: scheme.surfaceContainer,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: BorderSide(color: scheme.outlineVariant),
-        ),
+        borderRadius: BorderRadius.circular(16),
         clipBehavior: Clip.antiAlias,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 6, 4),
+        child: AnimatedSize(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Icon(Icons.schedule, size: 15, color: scheme.onSurfaceVariant),
-                  const SizedBox(width: 6),
-                  Text(
-                    queued.length == 1 ? 'Queued' : 'Queued (${queued.length})',
-                    style: theme.textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant),
+              InkWell(
+                onTap: () => setState(() => _queuedExpandedFor = expanded ? null : _draftKey),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
+                  child: Row(
+                    children: [
+                      Icon(Icons.schedule, size: 18, color: scheme.onSurfaceVariant),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: expanded
+                            ? Text(
+                                label,
+                                style: theme.textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant),
+                              )
+                            : Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    label,
+                                    style: theme.textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
+                                  ),
+                                  const SizedBox(height: 1),
+                                  Text(
+                                    queued.first.text,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.bodyMedium,
+                                  ),
+                                ],
+                              ),
+                      ),
+                      const SizedBox(width: 8),
+                      AnimatedRotation(
+                        turns: expanded ? 0.5 : 0,
+                        duration: const Duration(milliseconds: 200),
+                        curve: Curves.easeOutCubic,
+                        child: Icon(Icons.expand_more, size: 20, color: scheme.onSurfaceVariant),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-              for (final p in queued) ...[
-                const SizedBox(height: 6),
-                Text(
-                  p.text,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodyMedium,
                 ),
-                Wrap(
-                  spacing: 4,
-                  children: [
-                    TextButton(
-                      style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                      onPressed: () => _editQueued(p),
-                      child: const Text('Edit'),
+              ),
+              if (expanded) ...[
+                Divider(height: 1, color: scheme.outlineVariant),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 220),
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (var i = 0; i < queued.length; i++) ...[
+                          if (i > 0) ...[
+                            const SizedBox(height: 10),
+                            Divider(height: 1, color: scheme.outlineVariant),
+                            const SizedBox(height: 10),
+                          ],
+                          Text(queued[i].text, style: theme.textTheme.bodyMedium),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            alignment: WrapAlignment.end,
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [
+                              TextButton(
+                                style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                                onPressed: () => feed.discard(queued[i]),
+                                child: const Text('Dismiss'),
+                              ),
+                              TextButton(
+                                style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                                onPressed: () => _editQueued(queued[i]),
+                                child: const Text('Edit'),
+                              ),
+                              FilledButton.tonal(
+                                style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
+                                onPressed: disabled
+                                    ? null
+                                    : () => client.sendPending(client.machine, paneId, queued[i]),
+                                child: const Text('Send now'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ],
                     ),
-                    TextButton(
-                      style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                      onPressed: disabled ? null : () => client.sendPending(client.machine, paneId, p),
-                      child: const Text('Send now'),
-                    ),
-                    TextButton(
-                      style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                      onPressed: () => feed.discard(p),
-                      child: const Text('Dismiss'),
-                    ),
-                  ],
+                  ),
                 ),
               ],
             ],
@@ -2637,6 +2693,9 @@ class _TerminalScreenState extends State<TerminalScreen> {
 
   /// The pane (`machine/pane`) whose tasks show above the box.
   String? _tasksFor;
+
+  /// The pane (`machine/pane`) whose queued message tray is expanded.
+  String? _queuedExpandedFor;
 
   /// Shows or hides the models above the box, or opens the agent's own picker when they aren't known here.
   void _toggleModels(AgentModel agent) {

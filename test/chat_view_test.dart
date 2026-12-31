@@ -166,6 +166,8 @@ void main() {
       return null;
     });
     await open(tester, on: HerdrClientService()..canSpeak = true);
+    expect(tester.getCenter(find.byTooltip('Read aloud')).dx,
+        greaterThan(tester.getCenter(find.byType(ChatView)).dx));
     await tester.tap(find.byTooltip('Read aloud'));
     await tester.pump();
     expect(spoke.single.arguments['text'], startsWith('They pass. See docs and'));
@@ -1069,7 +1071,14 @@ void main() {
     expect(sent, isEmpty);
     expect(find.text('Follow up'), findsOneWidget);
     expect(find.text('Queued'), findsOneWidget);
+    expect(find.text('Send now'), findsNothing);
+    expect(find.text('Edit'), findsNothing);
+    expect(find.text('Dismiss'), findsNothing);
+    await tester.tap(find.text('Queued'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     expect(find.text('Send now'), findsOneWidget);
+    expect(find.text('Edit'), findsOneWidget);
     expect(find.text('Dismiss'), findsOneWidget);
     await tester.tap(find.text('Dismiss'));
     await tester.pump();
@@ -1086,6 +1095,9 @@ void main() {
     await tester.tap(find.byTooltip('Send'));
     await tester.pump();
     expect(sent, isEmpty);
+    await tester.tap(find.text('Queued'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     await tester.tap(find.text('Send now'));
     await tester.pump();
     await tester.pump();
@@ -1111,6 +1123,7 @@ void main() {
     await tester.tap(find.byTooltip('Send'));
     await tester.pump();
     expect(sent, isEmpty);
+    expect(find.text('Queued · 2'), findsOneWidget);
 
     client.setSnapshotForTesting(snap(status: 'idle'));
     await tester.pump();
@@ -1193,8 +1206,12 @@ void main() {
     await tester.tap(find.byTooltip('Send'));
     await tester.pump();
     expect(find.text('Queued'), findsOneWidget);
-    expect(find.text('Edit'), findsOneWidget);
+    expect(find.text('Edit'), findsNothing);
     expect(find.descendant(of: find.byType(ChatView), matching: find.text('Check the edge case')), findsNothing);
+    await tester.tap(find.text('Queued'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('Edit'), findsOneWidget);
     await tester.tap(find.text('Edit'));
     await tester.pump();
     expect(find.text('Queued'), findsNothing);
@@ -1215,7 +1232,10 @@ void main() {
     await tester.pump();
     expect(sent, isEmpty);
     expect(find.text('Queued'), findsOneWidget);
-    final sendNow = tester.widget<TextButton>(find.widgetWithText(TextButton, 'Send now'));
+    await tester.tap(find.text('Queued'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    final sendNow = tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Send now'));
     expect(sendNow.onPressed, isNull);
     await close(tester);
   });
@@ -1301,8 +1321,14 @@ void main() {
       expect(find.text('Send or dismiss the messages still waiting first'), findsWidgets);
       expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, cmd); // left to send after
     }
+    await tester.tap(find.text('Queued'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     await tester.tap(find.text('Dismiss'));
     await tester.pump();
+    ScaffoldMessenger.of(tester.element(find.byType(Scaffold))).clearSnackBars();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
     await tester.tap(find.byTooltip('Send'));
     await tester.pump();
     expect(sent, ['/new fix it']);

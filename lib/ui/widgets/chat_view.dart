@@ -272,7 +272,8 @@ class _ChatViewState extends State<ChatView> {
         ? null
         : toSpeak(feed.items, asking: activeQuestion != null);
     final foot = <Widget>[
-      if (aloud != null && activeQuestion == null) widget.readAloud!(aloud),
+      if (aloud != null && activeQuestion == null)
+        Align(alignment: Alignment.centerRight, child: widget.readAloud!(aloud)),
       ...sending,
       if (feed.resetting && widget.offline == null) _working(context, 'working', 'Starting new conversation…'),
       if (activeQuestion != null)
@@ -285,7 +286,8 @@ class _ChatViewState extends State<ChatView> {
         )
       else if (widget.status == 'blocked')
         _needsYou(context),
-      if (aloud != null && activeQuestion != null) widget.readAloud!(aloud),
+      if (aloud != null && activeQuestion != null)
+        Align(alignment: Alignment.centerRight, child: widget.readAloud!(aloud)),
       if (widget.shells.isNotEmpty) _shells(context),
       // Out of reach, whether it still runs isn't known.
       if (widget.status == 'working' && !feed.resetting && widget.offline == null) _working(context, 'working', 'Working…'),
