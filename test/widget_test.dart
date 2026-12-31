@@ -4584,6 +4584,44 @@ void main() {
       await expectLater(client.listFolders(root, path: '/nope'), throwsA('Folder not found: /nope'));
     });
 
+    test('HerdrClientService.listFolders shell script exits 0 when last entry is a file or folder is empty', () async {
+      SharedPreferences.setMockInitialValues({});
+      final tmp = Directory.systemTemp.createTempSync('herdr_list_folders_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      Directory('${tmp.path}/alpha').createSync();
+      File('${tmp.path}/zzz.txt').writeAsStringSync('hi');
+      Directory('${tmp.path}/.hidden').createSync();
+      File('${tmp.path}/.zzz').writeAsStringSync('hi');
+      Directory('${tmp.path}/empty').createSync();
+
+      const root = 'me@box';
+      final link = _FakeHcLink((method, params) {
+        if (method == 'events.subscribe') return {'channel': 1, 'terminals': const []};
+        if (method == 'machine.list') return {'machines': const []};
+        if (method == 'machine.exec') {
+          final argv = (params['argv'] as List).cast<String>();
+          final res = Process.runSync(argv.first, argv.skip(1).toList());
+          return {
+            'code': res.exitCode,
+            'stdout': base64Encode(utf8.encode('${res.stdout}')),
+            'stderr': base64Encode(utf8.encode('${res.stderr}')),
+          };
+        }
+        return {};
+      });
+      final client = HerdrClientService()..setMachines([root], []);
+      await client.connectForTesting(root, link);
+
+      final visible = await client.listFolders(root, path: tmp.path);
+      expect(visible.dirs, ['alpha', 'empty']);
+
+      final hidden = await client.listFolders(root, path: tmp.path, showHidden: true);
+      expect(hidden.dirs, ['.hidden', 'alpha', 'empty']);
+
+      final empty = await client.listFolders(root, path: '${tmp.path}/empty');
+      expect(empty.dirs, isEmpty);
+    }, skip: Platform.isWindows);
+
     testWidgets('Agents group-by-space has each space\'s agents under it, most urgent first', (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
       Map<String, dynamic> pane(String id, String ws, String tab, String title) =>

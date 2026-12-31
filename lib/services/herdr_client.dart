@@ -5105,7 +5105,8 @@ else
 fi
 for d do
   [ -d "$d" ] && printf '%s\n' "${d#./}"
-done''',
+done
+true''',
         'sh',
         path ?? '',
         showHidden ? '1' : '0',
