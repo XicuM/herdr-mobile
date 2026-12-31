@@ -46,9 +46,10 @@ class HcLink {
   }
 
   /// herdr-core's own line for reaching itself over SSH: it may not be on a non-login shell's PATH.
-  static const _find = "p=\$(command -v herdr-core) || p=\$HOME/.local/bin/herdr-core; "
+  /// Shell that sets `$p` to the machine's herdr-core, which may not be on the PATH.
+  static const find = "p=\$(command -v herdr-core) || p=\$HOME/.local/bin/herdr-core; "
       "[ -x \"\$p\" ] || { echo \"herdr-core is not installed here\" >&2; exit 127; }; ";
-  static const _line = "sh -c '${_find}exec \"\$p\" connect'";
+  static const _line = "sh -c '${find}exec \"\$p\" connect'";
 
   static const data = 0, credit = 1, close = 2, resize = 3;
 
@@ -462,7 +463,7 @@ class QuietLink extends HcLink {
       r'[ $c -ge 40 ] || continue; printf %s "$h$last"; h= last= key= c=0; continue; fi;; '
       r'esac; printf "%s\n" "$h$last$l"; h= last= key= c=0; done';
 
-  static const command = "sh -c '${HcLink._find}\"\$p\" events --json | { $filter; }'";
+  static const command = "sh -c '${HcLink.find}\"\$p\" events --json | { $filter; }'";
 
   final Future<(Stream<Uint8List>, void Function())> Function() _watch;
   final Future<HcLink> Function() _openCore;

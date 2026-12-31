@@ -578,6 +578,18 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
             ]))
               r
         ];
+        final hibernatedHits = [
+          for (final r in hibernatedRows)
+            if (hit([
+              r.$3.title,
+              r.$3.agentName,
+              r.$3.placeName,
+              client.agentLabel(r.$1, r.$3.paneId),
+              client.nameOf(r.$1),
+              context.l10n.hibernateSection,
+            ]))
+              r
+        ];
         final workspaceHits = <(String, SessionSnapshot, WorkspaceModel)>[];
         final tabHits = <(String, SessionSnapshot, TabModel)>[];
         final machineHits = <String>[];
@@ -786,7 +798,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                   ])),
             };
         final Widget searchResults =
-            _results(context, words.isEmpty, agentHits, workspaceHits, tabHits, machineHits, showMachine);
+            _results(context, words.isEmpty, agentHits, hibernatedHits, workspaceHits, tabHits, machineHits, showMachine);
         final Widget agentsView = machines.isEmpty
             ? noMachines
             : on.isEmpty
@@ -966,6 +978,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     BuildContext context,
     bool blank,
     List<(String, SessionSnapshot, AgentModel, PaneModel?)> agents,
+    List<(String, SessionSnapshot, HibernatedAgent)> hibernated,
     List<(String, SessionSnapshot, WorkspaceModel)> workspaces,
     List<(String, SessionSnapshot, TabModel)> tabs,
     List<String> machines,
@@ -973,7 +986,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
   ) {
     final theme = Theme.of(context);
     if (blank) return const SizedBox.shrink();
-    if (agents.isEmpty && workspaces.isEmpty && tabs.isEmpty && machines.isEmpty) {
+    if (agents.isEmpty && hibernated.isEmpty && workspaces.isEmpty && tabs.isEmpty && machines.isEmpty) {
       return _empty(context, Icons.search_off, context.l10n.homeNoResults, context.l10n.homeNothingMatches(_query!.trim()), null);
     }
     Widget header(String text) => Padding(
@@ -996,6 +1009,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
           header(context.l10n.homeAgents),
           for (final r in agents) _tile(context, r, showMachine),
         ],
+        if (hibernated.isNotEmpty) ..._hibernatedSection(context, hibernated, showMachine),
         if (workspaces.isNotEmpty) ...[
           header(context.l10n.homeSpaces),
           for (final (m, s, ws) in workspaces)
@@ -1250,7 +1264,11 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                     ),
               onTap: selecting
                   ? () => _toggle(key)
-                  : (waking ? null : () => client.wakeAgent(h.paneId, m)),
+                  : () {
+                      // Shown as it wakes, as a tap on any other agent does; its button wakes it from here.
+                      _openAgent(context, m, h.paneId);
+                      if (!waking) client.wakeAgent(h.paneId, m);
+                    },
             ),
           );
         }),

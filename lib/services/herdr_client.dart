@@ -2088,13 +2088,18 @@ exec opencode api "$1" "$2"
                   // Check with colors so Claude's dim suggestion doesn't count as a draft.
                   final paint = await _exec(
                     m,
-                    ['sh', '-c', 'timeout 1 hc attach --observe "\$1" </dev/null; true', 'sh', addressOf(m, paneId)],
+                    // On its own machine, where its address has no machine's name before it.
+                    ['sh', '-c', '${HcLink.find}timeout 1 "\$p" attach --observe "\$1" </dev/null; true', 'sh', paneId],
                     timeout: 10,
                   );
                   final typed = _claudePromptTyped(paint.out);
-                  hasDraft = typed != '?' && typed.trim().isNotEmpty;
+                  // Unread, it may be a draft: quitting would lose it.
+                  if (typed == '?') why = 'its prompt could not be read';
+                  hasDraft = typed.trim().isNotEmpty;
                 }
-                if (hasDraft) {
+                if (why != null) {
+                  // Left running.
+                } else if (hasDraft) {
                   why = 'its prompt has unsent text';
                 } else if (auto && _watching(m) && selectedPaneId == paneId) {
                   why = 'it has the focus';
@@ -2151,10 +2156,20 @@ exec opencode api "$1" "$2"
     return why;
   }
 
+  /// When each agent (`machine/pane`) was last left running, so it isn't asked again every minute.
+  final _hibernateTried = <String, DateTime>{};
+  static const _hibernateRetry = Duration(minutes: 15);
+
+  @visibleForTesting
+  void autoHibernateForTesting() => _autoHibernateTick();
+
+  /// Asks only about agents that can be due by what's already here: each question is a call to the machine, which
+  /// out of sight opens a session of its own ([QuietLink]).
   void _autoHibernateTick() {
     if (_hibernateHours <= 0 || _hibernateBusy || _disposed) return;
     final idleFor = Duration(hours: _hibernateHours);
     final targets = <(String, String)>[];
+    final now = DateTime.now();
     for (final m in _machines) {
       if (_off.contains(m) || (parentOf(m) != null && _off.contains(parentOf(m)!))) continue;
       final c = _conns[m];
@@ -2164,6 +2179,10 @@ exec opencode api "$1" "$2"
         final address = entry.key;
         final t = entry.value;
         if (address.isEmpty || !canHibernate(address, m)) continue;
+        final since = t['status_ms'];
+        if (since is int && now.millisecondsSinceEpoch - since < idleFor.inMilliseconds) continue;
+        final tried = _hibernateTried['$m/$address'];
+        if (tried != null && now.difference(tried) < _hibernateRetry) continue;
         final labels = t['labels'] as Map?;
         if ('${labels?['herdr.pinned'] ?? ''}'.isNotEmpty) continue;
         if (_watching(m) && selectedPaneId == address) continue;
@@ -2179,7 +2198,8 @@ exec opencode api "$1" "$2"
       try {
         for (final (m, address) in targets) {
           if (_disposed) break;
-          await hibernateAgent(address, machine: m, auto: true, idleFor: idleFor);
+          final why = await hibernateAgent(address, machine: m, auto: true, idleFor: idleFor);
+          why == null ? _hibernateTried.remove('$m/$address') : _hibernateTried['$m/$address'] = DateTime.now();
         }
       } finally {
         _hibernateBusy = false;

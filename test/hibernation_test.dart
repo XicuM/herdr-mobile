@@ -1,10 +1,160 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:herdr_mobile/changelog.dart';
 import 'package:herdr_mobile/l10n/generated/app_localizations_en.dart';
 import 'package:herdr_mobile/models/session.dart';
+import 'package:herdr_mobile/services/hc.dart';
 import 'package:herdr_mobile/services/herdr_client.dart';
 import 'package:herdr_mobile/ui/screens/agents_home_screen.dart';
+import 'package:herdr_mobile/ui/screens/terminal_screen.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+const m = 'me@home', vps = '$m/m/vps';
+
+/// A core with one idle Claude Code whose prompt line shows some text, a draft or Claude's own suggestion:
+/// [paint] is what observing the terminal gives.
+class IdleClaude extends HcLink {
+  IdleClaude({this.paint = ''}) : super(const Stream.empty(), (_) {}, () {});
+  final String paint;
+  final calls = <(String, Map)>[];
+
+  @override
+  final Future<String?> done = Completer<String?>().future;
+
+  List<List> get execs => [for (final (method, p) in calls) if (method == 'machine.exec') p['argv'] as List];
+  bool get killed => execs.any((a) => a.first == 'kill');
+
+  @override
+  Future<dynamic> call(String method, [Map<String, dynamic> params = const {}]) async {
+    calls.add((method, params));
+    Map out(String s, [int code = 0]) => {'code': code, 'stdout': base64.encode(utf8.encode(s)), 'stderr': ''};
+    switch (method) {
+      case 'events.subscribe':
+        return {'channel': 1, 'terminals': const []};
+      case 'machine.list':
+        return {'machines': [{'name': 'vps', 'target': 'vps', 'state': 'connected'}]};
+      case 'terminal.get':
+        return {'pid': 1, 'foreground': {'name': 'claude', 'pid': 7}};
+      case 'terminal.read':
+        return {'text': 'hello\n❯ fix the tests\n'};
+      case 'machine.exec':
+        final argv = params['argv'] as List;
+        if (argv.first == 'test') return out('', 1); // gone
+        final script = argv.length > 2 ? '${argv[2]}' : '';
+        if (script.contains('/sessions/')) return out('{"sessionId":"s1","status":"idle","statusUpdatedAt":1}');
+        if (script.contains('child')) return out('saved\n');
+        if (script.contains('--observe')) return out(paint);
+        return out('');
+      default:
+        return {};
+    }
+  }
+
+  @override
+  void listen(int channel, void Function(int kind, Uint8List payload) onFrame) {}
+  @override
+  void send(int channel, int kind, List<int> payload) {}
+}
+
+Map claude({int since = 1000, String address = 't1'}) => {
+      'address': address, 'state': 'live', 'cwd': '/x', 'title': 'Fix login', 'turn': 1, 'status_ms': since,
+      'labels': const <String, String>{}, 'status': {'app': 'claude-code', 'state': 'idle'},
+      'foreground': {'pid': 7, 'name': 'claude'},
+    };
+
+Future<HerdrClientService> connected(IdleClaude core, List<Map> terminals) async {
+  SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+  final client = HerdrClientService()..setMachines([m], []);
+  await client.connectForTesting(m, core);
+  client.resetForTesting(m, terminals);
+  core.calls.clear();
+  return client;
+}
 
 void main() {
+  group('hibernateAgent', () {
+    setUp(TestWidgetsFlutterBinding.ensureInitialized);
+
+    test('leaves an agent running when its prompt has a draft, or cannot be read', () async {
+      for (final (paint, why) in [
+        ('❯ fix the tests\r\n', 'its prompt has unsent text'),
+        ('', 'its prompt could not be read'),
+      ]) {
+        final core = IdleClaude(paint: paint);
+        final client = await connected(core, [claude()]);
+        expect(await client.hibernateAgent('t1', machine: m), why);
+        expect(core.killed, isFalse);
+      }
+    });
+
+    test('takes a dim suggestion for no draft', () async {
+      final core = IdleClaude(paint: '❯ \x1b[2mfix the tests\x1b[0m\r\n');
+      final client = await connected(core, [claude()]);
+      expect(await client.hibernateAgent('t1', machine: m), isNull);
+      expect(core.killed, isTrue);
+    });
+
+    test("observes a reached machine's terminal by its address there", () async {
+      final core = IdleClaude(paint: '❯ draft\r\n');
+      final client = await connected(core, [claude(address: 'vps/t1')]);
+      expect(await client.hibernateAgent('t1', machine: vps), 'its prompt has unsent text');
+      expect(core.execs.singleWhere((a) => '${a[2]}'.contains('--observe')).last, 't1');
+      expect(core.calls.where((c) => c.$1 == 'terminal.get').single.$2['terminal'], 'vps/t1');
+    });
+  });
+
+  test('Hibernating by itself asks only about agents idle long enough, and not again at once', () async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final core = IdleClaude();
+    final client = await connected(core, [claude(since: now - 60000)]);
+    client.setHibernateHours(1);
+    client.autoHibernateForTesting();
+    await pumpEventQueue();
+    expect(core.calls.where((c) => c.$1 == 'terminal.get'), isEmpty);
+
+    client.resetForTesting(m, [claude(since: now - 2 * 3600000)]);
+    core.calls.clear();
+    client.autoHibernateForTesting();
+    await pumpEventQueue();
+    expect(core.calls.where((c) => c.$1 == 'terminal.get'), hasLength(1));
+    expect(core.killed, isFalse); // its prompt couldn't be read
+    client.autoHibernateForTesting();
+    await pumpEventQueue();
+    expect(core.calls.where((c) => c.$1 == 'terminal.get'), hasLength(1));
+  });
+
+  testWidgets('A hibernated agent is found by searching, and a tap opens it as it wakes', (tester) async {
+    final core = IdleClaude();
+    final client = await connected(core, [
+      {...claude(), 'status': null, 'foreground': {'pid': 1, 'name': 'bash'}, 'labels': {
+        'hibernate.cmd': 'claude --resume abc', 'hibernate.title': 'Fix login', 'hibernate.at': '1000',
+      }},
+    ]);
+    client.switchMachine(m);
+    await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: client)));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.byTooltip('Search').first);
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), 'nothing like it');
+    await tester.pump();
+    expect(find.text('No results'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'login hibernated');
+    await tester.pump();
+    await tester.tap(find.text('Fix login').last);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(TerminalScreen), findsOneWidget);
+    expect(client.selectedPaneId, 't1');
+    expect(core.calls.where((c) => c.$1 == 'terminal.get'), isNotEmpty);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 20));
+    client.dispose();
+  });
+
   group('hibernatedCommand', () {
     test('uses explicit hibernate.cmd when present', () {
       expect(

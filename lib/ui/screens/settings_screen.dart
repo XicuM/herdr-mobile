@@ -473,6 +473,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ListTile(
               leading: const Icon(Icons.bedtime_outlined),
               title: Text(l10n.hibernateWhenIdleFor),
+              subtitle: Text(l10n.hibernateNote),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
