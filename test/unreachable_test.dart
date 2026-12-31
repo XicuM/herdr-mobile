@@ -100,7 +100,7 @@ void main() {
   testWidgets('Removing a computer found by searching leaves the screen it was on', (tester) async {
     final c = await client([m, other]);
     await show(tester, c);
-    await tester.tap(find.byType(TextField).first);
+    await tester.tap(find.byTooltip('Search'));
     await tester.pump();
     await tester.enterText(find.byType(TextField).first, 'work');
     await tester.pump(const Duration(milliseconds: 500));

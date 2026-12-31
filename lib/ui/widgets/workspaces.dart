@@ -23,26 +23,38 @@ const _identicon = [
   (Color(0x3DBFBFC3), Color(0xFF3A383D), Color(0xFFC1BFBE)), // neutral
 ];
 
-/// A project's avatar as GitLab draws it: its logo ([icon]), or else the first letter of its [name] on one of
-/// GitLab's seven colours. GitLab picks the colour by the project's id, which a checkout doesn't know, so here it
-/// is picked by the name: the same for a project everywhere, though not always the one GitLab shows.
+/// Shortens a folder path by replacing a home directory prefix with `~`.
+String shortPath(String path) {
+  if (path.isEmpty) return '~';
+  return path.replaceFirst(RegExp(r'^(/home/[^/]+|/Users/[^/]+|/root)(?=/|$)'), '~');
+}
+
+/// A project's avatar as GitLab draws it: its custom [emoji], its logo ([icon]), or else the first letter of its
+/// [name] on one of GitLab's seven colours. GitLab picks the colour by the project's id, which a checkout doesn't
+/// know, so here it is picked by the name: the same for a project everywhere, though not always the one GitLab shows.
 class ProjectIcon extends StatelessWidget {
   final String name;
   final Uint8List? icon;
+  final String? emoji;
   final double size;
 
-  const ProjectIcon({super.key, required this.name, this.icon, this.size = 28});
+  const ProjectIcon({super.key, required this.name, this.icon, this.emoji, this.size = 28});
 
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final trimmed = name.trim();
+    final hasEmoji = emoji != null && emoji!.isNotEmpty;
     final (background, light, onDark) = _identicon[trimmed.codeUnits.fold(0, (h, c) => (h * 31 + c) & 0xFFFFFF) % 7];
     final monogram = ColoredBox(
       color: background,
       child: Center(
         child: Text(
-          trimmed.isEmpty ? '?' : trimmed.characters.first.toUpperCase(),
+          hasEmoji
+              ? emoji!
+              : trimmed.isEmpty
+                  ? '?'
+                  : trimmed.characters.first.toUpperCase(),
           textScaler: TextScaler.noScaling,
           style: TextStyle(color: dark ? onDark : light, fontSize: size * 0.64, fontWeight: FontWeight.w400, height: 1),
         ),
@@ -58,7 +70,7 @@ class ProjectIcon extends StatelessWidget {
         borderRadius: radius,
         border: Border.all(color: dark ? const Color(0x14FFFFFF) : const Color(0x14050506)),
       ),
-      child: icon == null
+      child: hasEmoji || icon == null
           ? monogram
           : Image.memory(icon!, fit: BoxFit.contain, gaplessPlayback: true, errorBuilder: (_, __, ___) => monogram),
     );
@@ -66,11 +78,11 @@ class ProjectIcon extends StatelessWidget {
 }
 
 /// The Spaces page, modelled on Herdr's spaces sidebar: each connected machine ([shows]) as a section (its icon,
-/// its name and the arrow that hides its spaces; no header when there's only one), and its spaces in the Herdr app's order, each a line: its project's icon, its name and on the right its
-/// branch ([gitTail]); a linked worktree is nested under its repo's main checkout. Under each, its agents
-/// ([agentsOf]). Tap a space to open its terminal ([open]); hold it and lift for its actions (or right-click),
-/// hold it and drag to reorder it, with its worktrees. The app keeps the order, so the desktop follows.
-/// Machines are switched, added and edited on their own page ([MachineList]).
+/// its name and the arrow that hides its spaces; no header when there's only one), and its spaces in the Herdr app's
+/// order, each showing its project's icon, its name, its folder path, and on the right its branch ([gitTail]); a
+/// linked worktree is nested under its repo's main checkout. Tap a space to open its terminal ([open]); hold it and
+/// lift for its actions (or right-click), hold it and drag to reorder it, with its worktrees. The app keeps the
+/// order, so the desktop follows. Machines are switched, added and edited on their own page ([MachineList]).
 class WorkspaceList extends StatelessWidget {
   final HerdrClientService client;
   final VoidCallback open;
@@ -78,15 +90,11 @@ class WorkspaceList extends StatelessWidget {
   /// Whether the current workspace is marked: not when no terminal is showing.
   final bool showCurrent;
 
-  /// The rows of a space's agents (machine, space), under it.
-  final List<Widget> Function(String m, String space)? agentsOf;
-
   const WorkspaceList({
     super.key,
     required this.client,
     required this.open,
     this.showCurrent = true,
-    this.agentsOf,
   });
 
   /// Whether [m]'s spaces are here: it's connected and has said which it has.
@@ -131,11 +139,16 @@ class WorkspaceList extends StatelessWidget {
                     : null,
             // The project's icon, under the machine's icon (or a branch icon for a worktree).
             leading: SizedBox(
-              width: 24,
+              width: 28,
               child: tree
                   ? const Icon(Icons.call_split, size: 18)
                   : Center(
-                      child: ProjectIcon(name: ws.git?.name ?? ws.displayName, icon: ws.icon, size: 22),
+                      child: ProjectIcon(
+                        name: ws.git?.name ?? ws.displayName,
+                        icon: ws.icon,
+                        emoji: client.spaceEmoji(m, ws.id),
+                        size: 28,
+                      ),
                     ),
             ),
             titleTextStyle: theme.textTheme.titleMedium?.copyWith(color: isCurrent ? scheme.onSecondaryContainer : scheme.onSurfaceVariant),
@@ -157,6 +170,14 @@ class WorkspaceList extends StatelessWidget {
                   ),
               ]),
             ),
+            subtitle: Text(
+              shortPath(ws.folder),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: isCurrent ? scheme.onSecondaryContainer.withValues(alpha: 0.8) : scheme.outline,
+              ),
+            ),
             trailing: trailing,
             onTap: () => at(m, () {
               client.selectWorkspace(ws.id);
@@ -165,14 +186,7 @@ class WorkspaceList extends StatelessWidget {
           ),
         ),
       );
-      final line = drag == null ? tile : ReorderableDelayedDragStartListener(index: drag, child: tile);
-      final agents = agentsOf?.call(m, ws.id) ?? const <Widget>[];
-      if (agents.isEmpty) return line;
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        // Rows of the agents' own shape, not the spaces' pills.
-        children: [line, ListTileTheme(data: const ListTileThemeData(), child: Column(children: agents))],
-      );
+      return drag == null ? tile : ReorderableDelayedDragStartListener(index: drag, child: tile);
     }
 
     // A hide/show arrow (v shown, > hidden, as Herdr's) for what [key] names: a machine's spaces or a repo's worktrees.
@@ -390,8 +404,19 @@ Future<void> showWorkspaceContextMenu(
   switch (picked) {
     case 'rename':
       // Empty goes back to naming it after its folder.
-      final name = await prompt(context, 'Rename workspace', 'Workspace name', initial: ws.name, hint: ws.label);
-      if (name != null) await client.renameWorkspace(ws.id, name, on: m);
+      final res = await promptWithEmoji(
+        context,
+        'Rename space',
+        'Space name',
+        initial: ws.name,
+        hint: ws.label,
+        initialEmoji: client.spaceEmoji(m, ws.id) ?? '',
+      );
+      if (res != null) {
+        final (name, emoji) = res;
+        client.setSpaceEmoji(m, ws.id, emoji);
+        if (name != ws.name) await client.renameWorkspace(ws.id, name, on: m);
+      }
     case 'close':
       closeWithUndo(context, client, 'Workspace closed', ['$m/${ws.id}'], () => client.deleteWorkspace(ws.id, on: m));
     case 'new':
@@ -577,12 +602,23 @@ Future<bool> _showUndoSnackBar(
   return completer.future;
 }
 
-/// Asks for the name of the agent in [paneId] on [m] and gives it; empty goes back to its summary.
+/// Asks for the name (and optional emoji icon) of the agent in [paneId] on [m] and gives it; empty goes back to its
+/// summary / default logo.
 Future<void> renameAgentDialog(BuildContext context, HerdrClientService client, String m, String paneId) async {
   final summary = client.snapshotOf(m)?.panes.where((p) => p.id == paneId).firstOrNull?.terminalTitle ?? '';
-  final name = await prompt(context, 'Rename agent', 'Name',
-      initial: client.agentLabel(m, paneId), hint: summary.isEmpty ? null : summary);
-  if (name != null) await client.renameAgent(m, paneId, name.trim());
+  final res = await promptWithEmoji(
+    context,
+    'Rename agent',
+    'Name',
+    initial: client.agentLabel(m, paneId),
+    hint: summary.isEmpty ? null : summary,
+    initialEmoji: client.agentEmoji(m, paneId) ?? '',
+  );
+  if (res != null) {
+    final (name, emoji) = res;
+    client.setAgentEmoji(m, paneId, emoji);
+    await client.renameAgent(m, paneId, name);
+  }
 }
 
 /// Hides what [keys] name (`machine/id` of panes, tabs or workspaces) at once and runs [close] once the
@@ -664,6 +700,68 @@ class _HoldMenuState extends State<HoldMenu> {
               child: widget.child),
         ),
       );
+}
+
+/// The trimmed `(name, emoji)` entered (either may be empty), or null when cancelled.
+Future<(String, String)?> promptWithEmoji(
+  BuildContext context,
+  String title,
+  String label, {
+  String initial = '',
+  String? hint,
+  String initialEmoji = '',
+}) async {
+  final nameController = TextEditingController(text: initial);
+  final emojiController = TextEditingController(text: initialEmoji);
+  final res = await showDialog<(String, String)>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: Text(title),
+      content: Row(
+        children: [
+          SizedBox(
+            width: 60,
+            child: TextField(
+              controller: emojiController,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 22),
+              decoration: const InputDecoration(
+                labelText: 'Icon',
+                hintText: '✨',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: TextField(
+              controller: nameController,
+              autofocus: true,
+              decoration: InputDecoration(
+                labelText: label,
+                hintText: hint,
+                border: const OutlineInputBorder(),
+              ),
+              onSubmitted: (v) => Navigator.pop(dialogContext, (v, emojiController.text)),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext),
+          child: const Text('Cancel'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext, (nameController.text, emojiController.text)),
+          child: const Text('OK'),
+        ),
+      ],
+    ),
+  );
+  if (res == null) return null;
+  final rawEmoji = res.$2.trim();
+  return (res.$1.trim(), rawEmoji.isEmpty ? '' : rawEmoji.characters.first);
 }
 
 /// The trimmed text entered (maybe empty), or null when cancelled.

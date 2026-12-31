@@ -681,6 +681,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                           ProjectIcon(
                             name: currentWs.git?.name ?? currentWs.displayName,
                             icon: currentWs.icon,
+                            emoji: client.spaceEmoji(client.machine, currentWs.id),
                             size: 24,
                           ),
                           const SizedBox(width: 10),
@@ -755,7 +756,11 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                         alignment: Alignment.center,
                                         children: [
                                           agent != null
-                                              ? AgentIcon(name: agent.name, size: 20)
+                                              ? AgentIcon(
+                                                  name: agent.name,
+                                                  emoji: client.agentEmoji(client.machine, agent.paneId),
+                                                  size: 20,
+                                                )
                                               : const Icon(Icons.terminal, size: 20),
                                           if (needsDot)
                                             Positioned(
@@ -1757,7 +1762,11 @@ class _TerminalScreenState extends State<TerminalScreen> {
               children: [
                 Row(
                   children: [
-                    AgentIcon(name: agent?.name ?? '', size: 20),
+                    AgentIcon(
+                      name: agent?.name ?? '',
+                      emoji: agent == null ? null : widget.client.agentEmoji(widget.client.machine, agent.paneId),
+                      size: 20,
+                    ),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(
@@ -3133,6 +3142,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                     ProjectIcon(
                       name: workspace.git?.name ?? title,
                       icon: workspace.icon,
+                      emoji: client.spaceEmoji(client.machine, workspace.id),
                       size: 28,
                     ),
                     const SizedBox(width: 10),
@@ -3295,7 +3305,13 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                                     child: Stack(
                                                       alignment: Alignment.center,
                                                       children: [
-                                                        AgentIcon(name: agent?.name ?? '', size: 16),
+                                                        AgentIcon(
+                                                          name: agent?.name ?? '',
+                                                          emoji: agent == null
+                                                              ? null
+                                                              : client.agentEmoji(client.machine, agent.paneId),
+                                                          size: 16,
+                                                        ),
                                                         // Out of reach, whether it still runs isn't known.
                                                         if (client.connected &&
                                                             (status == AgentStatus.working ||

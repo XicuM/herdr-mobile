@@ -1100,9 +1100,9 @@ void main() {
         await tester.pump(const Duration(seconds: 1)); // the Connecting spinner never settles
       }
 
-      await tester.tap(find.byType(TextField));
+      await tester.tap(find.byTooltip('Search'));
       await settle();
-      expect(find.byType(BackButton), findsOneWidget); // in place of the ☰
+      expect(find.byType(BackButton), findsOneWidget);
 
       // An agent by its name, with the workspace it's in; then a workspace, with its agents.
       await tester.enterText(find.byType(TextField), 'coder');
@@ -1274,7 +1274,7 @@ void main() {
       expect(client.machines, ['b:7788', 'a:7788', 'a:7788/m/y', 'a:7788/m/x']);
     });
 
-    testWidgets('Reorder machines dialog drags sub-machines and parents', (tester) async {
+    testWidgets('Machines list drags sub-machines and parents directly', (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
       final client = HerdrClientService()
         ..setMachines(
@@ -1285,25 +1285,25 @@ void main() {
       await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: client)));
       await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Machines')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Reorder machines'));
-      await tester.pumpAndSettle();
 
-      // Drag sub-y above sub-x.
-      final subYHandle = find.descendant(
-        of: find.byKey(const ValueKey('a:7788/m/y')),
-        matching: find.byIcon(Icons.drag_handle),
-      );
-      await tester.timedDrag(subYHandle, const Offset(0, -100), const Duration(milliseconds: 300));
-      await tester.pumpAndSettle();
+      Future<void> drag(Finder target, double dy) async {
+        final gesture = await tester.startGesture(tester.getCenter(target));
+        await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+        const steps = 10;
+        for (var i = 0; i < steps; i++) {
+          await gesture.moveBy(Offset(0, dy / steps));
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        await gesture.up();
+        await tester.pumpAndSettle();
+      }
+
+      // Long-press and drag sub-y above sub-x.
+      await drag(find.text('sub-y'), -100);
       expect(client.machines, ['a:7788', 'a:7788/m/y', 'a:7788/m/x', 'b:7788']);
 
-      // Drag Home above Laptop (taking Laptop's reordered sub-machines with it).
-      final homeHandle = find.descendant(
-        of: find.byKey(const ValueKey('b:7788')),
-        matching: find.byIcon(Icons.drag_handle),
-      );
-      await tester.timedDrag(homeHandle, const Offset(0, -250), const Duration(milliseconds: 300));
-      await tester.pumpAndSettle();
+      // Long-press and drag Home above Laptop (taking Laptop's reordered sub-machines with it).
+      await drag(find.text('Home'), -250);
       expect(client.machines, ['b:7788', 'a:7788', 'a:7788/m/y', 'a:7788/m/x']);
     });
 
@@ -1687,21 +1687,19 @@ void main() {
 
       expect(find.text('Connecting…'), findsOneWidget);
 
-      // With Mute picked for it in Settings, swiping it right mutes it; let go too soon, it doesn't
-      client.setSwipe(right: SwipeAction.mute);
-      await tester.pump();
-      await tester.drag(find.text('antigravity-refactor'), const Offset(100, 0));
+      // Long-press opens the agent context menu; tapping Mute mutes it.
+      await tester.longPress(find.text('antigravity-refactor'));
       await tester.pumpAndSettle();
-      expect(client.isMuted('w1:p2', '10.0.0.1:7788'), isFalse);
-      await tester.drag(find.text('antigravity-refactor'), const Offset(500, 0));
+      await tester.tap(find.text('Mute'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('antigravity-refactor'), findsOneWidget);
       expect(client.isMuted('w1:p2', '10.0.0.1:7788'), isTrue);
       expect(find.byIcon(Icons.notifications_off_outlined), findsOneWidget);
 
-      // Long-press selects; then a tap adds another, and the top bar mutes both.
-      await tester.longPress(find.text('claude-task'));
+      // Tapping an agent's icon selects it; then a tap adds another, and the top bar mutes both.
+      final claudeTile = find.ancestor(of: find.text('claude-task'), matching: find.byType(ListTile));
+      await tester.tap(find.descendant(of: claudeTile, matching: find.byType(AgentIcon)));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(find.text('antigravity-refactor'));
@@ -1715,11 +1713,13 @@ void main() {
       expect(client.isMuted('w1:p2'), isTrue);
       expect(find.text('Connecting…'), findsOneWidget); // the selection is over
 
-      // Swiping it left closes it, with an Undo snackbar.
-      await tester.drag(find.text('antigravity-refactor'), const Offset(-500, 0));
+      // Long-press and Close closes it, with an Undo snackbar.
+      await tester.longPress(find.text('antigravity-refactor'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Close'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      await tester.pump(const Duration(milliseconds: 400)); // the snackbar, after the row
+      await tester.pump(const Duration(milliseconds: 400)); // the snackbar
       expect(find.text('antigravity-refactor'), findsNothing);
       expect(find.text('Agent closed'), findsOneWidget);
 
@@ -1731,7 +1731,8 @@ void main() {
       expect(find.text('Agent closed'), findsNothing);
 
       // Picking both and closing the selection is undoable too, in one snackbar.
-      await tester.longPress(find.text('claude-task'));
+      final claudeTile2 = find.ancestor(of: find.text('claude-task'), matching: find.byType(ListTile));
+      await tester.tap(find.descendant(of: claudeTile2, matching: find.byType(AgentIcon)));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(find.text('antigravity-refactor'));
@@ -3942,7 +3943,7 @@ void main() {
           ],
         });
 
-    testWidgets('NavigationBar switches between Inbox and Spaces, Alt+B toggles, and Inbox badges blocked count',
+    testWidgets('NavigationBar switches between Agents and Spaces, Alt+B toggles, and Agents badges blocked count',
         (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
       final client = HerdrClientService()
@@ -3982,7 +3983,7 @@ void main() {
       await tester.pump();
       expect(find.byType(WorkspaceList), findsOneWidget);
 
-      // Toggle back to Inbox via Alt+B.
+      // Toggle back to Agents via Alt+B.
       await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
       await tester.sendKeyDownEvent(LogicalKeyboardKey.keyB);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.keyB);
@@ -4011,7 +4012,7 @@ void main() {
       expect(find.byTooltip('Add machine'), findsOneWidget);
     });
 
-    testWidgets('New FAB on Inbox starts a tab and New space FAB on Spaces creates a workspace', (tester) async {
+    testWidgets('New FAB on Agents starts a tab and New space FAB on Spaces creates a workspace', (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
       final client = _Phase1Client()
         ..setMachines(['m1'], ['m1=box'])
@@ -4023,7 +4024,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
-      // Open + New sheet on Inbox and pick Terminal.
+      // Open + New sheet on Agents and pick Terminal.
       await tester.tap(find.byTooltip('New'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
@@ -4078,7 +4079,7 @@ void main() {
       await tester.tap(find.byTooltip('Parent folder'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('~'), findsOneWidget);
+      expect(find.descendant(of: find.byType(BottomSheet), matching: find.text('~')), findsOneWidget);
 
       await tester.tap(find.text('Projects'));
       await tester.pump();
@@ -4213,7 +4214,7 @@ void main() {
       await expectLater(client.listFolders(root, path: '/nope'), throwsA('Folder not found: /nope'));
     });
 
-    testWidgets('Spaces has each space\'s agents under it, most urgent first', (tester) async {
+    testWidgets('Agents group-by-space has each space\'s agents under it, most urgent first', (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
       Map<String, dynamic> pane(String id, String ws, String tab, String title) =>
           {'pane_id': id, 'workspace_id': ws, 'tab_id': tab, 'terminal_title': title};
@@ -4244,13 +4245,13 @@ void main() {
         ..setConnectedForTesting('m1', true);
       await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: client)));
       await tester.pump();
-      double y(String text) => tester.getTopLeft(find.text(text)).dy;
-      expect(y('Asking') < y('Fixing') && y('Fixing') < y('Resting'), isTrue); // the inbox: by urgency alone
+      double y(String text) => tester.getTopLeft(find.textContaining(text)).dy;
+      expect(y('Asking') < y('Fixing') && y('Fixing') < y('Resting'), isTrue); // priority view: by urgency alone
 
-      await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Spaces')));
+      await tester.tap(find.byTooltip('Group by space'));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
-      final order = ['backend', 'Fixing', 'api · Resting', 'frontend', 'Asking'].map(y).toList();
+      final order = ['backend', 'Fixing', 'Resting', 'frontend', 'Asking'].map(y).toList();
       expect(order, [...order]..sort());
 
       await tester.tap(find.text('Fixing'));
@@ -4585,6 +4586,212 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       expect(find.byType(BottomSheet), findsNothing);
       expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, '@lib/app.dart:11 ');
+    });
+  });
+
+  group('Home redesign: Agents / Spaces / Machines', () {
+    testWidgets('NavigationBar shows Agents, Spaces, Machines and no Inbox', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = HerdrClientService()
+        ..setMachines(['m1'], ['m1=box'])
+        ..switchMachine('m1')
+        ..setConnectedForTesting('m1', true);
+      await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: client)));
+      await tester.pump();
+
+      final nav = find.byType(NavigationBar);
+      expect(find.descendant(of: nav, matching: find.text('Agents')), findsOneWidget);
+      expect(find.descendant(of: nav, matching: find.text('Spaces')), findsOneWidget);
+      expect(find.descendant(of: nav, matching: find.text('Machines')), findsOneWidget);
+      expect(find.descendant(of: nav, matching: find.text('Inbox')), findsNothing);
+    });
+
+    testWidgets('Swiping sideways switches between Agents, Spaces and Machines, and search keeps the tab',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = HerdrClientService()
+        ..setMachines(['m1'], ['m1=box'])
+        ..switchMachine('m1')
+        ..setConnectedForTesting('m1', true)
+        ..setSnapshotForTesting(SessionSnapshot(
+          workspaces: [
+            WorkspaceModel(id: 'w1', number: 1, label: 'backend', agentStatus: 'idle', folder: '/home/u/backend'),
+          ],
+          tabs: const [],
+          panes: const [],
+          agents: const [],
+        ));
+      await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: client)));
+      await tester.pumpAndSettle();
+
+      int selectedIndex() => tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex;
+      Finder appBarTitle(String text) => find.descendant(of: find.byType(AppBar), matching: find.text(text));
+
+      expect(selectedIndex(), 0);
+      expect(appBarTitle('Agents'), findsOneWidget);
+
+      await tester.drag(find.byType(PageView), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      expect(selectedIndex(), 1);
+      expect(appBarTitle('Spaces'), findsOneWidget);
+
+      // Opening and closing search preserves the active tab.
+      await tester.tap(find.byTooltip('Search'));
+      await tester.pumpAndSettle();
+      expect(find.byType(BackButton), findsOneWidget);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(selectedIndex(), 1);
+      expect(appBarTitle('Spaces'), findsOneWidget);
+
+      await tester.drag(find.byType(PageView), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      expect(selectedIndex(), 2);
+      expect(appBarTitle('Machines'), findsOneWidget);
+
+      await tester.drag(find.byType(PageView), const Offset(500, 0));
+      await tester.pumpAndSettle();
+      expect(selectedIndex(), 1);
+      expect(appBarTitle('Spaces'), findsOneWidget);
+
+      await tester.drag(find.byType(PageView), const Offset(500, 0));
+      await tester.pumpAndSettle();
+      expect(selectedIndex(), 0);
+      expect(appBarTitle('Agents'), findsOneWidget);
+    });
+
+    testWidgets('Agents tab toggles between priority and group-by-space views', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = HerdrClientService()
+        ..setMachines(['m1'], ['m1=box'])
+        ..switchMachine('m1')
+        ..setSnapshotForTesting(SessionSnapshot(
+          workspaces: [
+            WorkspaceModel(id: 'w1', number: 1, label: 'backend', agentStatus: 'blocked', folder: '/home/u/Projects/backend'),
+            WorkspaceModel(id: 'w2', number: 2, label: 'frontend', agentStatus: 'working', folder: '/home/u/Projects/frontend'),
+          ],
+          tabs: [
+            TabModel(id: 't1', workspaceId: 'w1', number: 1, label: '', agentStatus: 'blocked'),
+            TabModel(id: 't2', workspaceId: 'w2', number: 1, label: '', agentStatus: 'working'),
+          ],
+          panes: [
+            PaneModel(id: 'p1', workspaceId: 'w1', tabId: 't1', focused: true, terminalTitle: 'Fix API', agentStatus: 'blocked'),
+            PaneModel(id: 'p2', workspaceId: 'w2', tabId: 't2', focused: false, terminalTitle: 'Build UI', agentStatus: 'working'),
+          ],
+          agents: [
+            AgentModel(name: 'claude', paneId: 'p1', status: 'blocked'),
+            AgentModel(name: 'codex', paneId: 'p2', status: 'working'),
+          ],
+        ))
+        ..setConnectedForTesting('m1', true);
+      await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: client)));
+      await tester.pump();
+
+      // Default: grouped by priority.
+      expect(find.byTooltip('Group by space'), findsOneWidget);
+      expect(find.textContaining('Needs you'), findsOneWidget);
+      expect(find.textContaining('Working'), findsOneWidget);
+      expect(find.text('backend'), findsOneWidget);
+      expect(find.text('frontend'), findsOneWidget);
+
+      // Toggle to group by space.
+      await tester.tap(find.byTooltip('Group by space'));
+      await tester.pump();
+      expect(client.groupBySpace, isTrue);
+      expect(find.byTooltip('Sort by priority'), findsOneWidget);
+      expect(find.text('Fix API'), findsOneWidget);
+      expect(find.text('Build UI'), findsOneWidget);
+      // Space headers appear, and rows show status labels.
+      expect(find.textContaining('backend'), findsOneWidget);
+      expect(find.textContaining('frontend'), findsOneWidget);
+      expect(find.text('Needs you'), findsOneWidget);
+      expect(find.text('Working…'), findsOneWidget);
+    });
+
+    testWidgets('Spaces tab shows formatted paths and no nested agent rows', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = HerdrClientService()
+        ..setMachines(['m1'], ['m1=box'])
+        ..switchMachine('m1')
+        ..setSnapshotForTesting(SessionSnapshot(
+          workspaces: [
+            WorkspaceModel(
+              id: 'w1',
+              number: 1,
+              label: 'herdr-mobile',
+              agentStatus: 'working',
+              folder: '/home/xicu/Projects/herdr-mobile',
+            ),
+          ],
+          tabs: [
+            TabModel(id: 't1', workspaceId: 'w1', number: 1, label: '', agentStatus: 'working'),
+          ],
+          panes: [
+            PaneModel(
+              id: 'p1',
+              workspaceId: 'w1',
+              tabId: 't1',
+              focused: true,
+              terminalTitle: 'Refactor UI',
+              agentStatus: 'working',
+            ),
+          ],
+          agents: [
+            AgentModel(name: 'claude', paneId: 'p1', status: 'working'),
+          ],
+        ))
+        ..setConnectedForTesting('m1', true);
+      await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: client)));
+      await tester.pump();
+
+      await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Spaces')));
+      await tester.pump();
+
+      expect(find.byType(WorkspaceList), findsOneWidget);
+      expect(find.text('~/Projects/herdr-mobile'), findsOneWidget);
+      expect(find.text('Refactor UI'), findsNothing);
+    });
+
+    testWidgets('Machines tab has no Reorder machines button and uses ReorderableListView', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = HerdrClientService()
+        ..setMachines(['m1', 'm2'], ['m1=laptop', 'm2=server'])
+        ..switchMachine('m1')
+        ..setConnectedForTesting('m1', true)
+        ..setConnectedForTesting('m2', true);
+      await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: client)));
+      await tester.pump();
+
+      await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Machines')));
+      await tester.pump();
+
+      expect(find.byTooltip('Reorder machines'), findsNothing);
+      expect(find.descendant(of: find.byType(MachineList), matching: find.byType(ReorderableListView)), findsOneWidget);
+      expect(find.text('laptop'), findsOneWidget);
+      expect(find.text('server'), findsOneWidget);
+    });
+
+    testWidgets('Custom emojis render for ProjectIcon and AgentIcon', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = HerdrClientService()
+        ..setMachines(['m1'], ['m1=box'])
+        ..switchMachine('m1')
+        ..setSpaceEmoji('m1', 'w1', '💰')
+        ..setAgentEmoji('m1', 'p1', '🧠');
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: Row(
+            children: [
+              ProjectIcon(name: 'Finanzas', emoji: client.spaceEmoji('m1', 'w1')),
+              AgentIcon(name: 'claude', emoji: client.agentEmoji('m1', 'p1')),
+            ],
+          ),
+        ),
+      ));
+      await tester.pump();
+
+      expect(find.text('💰'), findsOneWidget);
+      expect(find.text('🧠'), findsOneWidget);
     });
   });
 }

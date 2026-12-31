@@ -25,18 +25,6 @@ import 'saved_chats.dart';
 /// What the volume keys do on the terminal screen; [volume] leaves them to the system.
 enum VolumeKeys { fontSize, arrows, volume }
 
-/// What swiping an agent's row one way does (prefs `swipe_right`, `swipe_left`).
-enum SwipeAction {
-  read('Mark read / unread'),
-  pin('Pin'),
-  mute('Mute'),
-  close('Close'),
-  none('Nothing');
-
-  const SwipeAction(this.label);
-  final String label;
-}
-
 /// What Enter does in the message box; [newline] inserts a new line (Ctrl+Enter sends),
 /// [send] sends the message (Shift+Enter inserts a new line).
 enum EnterBehavior { newline, send }
@@ -167,7 +155,6 @@ class HerdrClientService extends ChangeNotifier {
 
   bool _keyBar = false;
   VolumeKeys _volumeKeys = VolumeKeys.fontSize;
-  SwipeAction _swipeRight = SwipeAction.read, _swipeLeft = SwipeAction.close;
   bool _pinchZoom = true;
   bool _hideMessageTerminal = false;
   EnterBehavior _enterBehavior = EnterBehavior.newline;
@@ -1707,19 +1694,6 @@ class HerdrClientService extends ChangeNotifier {
 
   VolumeKeys get volumeKeys => _volumeKeys;
 
-  /// What swiping an agent's row right, or left, reveals.
-  SwipeAction get swipeRight => _swipeRight;
-  SwipeAction get swipeLeft => _swipeLeft;
-
-  void setSwipe({SwipeAction? right, SwipeAction? left}) {
-    _swipeRight = right ?? _swipeRight;
-    _swipeLeft = left ?? _swipeLeft;
-    SharedPreferences.getInstance().then((p) => p
-      ..setString('swipe_right', _swipeRight.name)
-      ..setString('swipe_left', _swipeLeft.name));
-    notifyListeners();
-  }
-
   void setVolumeKeys(VolumeKeys v) {
     _volumeKeys = v;
     SharedPreferences.getInstance().then((p) => p.setString('volume_keys', v.name));
@@ -1760,8 +1734,6 @@ class HerdrClientService extends ChangeNotifier {
     _brightness = Brightness.values.asNameMap()[p.getString('theme_mode')];
     _keyBar = p.getBool('show_keys') ?? false;
     _volumeKeys = VolumeKeys.values.asNameMap()[p.getString('volume_keys')] ?? VolumeKeys.fontSize;
-    _swipeRight = SwipeAction.values.asNameMap()[p.getString('swipe_right')] ?? SwipeAction.read;
-    _swipeLeft = SwipeAction.values.asNameMap()[p.getString('swipe_left')] ?? SwipeAction.close;
     _pinchZoom = p.getBool('pinch_zoom') ?? true;
     _hideMessageTerminal = p.getBool('hide_message_terminal') ?? false;
     _enterBehavior = EnterBehavior.values.asNameMap()[p.getString('enter_behavior')] ?? EnterBehavior.newline;
@@ -1813,6 +1785,9 @@ class HerdrClientService extends ChangeNotifier {
         }
       } catch (_) {}
     }
+    _groupBySpace = p.getBool('agents_group_by_space') ?? false;
+    _spaceIcons = _decodeStringMap(p.getString('space_icons'));
+    _agentIcons = _decodeStringMap(p.getString('agent_icons'));
     final active = p.getString('hc_active');
     _machine = active != null && _machines.contains(active) ? active : _machines.firstOrNull ?? '';
     _machines.forEach(_restore);
@@ -3803,6 +3778,70 @@ fi
 
   void _saveSpaceOrder() =>
       SharedPreferences.getInstance().then((p) => p.setString('space_order', jsonEncode(_spaceOrder)));
+
+  bool _groupBySpace = false;
+
+  /// Whether the Agents tab groups agents by space instead of by priority (pref `agents_group_by_space`).
+  bool get groupBySpace => _groupBySpace;
+
+  void setGroupBySpace(bool value) {
+    if (_groupBySpace == value) return;
+    _groupBySpace = value;
+    SharedPreferences.getInstance().then((p) => p.setBool('agents_group_by_space', value));
+    notifyListeners();
+  }
+
+  /// Optional custom emoji icons for spaces (`m#wsId`, pref `space_icons`).
+  Map<String, String> _spaceIcons = {};
+
+  String? spaceEmoji(String m, String wsId) => _spaceIcons['$m#$wsId'];
+
+  void setSpaceEmoji(String m, String wsId, String emoji) {
+    final key = '$m#$wsId';
+    final trimmed = emoji.trim();
+    if (trimmed.isEmpty) {
+      if (_spaceIcons.remove(key) == null) return;
+    } else {
+      final first = trimmed.characters.first;
+      if (_spaceIcons[key] == first) return;
+      _spaceIcons[key] = first;
+    }
+    SharedPreferences.getInstance().then((p) => p.setString('space_icons', jsonEncode(_spaceIcons)));
+    notifyListeners();
+  }
+
+  /// Optional custom emoji icons for agents (`m/paneId`, pref `agent_icons`).
+  Map<String, String> _agentIcons = {};
+
+  String? agentEmoji(String m, String paneId) => _agentIcons['$m/$paneId'];
+
+  void setAgentEmoji(String m, String paneId, String emoji) {
+    final key = '$m/$paneId';
+    final trimmed = emoji.trim();
+    if (trimmed.isEmpty) {
+      if (_agentIcons.remove(key) == null) return;
+    } else {
+      final first = trimmed.characters.first;
+      if (_agentIcons[key] == first) return;
+      _agentIcons[key] = first;
+    }
+    SharedPreferences.getInstance().then((p) => p.setString('agent_icons', jsonEncode(_agentIcons)));
+    notifyListeners();
+  }
+
+  static Map<String, String> _decodeStringMap(String? raw) {
+    if (raw == null) return {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        return {
+          for (final e in decoded.entries)
+            if (e.key is String && e.value is String) e.key as String: e.value as String,
+        };
+      }
+    } catch (_) {}
+    return {};
+  }
 
   static List<String>? _layoutSpaceIds(Map? layout) =>
       layout == null ? null : [for (final Map s in (layout['spaces'] as List?) ?? const []) '${s['id']}'];

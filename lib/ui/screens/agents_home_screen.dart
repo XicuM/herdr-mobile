@@ -15,13 +15,13 @@ import 'terminal_screen.dart';
 /// The home screen, like a chat list: every agent on every connected machine, most urgent first and
 /// within that most recently changed first. Each row shows, as its terminal's top bar does, the summary
 /// the agent's terminal title gives, and under it its workspace, tab and status.
-/// Tap one for its terminal; swipe either way for the action Settings gives that side, done on letting go, as
-/// in Gmail (by default right marks it read or unread, left closes it). Long-press one, or tap its avatar, to select it, as in
-/// Gmail: then taps select more and the top bar pins, mutes or closes them all, and under ⋮ marks them
-/// read or unread. Pinned agents (`herdr.pinned`, shared with Herdr) come first, under Pinned.
-/// The top bar is Gmail's: Settings is on the right, the search finds agents, workspaces, tabs and machines,
-/// a section each. The bottom bar switches between this inbox, Spaces ([WorkspaceList], with each space's agents
-/// under it) and Machines ([MachineList]), each with its own button to add one.
+/// Tap one for its terminal; long-press (or right-click) one for its menu (rename, pin, mute, mark read/unread,
+/// select, close). Tap its avatar to select it: then taps select more and the top bar pins, mutes or closes them
+/// all, and under ⋮ marks them read or unread. Pinned agents (`herdr.pinned`, shared with Herdr) come first, under
+/// Pinned. The top bar shows the current tab's title with group, search and settings on the right; the search finds
+/// agents, workspaces, tabs and machines, a section each. Swipe sideways or use the bottom bar to switch between
+/// Agents (grouped by priority or by space), Spaces ([WorkspaceList], without nested agents, showing each space's
+/// folder path) and Machines ([MachineList]), each with its own button to add one.
 class AgentsHomeScreen extends StatefulWidget {
   final HerdrClientService client;
 
@@ -47,12 +47,13 @@ sealed class _Detail {}
 
 class _SettingsDetail extends _Detail {}
 
-enum _HomeTab { inbox, spaces, machines }
+enum _HomeTab { agents, spaces, machines }
 
 class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
   HerdrClientService get client => widget.client;
 
-  _HomeTab _tab = _HomeTab.inbox;
+  _HomeTab _tab = _HomeTab.agents;
+  late final _pages = PageController(initialPage: _tab.index);
 
   /// The selected agents, as (machine, pane id).
   final _selected = <(String, String)>{};
@@ -87,6 +88,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     _search.dispose();
     _searchFocus.dispose();
+    _pages.dispose();
     super.dispose();
   }
 
@@ -145,7 +147,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     final key = event.logicalKey;
     if (key == LogicalKeyboardKey.keyB) {
       if (event is! KeyUpEvent) {
-        _selectTab(_tab == _HomeTab.spaces ? _HomeTab.inbox : _HomeTab.spaces);
+        _selectTab(_tab == _HomeTab.spaces ? _HomeTab.agents : _HomeTab.spaces);
       }
       return true;
     }
@@ -274,10 +276,9 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                   '3. Add each computer by its SSH target (me@laptop), then copy the login command shown there '
                   'and run it once on that computer (Tailscale SSH needs none).\n\n'
                   'Every agent on every machine is listed here, the ones that need you first. Tap one for its '
-                  'terminal. Swipe it right to mark it read, left to close it, and long-press to pick several. '
-                  'The workspaces button holds your machines and their spaces. In a terminal, its tabs sit under the top '
-                  'bar; type in the box at the bottom, with autocorrect and voice, and pinch to change the font '
-                  'size.',
+                  'terminal, long-press for its menu, and tap its icon to pick several. Swipe sideways to switch '
+                  'between Agents, Spaces and Machines. In a terminal, its tabs sit under the top bar; type in the '
+                  'box at the bottom, with autocorrect and voice, and pinch to change the font size.',
                 )
               : ChangelogView(entries),
         ),
@@ -295,42 +296,13 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
   void _toggle((String, String) agent) =>
       setState(() => _selected.contains(agent) ? _selected.remove(agent) : _selected.add(agent));
 
-  /// What [action] does to [agent] now: its icon, its label and the deed; null when it does nothing to it
-  /// (marking read an agent with no finished turn, or [SwipeAction.none]).
-  (IconData, String, VoidCallback)? _actionFor(SwipeAction action, String machine, AgentModel agent) {
+  /// Long-press or desktop right-click on an agent row: every action as a menu, plus open/select.
+  Future<void> _agentMenu(Offset at, String machine, AgentModel agent) async {
     final id = agent.paneId;
-    switch (action) {
-      case SwipeAction.read:
-        return switch (client.isRead(id, machine)) {
-          true => (Icons.mark_chat_unread_outlined, 'Mark unread', () => client.setRead(id, false, machine)),
-          false => (Icons.mark_chat_read_outlined, 'Mark read', () => client.setRead(id, true, machine)),
-          null => null,
-        };
-      case SwipeAction.pin:
-        final on = client.isPinned(id, machine);
-        return (on ? Icons.push_pin : Icons.push_pin_outlined, on ? 'Unpin' : 'Pin', () => client.setPinned(id, !on, machine));
-      case SwipeAction.mute:
-        final on = client.isMuted(id, machine);
-        return (
-          on ? Icons.notifications_outlined : Icons.notifications_off_outlined,
-          on ? 'Unmute' : 'Mute',
-          () => client.setMuted(id, !on, machine)
-        );
-      case SwipeAction.close:
-        return (Icons.close, 'Close', () => _close([(machine, id)]));
-      case SwipeAction.none:
-        return null;
-    }
-  }
-
-  /// Desktop right-click on an agent row: every action as a menu, plus open/select.
-  Future<void> _agentMenu(TapUpDetails details, String machine, AgentModel agent) async {
-    final key = (machine, agent.paneId);
-    final at = details.globalPosition;
-    final actions = [
-      for (final a in [SwipeAction.pin, SwipeAction.mute, SwipeAction.read])
-        if (_actionFor(a, machine, agent) case final action?) action,
-    ];
+    final key = (machine, id);
+    final pinned = client.isPinned(id, machine);
+    final muted = client.isMuted(id, machine);
+    final read = client.isRead(id, machine);
     final picked = await showMenu<Object>(
       context: context,
       position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
@@ -339,8 +311,28 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
             value: 'open', child: ListTile(leading: Icon(Icons.terminal), title: Text('Open terminal'))),
         const PopupMenuItem(
             value: 'rename', child: ListTile(leading: Icon(Icons.edit_outlined), title: Text('Rename'))),
-        for (final (icon, label, run) in actions)
-          PopupMenuItem(value: run, child: ListTile(leading: Icon(icon), title: Text(label))),
+        PopupMenuItem(
+          value: 'pin',
+          child: ListTile(
+            leading: Icon(pinned ? Icons.push_pin : Icons.push_pin_outlined),
+            title: Text(pinned ? 'Unpin' : 'Pin'),
+          ),
+        ),
+        PopupMenuItem(
+          value: 'mute',
+          child: ListTile(
+            leading: Icon(muted ? Icons.notifications_outlined : Icons.notifications_off_outlined),
+            title: Text(muted ? 'Unmute' : 'Mute'),
+          ),
+        ),
+        if (read != null)
+          PopupMenuItem(
+            value: 'read',
+            child: ListTile(
+              leading: Icon(read ? Icons.mark_chat_unread_outlined : Icons.mark_chat_read_outlined),
+              title: Text(read ? 'Mark unread' : 'Mark read'),
+            ),
+          ),
         PopupMenuItem(
             value: 'select',
             child: ListTile(
@@ -359,17 +351,21 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     switch (picked) {
       case 'open':
         if (_selected.isEmpty) {
-          _openAgent(context, machine, agent.paneId);
+          _openAgent(context, machine, id);
         } else {
           _toggle(key);
-          _openAgent(context, machine, agent.paneId);
+          _openAgent(context, machine, id);
         }
-      case final VoidCallback run:
-        run();
+      case 'pin':
+        client.setPinned(id, !pinned, machine);
+      case 'mute':
+        client.setMuted(id, !muted, machine);
+      case 'read':
+        if (read != null) client.setRead(id, !read, machine);
       case 'select':
         _toggle(key);
       case 'rename':
-        renameAgentDialog(context, client, machine, agent.paneId);
+        renameAgentDialog(context, client, machine, id);
       case 'close':
         _close([key]);
     }
@@ -418,6 +414,17 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     if (_query != null) _closeSearch();
     setState(() => _tab = next);
     // What each shows changes outside the app: opened, it asks again.
+    if (next == _HomeTab.spaces) client.refreshGit();
+    if (next == _HomeTab.machines) client.discoverMachines();
+    if (_pages.hasClients && _pages.page?.round() != next.index) {
+      _pages.jumpToPage(next.index);
+    }
+  }
+
+  void _onPageChanged(int i) {
+    final next = _HomeTab.values[i];
+    if (_tab == next) return;
+    setState(() => _tab = next);
     if (next == _HomeTab.spaces) client.refreshGit();
     if (next == _HomeTab.machines) client.discoverMachines();
   }
@@ -643,76 +650,61 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                   ),
                 ],
               )
-            // The search bar spans the top bar, with Back while searching.
-            : AppBar(
-                // The same, so the bar keeps the agents' background however far the list is scrolled.
-                notificationPredicate: (_) => false,
-                automaticallyImplyLeading: false,
-                leadingWidth: 56,
-                leading: searching ? BackButton(onPressed: _closeSearch) : null,
-                titleSpacing: searching ? 0 : 16,
-                actions: [
-                  if (_tab == _HomeTab.machines && !searching && canReorderMachines(client))
-                    IconButton(
-                      tooltip: 'Reorder machines',
-                      icon: const Icon(Icons.swap_vert),
-                      onPressed: () => showReorderMachinesDialog(context, client),
+            : searching
+                ? AppBar(
+                    // The same, so the bar keeps the agents' background however far the list is scrolled.
+                    notificationPredicate: (_) => false,
+                    leading: BackButton(onPressed: _closeSearch),
+                    titleSpacing: 0,
+                    title: TextField(
+                      controller: _search,
+                      focusNode: _searchFocus,
+                      autofocus: true,
+                      decoration: const InputDecoration(hintText: 'Search', border: InputBorder.none),
+                      onChanged: (q) => setState(() => _query = q),
                     ),
-                  SizedBox(
-                    width: 56,
-                    child: IconButton(
-                      tooltip: 'Settings',
-                      icon: const Icon(Icons.settings_outlined),
-                      onPressed: () => _openSettings(context),
-                    ),
-                  ),
-                ],
-                // A pill with its text centred, which M3's SearchBar can't do: the search icon on the left
-                // and as wide a slot on the right, for the clear button.
-                title: Container(
-                  height: 48,
-                  decoration: ShapeDecoration(
-                    color: Theme.of(context).colorScheme.surfaceContainerHigh,
-                    shape: const StadiumBorder(),
-                  ),
-                  child: Row(
-                    children: [
-                      SizedBox(
-                        width: 48,
-                        child: Icon(Icons.search, color: Theme.of(context).colorScheme.onSurfaceVariant),
-                      ),
-                      Expanded(
-                        child: TextField(
-                          controller: _search,
-                          focusNode: _searchFocus,
-                          textAlign: TextAlign.center,
-                          decoration: InputDecoration.collapsed(
-                            // "Connecting…", like WhatsApp's title while it has no connection.
-                            hintText: connected.isEmpty && on.isNotEmpty
-                                ? 'Connecting…'
-                                : 'Search',
-                          ),
-                          onTap: () => setState(() => _query ??= ''),
-                          onChanged: (q) => setState(() => _query = q),
+                    actions: [
+                      if (_query?.isNotEmpty ?? false)
+                        IconButton(
+                          tooltip: 'Clear',
+                          icon: const Icon(Icons.close),
+                          onPressed: () => setState(() {
+                            _search.clear();
+                            _query = '';
+                          }),
                         ),
+                    ],
+                  )
+                : AppBar(
+                    // The same, so the bar keeps the agents' background however far the list is scrolled.
+                    notificationPredicate: (_) => false,
+                    automaticallyImplyLeading: false,
+                    title: Text(connected.isEmpty && on.isNotEmpty
+                        ? 'Connecting…'
+                        : switch (_tab) {
+                            _HomeTab.agents => 'Agents',
+                            _HomeTab.spaces => 'Spaces',
+                            _HomeTab.machines => 'Machines',
+                          }),
+                    actions: [
+                      if (_tab == _HomeTab.agents)
+                        IconButton(
+                          tooltip: client.groupBySpace ? 'Sort by priority' : 'Group by space',
+                          icon: Icon(client.groupBySpace ? Icons.sort : Icons.workspaces_outlined),
+                          onPressed: () => client.setGroupBySpace(!client.groupBySpace),
+                        ),
+                      IconButton(
+                        tooltip: 'Search',
+                        icon: const Icon(Icons.search),
+                        onPressed: () => setState(() => _query = ''),
                       ),
-                      SizedBox(
-                        width: 48,
-                        child: _query?.isNotEmpty ?? false
-                            ? IconButton(
-                                tooltip: 'Clear',
-                                icon: const Icon(Icons.close),
-                                onPressed: () => setState(() {
-                                  _search.clear();
-                                  _query = '';
-                                }),
-                              )
-                            : null,
+                      IconButton(
+                        tooltip: 'Settings',
+                        icon: const Icon(Icons.settings_outlined),
+                        onPressed: () => _openSettings(context),
                       ),
                     ],
-                  ),
-                ),
-              );
+                  );
         final showMachine = machines.length > 1;
         final noMachines = _empty(
           context,
@@ -746,21 +738,23 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                     toMachines(),
                   ])),
             };
-        final Widget rowsOrWhy = searching
-            ? _results(context, words.isEmpty, agentHits, workspaceHits, tabHits, machineHits, showMachine)
-            : machines.isEmpty
-                ? noMachines
-                : on.isEmpty
-                    ? allOff()
-                    : rows.isEmpty && connected.isEmpty
-                        ? unreached()
-                        : rows.isEmpty
-                            ? _empty(
-                                context,
-                                Icons.smart_toy_outlined,
-                                'No agents',
-                                connected.isEmpty ? 'Agents started in herdr show up here.' : 'Start one with New.',
-                                null)
+        final Widget searchResults =
+            _results(context, words.isEmpty, agentHits, workspaceHits, tabHits, machineHits, showMachine);
+        final Widget agentsView = machines.isEmpty
+            ? noMachines
+            : on.isEmpty
+                ? allOff()
+                : rows.isEmpty && connected.isEmpty
+                    ? unreached()
+                    : rows.isEmpty
+                        ? _empty(
+                            context,
+                            Icons.smart_toy_outlined,
+                            'No agents',
+                            connected.isEmpty ? 'Agents started in herdr show up here.' : 'Start one with New.',
+                            null)
+                        : client.groupBySpace
+                            ? _agentsBySpaceList(context, tree, visible, on, showMachine, selecting)
                             // Herdr's sections: each status a title in its colour with its count, no lines.
                             : ListView(
                                 // Clear of the bottom-right button, over its foot.
@@ -780,14 +774,6 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
         final blockedCount =
             rows.where((r) => AgentStatus.fromString(r.$3.status) == AgentStatus.blocked).length;
         final showNav = !selecting && !searching;
-        // Each space's agents under it, with their helpers.
-        final bySpace = <(String, String), List<int>>{};
-        (String, String)? space;
-        for (final i in visible) {
-          final n = tree[i];
-          if (n.depth == 0) space = (n.row.$1, n.row.$4?.workspaceId ?? '');
-          if (space != null) (bySpace[space] ??= []).add(i);
-        }
         final spacesView = machines.isEmpty
             ? noMachines
             : on.isEmpty
@@ -799,40 +785,28 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                 child: WorkspaceList(
                   client: client,
                   showCurrent: wide && _detail == null && showing,
-                  agentsOf: (m, id) => [
-                    for (final i in bySpace[(m, id)] ?? const <int>[])
-                      ..._treeRow(context, tree, i, showMachine, underSpace: true),
-                  ],
                   open: () => _openTerminal(context),
                 ),
               );
-        final list = searching
-            ? rowsOrWhy
-            : switch (_tab) {
-                _HomeTab.inbox => rowsOrWhy,
-                _HomeTab.spaces => spacesView,
-                _HomeTab.machines => machines.isEmpty
-                    ? noMachines
-                    : ListView(
-                        padding: const EdgeInsets.only(bottom: 88),
-                        children: [MachineList(client: client, only: machines)],
-                      ),
-              };
-        // Every machine that's on at a glance: green connected, the error colour when one can't be reached,
-        // grey while connecting or all off.
-        final scheme = Theme.of(context).colorScheme;
-        Widget machinesIcon(IconData icon) => Badge(
-              smallSize: 10,
-              isLabelVisible: machines.isNotEmpty,
-              backgroundColor: on.isEmpty
-                  ? scheme.outline
-                  : on.any((m) => client.errorOf(m) != null)
-                      ? scheme.error
-                      : connected.length == on.length
-                          ? Colors.green
-                          : scheme.outline,
-              child: Icon(icon),
-            );
+        final machinesView = machines.isEmpty
+            ? noMachines
+            : ListView(
+                padding: const EdgeInsets.only(bottom: 88),
+                children: [MachineList(client: client, only: machines, reorderable: true)],
+              );
+        final pageView = PageView(
+          controller: _pages,
+          physics: selecting ? const NeverScrollableScrollPhysics() : null,
+          onPageChanged: _onPageChanged,
+          children: [agentsView, spacesView, machinesView],
+        );
+        final list = Stack(
+          fit: StackFit.expand,
+          children: [
+            Offstage(offstage: searching, child: pageView),
+            if (searching) searchResults,
+          ],
+        );
         final navBar = showNav
             ? NavigationBar(
                 selectedIndex: _tab.index,
@@ -842,23 +816,23 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                     icon: Badge.count(
                       count: blockedCount,
                       isLabelVisible: blockedCount > 0,
-                      child: const Icon(Icons.inbox_outlined),
+                      child: const Icon(Icons.smart_toy_outlined),
                     ),
                     selectedIcon: Badge.count(
                       count: blockedCount,
                       isLabelVisible: blockedCount > 0,
-                      child: const Icon(Icons.inbox),
+                      child: const Icon(Icons.smart_toy),
                     ),
-                    label: 'Inbox',
+                    label: 'Agents',
                   ),
                   const NavigationDestination(
                     icon: Icon(Icons.workspaces_outlined),
                     selectedIcon: Icon(Icons.workspaces),
                     label: 'Spaces',
                   ),
-                  NavigationDestination(
-                    icon: machinesIcon(Icons.desktop_windows_outlined),
-                    selectedIcon: machinesIcon(Icons.desktop_windows),
+                  const NavigationDestination(
+                    icon: Icon(Icons.desktop_windows_outlined),
+                    selectedIcon: Icon(Icons.desktop_windows),
                     label: 'Machines',
                   ),
                 ],
@@ -874,21 +848,21 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
         final fab = !showNav || (_tab != _HomeTab.machines && connected.isEmpty)
             ? null
             : switch (_tab) {
-                _HomeTab.inbox => button('New', _new),
+                _HomeTab.agents => button('New', _new),
                 _HomeTab.spaces => button('New space', () => newSpace(context, client)),
                 _HomeTab.machines =>
                   machines.isEmpty ? null : button('Add machine', () => showMachinePage(context, client)),
               };
 
         final Widget scaffold = PopScope(
-          // Back leaves the selection first, then the search, then the detail view, then goes to the inbox.
-          canPop: !selecting && !searching && _detail == null && _tab == _HomeTab.inbox,
+          // Back leaves the selection first, then the search, then the detail view, then goes to Agents.
+          canPop: !selecting && !searching && _detail == null && _tab == _HomeTab.agents,
           onPopInvokedWithResult: (didPop, _) {
             if (didPop) return;
             if (selecting) return setState(_selected.clear);
             if (searching) return _closeSearch();
             if (_detail != null) return setState(() => _detail = null);
-            if (_tab != _HomeTab.inbox) return _selectTab(_HomeTab.inbox);
+            if (_tab != _HomeTab.agents) return _selectTab(_HomeTab.agents);
           },
           child: Scaffold(
               floatingActionButton: wide ? null : fab,
@@ -1020,23 +994,107 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     );
   }
 
-  /// The row of [tree]'s agent [i], then the one that folds its helpers away; in Spaces ([underSpace]) its space's
-  /// line is over it, so it's a dense one, a step in.
+  /// The row of [tree]'s agent [i], then the one that folds its helpers away.
   List<Widget> _treeRow(BuildContext context,
       List<({(String, SessionSnapshot, AgentModel, PaneModel?) row, int depth, String section})> tree, int i,
-      bool showMachine, {bool underSpace = false}) {
-    final (row, depth) = (tree[i].row, tree[i].depth + (underSpace ? 1 : 0));
+      bool showMachine, {bool bySpace = false}) {
+    final (row, depth) = (tree[i].row, tree[i].depth);
     final helpers = tree.skip(i + 1).takeWhile((x) => x.depth > tree[i].depth).toList();
     return [
-      _tile(context, row, showMachine, depth: depth),
+      _tile(context, row, showMachine, depth: depth, bySpace: bySpace),
       if (helpers.isNotEmpty) _foldRow(context, '${row.$1}/${row.$3.paneId}', helpers, depth + 1),
     ];
+  }
+
+  /// Agents grouped by space (ordered by machine and each machine's workspace order), with agents inside each
+  /// group already sorted by priority.
+  Widget _agentsBySpaceList(
+    BuildContext context,
+    List<({(String, SessionSnapshot, AgentModel, PaneModel?) row, int depth, String section})> tree,
+    List<int> visible,
+    List<String> on,
+    bool showMachine,
+    bool selecting,
+  ) {
+    final groups = <(String, String), List<int>>{};
+    (String, String)? currentKey;
+    for (final i in visible) {
+      final n = tree[i];
+      if (n.depth == 0) currentKey = (n.row.$1, n.row.$4?.workspaceId ?? '');
+      if (currentKey != null) (groups[currentKey] ??= []).add(i);
+    }
+    final orderedKeys = <(String, String)>[];
+    final seen = <(String, String)>{};
+    for (final m in on) {
+      final s = client.snapshotOf(m);
+      if (s == null) continue;
+      for (final ws in s.workspaces) {
+        final key = (m, ws.id);
+        if (groups.containsKey(key) && seen.add(key)) orderedKeys.add(key);
+      }
+    }
+    for (final key in groups.keys) {
+      if (seen.add(key)) orderedKeys.add(key);
+    }
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 88),
+      children: [
+        if (client.fileSkillOffer case final m? when !selecting) _fileSkillCard(context, m),
+        for (final key in orderedKeys) ...[
+          Builder(builder: (context) {
+            final (m, wsId) = key;
+            final ws = client.snapshotOf(m)?.workspaces.where((w) => w.id == wsId).firstOrNull;
+            final indices = groups[key]!;
+            final count = indices.where((i) => tree[i].depth == 0).length;
+            return _spaceSectionTitle(context, m, ws, count, showMachine);
+          }),
+          for (final i in groups[key]!) ..._treeRow(context, tree, i, showMachine, bySpace: true),
+        ],
+      ],
+    );
+  }
+
+  /// A space group header for the Agents tab: its icon, name, optional machine name, and agent count.
+  Widget _spaceSectionTitle(BuildContext context, String m, WorkspaceModel? ws, int count, bool showMachine) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final name = ws?.displayName ?? 'Other';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+      child: Row(
+        children: [
+          if (ws != null) ...[
+            ExcludeSemantics(
+              child: ProjectIcon(
+                name: ws.git?.name ?? ws.displayName,
+                icon: ws.icon,
+                emoji: client.spaceEmoji(m, ws.id),
+                size: 16,
+              ),
+            ),
+            const SizedBox(width: 8),
+          ],
+          Flexible(
+            child: Text.rich(
+              TextSpan(children: [
+                TextSpan(text: name),
+                if (showMachine) TextSpan(text: ' · ${client.nameOf(m)}', style: TextStyle(color: scheme.outline)),
+                TextSpan(text: '  $count', style: TextStyle(color: scheme.outline)),
+              ]),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleSmall?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   /// An agent's row; a sub-agent's ([depth] > 0) is a dense one under its agent's, indented a step each
   /// level, with only its summary (its place is its agent's) and its status mark on its one line.
   Widget _tile(BuildContext context, (String, SessionSnapshot, AgentModel, PaneModel?) row, bool showMachine,
-      {int depth = 0}) {
+      {int depth = 0, bool bySpace = false}) {
     final (machine, snapshot, agent, pane) = row;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
@@ -1107,32 +1165,16 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
           ),
         );
 
-    // The action Settings gives a side, on the colour it shows once letting go would do it.
-    _RowSwipe? swipe(SwipeAction action) {
-      final (icon, label, run) = _actionFor(action, machine, agent) ?? (null, null, null);
-      if (icon == null || label == null || run == null) return null;
-      final close = action == SwipeAction.close;
-      return (
-        icon: icon,
-        label: label,
-        run: run,
-        leaves: close,
-        color: close ? scheme.error : scheme.primary,
-        onColor: close ? scheme.onError : scheme.onPrimary,
-      );
-    }
-
-    return _SwipeRow(
+    return GestureDetector(
       key: ValueKey('$machine/${agent.paneId}'),
-      enabled: _selected.isEmpty,
-      tileColor: tileColor,
-      right: swipe(client.swipeRight),
-      left: swipe(client.swipeLeft),
-      child: GestureDetector(
-        onSecondaryTapUp: (d) => _agentMenu(d, machine, agent),
-        child: Opacity(
-          opacity: offline ? 0.6 : 1,
-          child: depth > 0
+      onSecondaryTapUp: (d) => _agentMenu(d.globalPosition, machine, agent),
+      onLongPressStart: (d) {
+        HapticFeedback.selectionClick();
+        _agentMenu(d.globalPosition, machine, agent);
+      },
+      child: Opacity(
+        opacity: offline ? 0.6 : 1,
+        child: depth > 0
             ? ListTile(
                 dense: true,
                 selected: current,
@@ -1145,7 +1187,16 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                   child: selected
                       ? CircleAvatar(
                           radius: 12, backgroundColor: scheme.primary, child: Icon(Icons.check, size: 16, color: scheme.onPrimary))
-                      : SizedBox.square(dimension: 24, child: Center(child: AgentIcon(name: agent.name, size: 18))),
+                      : SizedBox.square(
+                          dimension: 24,
+                          child: Center(
+                            child: AgentIcon(
+                              name: agent.name,
+                              emoji: client.agentEmoji(machine, agent.paneId),
+                              size: 18,
+                            ),
+                          ),
+                        ),
                 ),
                 minLeadingWidth: 24,
                 title: Row(
@@ -1169,7 +1220,6 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                   ],
                 ),
                 onTap: () => _selected.isEmpty ? _openAgent(context, machine, agent.paneId) : _toggle(key),
-                onLongPress: () => _toggle(key),
               )
             : ListTile(
         // On a wide screen, the agent whose terminal is beside the list is marked, as Spaces marks its space.
@@ -1186,8 +1236,17 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                   backgroundColor: scheme.primary,
                   child: Icon(Icons.check, color: scheme.onPrimary),
                 )
-              // The bare logo, in the check's 40dp so selecting doesn't move the row.
-              : SizedBox.square(dimension: 40, child: Center(child: AgentIcon(name: agent.name, size: 28))),
+              // The bare logo (or custom emoji), in the check's 40dp so selecting doesn't move the row.
+              : SizedBox.square(
+                  dimension: 40,
+                  child: Center(
+                    child: AgentIcon(
+                      name: agent.name,
+                      emoji: client.agentEmoji(machine, agent.paneId),
+                      size: 28,
+                    ),
+                  ),
+                ),
         ),
         // Both lines in one Column so ListTile centers the leading icon against the text block rather than
         // offsetting title/subtitle to fixed baselines.
@@ -1195,7 +1254,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // The description on line 1, dimmed space/machine (with icon) on line 2.
+            // The description on line 1, dimmed space/machine (with icon) or status text on line 2.
             Row(
               children: [
                 Expanded(child: descText(false)),
@@ -1209,11 +1268,39 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
               style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
               child: Row(
                 children: [
-                  if (space != null) ...[
-                    ExcludeSemantics(child: ProjectIcon(name: space.git?.name ?? place, icon: space.icon, size: 14)),
-                    const SizedBox(width: 6),
+                  if (bySpace)
+                    Expanded(
+                      child: Text.rich(
+                        TextSpan(children: [
+                          TextSpan(
+                            text: status.label.isEmpty ? 'Idle' : status.label,
+                            style: TextStyle(
+                              color: status == AgentStatus.idle || status == AgentStatus.unknown
+                                  ? scheme.onSurfaceVariant
+                                  : status.on(context),
+                            ),
+                          ),
+                          if (label.isNotEmpty)
+                            TextSpan(text: ' · $label', style: TextStyle(color: scheme.onSurfaceVariant)),
+                        ]),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    )
+                  else ...[
+                    if (space != null) ...[
+                      ExcludeSemantics(
+                        child: ProjectIcon(
+                          name: space.git?.name ?? place,
+                          icon: space.icon,
+                          emoji: client.spaceEmoji(machine, space.id),
+                          size: 14,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    Expanded(child: placeText(true)),
                   ],
-                  Expanded(child: placeText(true)),
                   if (muted) ...[
                     const SizedBox(width: 4),
                     Icon(Icons.notifications_off_outlined, size: 16, color: scheme.outline),
@@ -1236,8 +1323,6 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
           ],
         ),
         onTap: () => _selected.isEmpty ? _openAgent(context, machine, agent.paneId) : _toggle(key),
-        onLongPress: () => _toggle(key),
-        ),
         ),
       ),
     );
@@ -1347,145 +1432,4 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
       ),
     );
   }
-}
-
-/// What swiping a row one way does; [leaves] when it takes the row out of the list.
-typedef _RowSwipe = ({IconData icon, String label, VoidCallback run, bool leaves, Color color, Color onColor});
-
-/// A row swiped as in Gmail: it follows the finger over its action's icon, whose background takes the action's
-/// colour once it's far enough, and letting go there (or a fling) does it. Let go sooner, nothing happens.
-class _SwipeRow extends StatefulWidget {
-  final bool enabled;
-
-  /// What swiping to the right, and to the left, does; null when nothing, and the row doesn't move that way.
-  final _RowSwipe? right, left;
-  final Color tileColor;
-  final Widget child;
-
-  const _SwipeRow({
-    super.key,
-    required this.enabled,
-    required this.right,
-    required this.left,
-    required this.tileColor,
-    required this.child,
-  });
-
-  @override
-  State<_SwipeRow> createState() => _SwipeRowState();
-}
-
-class _SwipeRowState extends State<_SwipeRow> with SingleTickerProviderStateMixin {
-  /// How much of the row's width it has to go for letting go to act.
-  static const _far = 0.3;
-  static const _fling = 700.0; // dp/s
-
-  /// How far the row is to the right, in its widths (left is negative).
-  late final _at = AnimationController(vsync: this, lowerBound: -1, upperBound: 1, value: 0);
-
-  bool _dragging = false;
-
-  /// The swipe let go of, while the row settles: by then its action may already read as its opposite.
-  _RowSwipe? _done;
-
-  _RowSwipe? get _action => _done ?? (_at.value > 0 ? widget.right : widget.left);
-
-  @override
-  void didUpdateWidget(_SwipeRow old) {
-    super.didUpdateWidget(old);
-    if (_dragging && !widget.enabled) _settle();
-  }
-
-  @override
-  void dispose() {
-    _at.dispose();
-    super.dispose();
-  }
-
-  TickerFuture _slide(double to) =>
-      _at.animateTo(to, duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
-
-  Future<void> _settle() async {
-    _dragging = false;
-    await _slide(0);
-    // A drag may have taken over; then it has cleared this already.
-    if (mounted && !_dragging) _done = null;
-  }
-
-  void _start(DragStartDetails _) {
-    // One on its way out isn't caught again.
-    if (!widget.enabled || (_done?.leaves ?? false)) return;
-    _at.stop();
-    _done = null;
-    _dragging = true;
-  }
-
-  void _update(DragUpdateDetails d) {
-    if (!_dragging) return;
-    final was = _at.value.abs() >= _far;
-    _at.value = (_at.value + d.primaryDelta! / context.size!.width)
-        .clamp(widget.left == null ? 0.0 : -1.0, widget.right == null ? 0.0 : 1.0);
-    if ((_at.value.abs() >= _far) != was) HapticFeedback.selectionClick();
-  }
-
-  Future<void> _end(DragEndDetails d) async {
-    if (!_dragging) return;
-    final v = d.primaryVelocity ?? 0;
-    final action = _at.value == 0 ? null : _action;
-    // A fling acts the way the row went, and one back calls it off.
-    final act = v.abs() >= _fling ? v.sign == _at.value.sign : _at.value.abs() >= _far;
-    if (action == null || !act) {
-      _settle();
-      return;
-    }
-    _done = action;
-    if (!action.leaves) {
-      _settle();
-      action.run();
-      return;
-    }
-    _dragging = false;
-    await _slide(_at.value.sign);
-    if (!mounted) return;
-    action.run();
-    // Gone from the list by now; if it's still there, it shows again.
-    _done = null;
-    _at.value = 0;
-  }
-
-  Widget _background(BuildContext context) {
-    final action = _action;
-    if (_at.value == 0 || action == null) return const SizedBox.shrink();
-    final scheme = Theme.of(context).colorScheme;
-    final on = _done != null || _at.value.abs() >= _far;
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 150),
-      color: on ? action.color : scheme.surfaceContainerHighest,
-      alignment: _at.value > 0 ? Alignment.centerLeft : Alignment.centerRight,
-      padding: const EdgeInsets.symmetric(horizontal: 24),
-      child: Icon(action.icon, color: on ? action.onColor : scheme.onSurfaceVariant, semanticLabel: action.label),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) => ClipRect(
-        child: GestureDetector(
-          onHorizontalDragStart: _start,
-          onHorizontalDragUpdate: _update,
-          onHorizontalDragEnd: _end,
-          onHorizontalDragCancel: () {
-            if (_dragging) _settle();
-          },
-          child: AnimatedBuilder(
-            animation: _at,
-            builder: (context, child) => Stack(
-              children: [
-                Positioned.fill(child: _background(context)),
-                FractionalTranslation(translation: Offset(_at.value, 0), child: child),
-              ],
-            ),
-            child: Material(color: widget.tileColor, child: widget.child),
-          ),
-        ),
-      );
 }

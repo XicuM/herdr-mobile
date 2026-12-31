@@ -383,7 +383,12 @@ class _NewSheetState extends State<_NewSheet> {
     final theme = Theme.of(context), client = widget.client;
     final (m, ws) = widget.spaces[_at];
     ListTile space((String, WorkspaceModel) s, {Widget? trailing, VoidCallback? onTap}) => ListTile(
-          leading: ProjectIcon(name: s.$2.git?.name ?? s.$2.displayName, icon: s.$2.icon, size: 24),
+          leading: ProjectIcon(
+            name: s.$2.git?.name ?? s.$2.displayName,
+            icon: s.$2.icon,
+            emoji: client.spaceEmoji(s.$1, s.$2.id),
+            size: 24,
+          ),
           title: Text(s.$2.displayName, maxLines: 1, overflow: TextOverflow.ellipsis),
           subtitle: widget.showMachine ? Text(client.nameOf(s.$1)) : null,
           trailing: trailing,

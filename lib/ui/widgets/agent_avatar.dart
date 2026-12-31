@@ -114,16 +114,29 @@ Future<Uint8List?> _renderIcon(String file) async {
 }
 
 
-/// A compact icon widget for an agent logo, optionally tinted monochrome with [color].
+/// A compact icon widget for an agent logo, optionally tinted monochrome with [color], or a custom [emoji].
 class AgentIcon extends StatelessWidget {
   final String name;
+  final String? emoji;
   final double size;
   final Color? color;
 
-  const AgentIcon({super.key, required this.name, this.size = 16, this.color});
+  const AgentIcon({super.key, required this.name, this.emoji, this.size = 16, this.color});
 
   @override
   Widget build(BuildContext context) {
+    if (emoji != null && emoji!.isNotEmpty) {
+      return SizedBox.square(
+        dimension: size,
+        child: Center(
+          child: Text(
+            emoji!,
+            textScaler: TextScaler.noScaling,
+            style: TextStyle(fontSize: size * 0.85, height: 1),
+          ),
+        ),
+      );
+    }
     final scheme = Theme.of(context).colorScheme;
     final lower = name.toLowerCase();
     final logo = _logos.where((l) => l.$1.any(lower.contains)).firstOrNull;

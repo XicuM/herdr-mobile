@@ -5,77 +5,155 @@ import '../../services/herdr_client.dart';
 
 /// Some machines ([only]: all on the Machines page, a search's results), each with its icon (a
 /// computer the phone dials, a server one reaches), how it's doing under its name (a dot and words), and a
-/// switch. Tap one to edit or remove it ([showMachinePage]); the page's top bar reorders them
-/// ([showReorderMachinesDialog]).
+/// switch. Tap one to edit or remove it ([showMachinePage]). When [reorderable] is true, long-press and drag
+/// any machine to reorder it among its siblings (root machines move together with their child machines).
 class MachineList extends StatelessWidget {
   final HerdrClientService client;
   final List<String> only;
+  final bool reorderable;
 
-  const MachineList({super.key, required this.client, required this.only});
+  const MachineList({super.key, required this.client, required this.only, this.reorderable = false});
+
+  Widget _tile(BuildContext context, String m, {EdgeInsetsGeometry? contentPadding}) {
+    final scheme = Theme.of(context).colorScheme;
+    return ListTile(
+      key: ValueKey(m),
+      contentPadding: contentPadding ?? const EdgeInsets.only(left: 16, right: 12),
+      onTap: () => showMachinePage(context, client, m),
+      leading: Icon(HerdrClientService.parentOf(m) == null ? Icons.desktop_windows_outlined : Icons.dns_outlined),
+      minLeadingWidth: 24,
+      title: Text(client.nameOf(m), maxLines: 1, overflow: TextOverflow.ellipsis),
+      // How it is: its dot (green connected, the error colour on error, hollow otherwise) and that in
+      // words, an error in the error colour; the whole error and its target are on its page.
+      subtitle: Row(
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: client.isOff(m)
+                  ? null
+                  : client.errorOf(m) != null
+                      ? scheme.error
+                      : client.isConnected(m)
+                          ? Colors.green
+                          : null,
+              border: Border.all(
+                  color: client.errorOf(m) != null && !client.isOff(m)
+                      ? scheme.error
+                      : client.isConnected(m) && !client.isOff(m)
+                          ? Colors.green
+                          : scheme.outline,
+                  width: 1.5),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(machineStatus(client, m),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    color: client.errorOf(m) != null && !client.isOff(m)
+                        ? scheme.error
+                        : scheme.onSurfaceVariant)),
+          ),
+        ],
+      ),
+      trailing: Switch(
+        value: !client.isOff(m),
+        onChanged: (on) => on ? client.connect(m) : client.disconnect(m),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return ListenableBuilder(
       listenable: client,
-      builder: (context, _) => ListView(
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        padding: EdgeInsets.zero,
-        children: [
-          for (final m in only)
-            ListTile(
-              key: ValueKey(m),
-              contentPadding: const EdgeInsets.only(left: 16, right: 12),
-              onTap: () => showMachinePage(context, client, m),
-              leading:
-                  Icon(HerdrClientService.parentOf(m) == null ? Icons.desktop_windows_outlined : Icons.dns_outlined),
-              minLeadingWidth: 24,
-              title: Text(client.nameOf(m), maxLines: 1, overflow: TextOverflow.ellipsis),
-              // How it is: its dot (green connected, the error colour on error, hollow otherwise) and that in
-              // words, an error in the error colour; the whole error and its target are on its page.
-              subtitle: Row(
-                children: [
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: client.isOff(m)
-                          ? null
-                          : client.errorOf(m) != null
-                              ? scheme.error
-                              : client.isConnected(m)
-                                  ? Colors.green
-                                  : null,
-                      border: Border.all(
-                          color: client.errorOf(m) != null && !client.isOff(m)
-                              ? scheme.error
-                              : client.isConnected(m) && !client.isOff(m)
-                                  ? Colors.green
-                                  : scheme.outline,
-                          width: 1.5),
+      builder: (context, _) {
+        if (!reorderable) {
+          return ListView(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            padding: EdgeInsets.zero,
+            children: [
+              for (final m in only) _tile(context, m),
+            ],
+          );
+        }
+
+        final roots = [
+          for (final x in only)
+            if (HerdrClientService.parentOf(x) == null) x
+        ];
+        List<String> childrenOf(String parent) => [
+              for (final x in only)
+                if (HerdrClientService.parentOf(x) == parent) x
+            ];
+
+        void reorder(List<String> siblings, int oldIndex, int newIndex) {
+          if (newIndex > oldIndex) newIndex -= 1;
+          if (oldIndex == newIndex) return;
+          client.moveMachine(siblings[oldIndex], newIndex);
+        }
+
+        return ReorderableListView(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          buildDefaultDragHandles: false,
+          padding: EdgeInsets.zero,
+          onReorder: (oldIndex, newIndex) => reorder(roots, oldIndex, newIndex),
+          children: [
+            for (var i = 0; i < roots.length; i++)
+              Builder(
+                key: ValueKey(roots[i]),
+                builder: (context) {
+                  final parent = roots[i];
+                  final children = childrenOf(parent);
+                  final parentTile = _tile(context, parent);
+                  return Material(
+                    color: Colors.transparent,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (roots.length > 1)
+                          ReorderableDelayedDragStartListener(index: i, child: parentTile)
+                        else
+                          parentTile,
+                        if (children.length == 1)
+                          _tile(context, children.first, contentPadding: const EdgeInsets.only(left: 32, right: 12))
+                        else if (children.length > 1)
+                          ReorderableListView(
+                            shrinkWrap: true,
+                            physics: const NeverScrollableScrollPhysics(),
+                            buildDefaultDragHandles: false,
+                            padding: EdgeInsets.zero,
+                            onReorder: (oldIndex, newIndex) => reorder(children, oldIndex, newIndex),
+                            children: [
+                              for (var j = 0; j < children.length; j++)
+                                ReorderableDelayedDragStartListener(
+                                  key: ValueKey(children[j]),
+                                  index: j,
+                                  child: Material(
+                                    color: Colors.transparent,
+                                    child: _tile(
+                                      context,
+                                      children[j],
+                                      contentPadding: const EdgeInsets.only(left: 32, right: 12),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                      ],
                     ),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(machineStatus(client, m),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            color: client.errorOf(m) != null && !client.isOff(m)
-                                ? scheme.error
-                                : scheme.onSurfaceVariant)),
-                  ),
-                ],
+                  );
+                },
               ),
-              trailing: Switch(
-                value: !client.isOff(m),
-                onChanged: (on) => on ? client.connect(m) : client.disconnect(m),
-              ),
-            ),
-        ],
-      ),
+          ],
+        );
+      },
     );
   }
 }
@@ -109,125 +187,6 @@ Widget? machineStatusIcon(HerdrClientService client, String m, ColorScheme schem
 /// A saved machine [m]'s settings, or with none Add machine: one dialog for both, on every screen.
 void showMachinePage(BuildContext context, HerdrClientService client, [String? m]) =>
     showDialog<void>(context: context, builder: (_) => _MachineDialog(client: client, machine: m));
-
-/// Whether any machine has a sibling to reorder with.
-bool canReorderMachines(HerdrClientService client) {
-  final counts = <String?, int>{};
-  for (final m in client.machines) {
-    final p = HerdrClientService.parentOf(m);
-    if ((counts[p] = (counts[p] ?? 0) + 1) > 1) return true;
-  }
-  return false;
-}
-
-/// Dialog listing all machines grouped by parent with drag handles to reorder siblings.
-void showReorderMachinesDialog(BuildContext context, HerdrClientService client) =>
-    showDialog<void>(context: context, builder: (_) => _ReorderMachinesDialog(client: client));
-
-class _ReorderMachinesDialog extends StatelessWidget {
-  final HerdrClientService client;
-
-  const _ReorderMachinesDialog({required this.client});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return ListenableBuilder(
-      listenable: client,
-      builder: (context, _) {
-        final roots = [
-          for (final x in client.machines)
-            if (HerdrClientService.parentOf(x) == null) x
-        ];
-        List<String> childrenOf(String parent) => [
-              for (final x in client.machines)
-                if (HerdrClientService.parentOf(x) == parent) x
-            ];
-
-        Widget handle(int index) => ReorderableDragStartListener(
-              index: index,
-              child: Padding(
-                padding: const EdgeInsets.all(8),
-                child: Icon(Icons.drag_handle, color: scheme.outline),
-              ),
-            );
-
-        void reorder(List<String> siblings, int oldIndex, int newIndex) {
-          if (newIndex > oldIndex) newIndex -= 1;
-          if (oldIndex == newIndex) return;
-          client.moveMachine(siblings[oldIndex], newIndex);
-        }
-
-        return AlertDialog(
-          title: const Text('Reorder machines'),
-          contentPadding: const EdgeInsets.fromLTRB(12, 16, 12, 0),
-          content: SizedBox(
-            width: double.maxFinite,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 420),
-              child: ReorderableListView(
-                shrinkWrap: true,
-                buildDefaultDragHandles: false,
-                onReorder: (oldIndex, newIndex) => reorder(roots, oldIndex, newIndex),
-                children: [
-                  for (var i = 0; i < roots.length; i++)
-                    Builder(
-                      key: ValueKey(roots[i]),
-                      builder: (_) {
-                        final parent = roots[i];
-                        final children = childrenOf(parent);
-                        return Material(
-                          color: Colors.transparent,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              ListTile(
-                                contentPadding: const EdgeInsets.only(left: 12, right: 4),
-                                leading: Icon(Icons.desktop_windows_outlined, size: 20, color: scheme.outline),
-                                minLeadingWidth: 24,
-                                title: Text(client.nameOf(parent), maxLines: 1, overflow: TextOverflow.ellipsis),
-                                trailing: roots.length > 1 ? handle(i) : null,
-                              ),
-                              if (children.isNotEmpty)
-                                ReorderableListView(
-                                  shrinkWrap: true,
-                                  physics: const NeverScrollableScrollPhysics(),
-                                  buildDefaultDragHandles: false,
-                                  onReorder: (oldIndex, newIndex) => reorder(children, oldIndex, newIndex),
-                                  children: [
-                                    for (var j = 0; j < children.length; j++)
-                                      Material(
-                                        key: ValueKey(children[j]),
-                                        color: Colors.transparent,
-                                        child: ListTile(
-                                          contentPadding: const EdgeInsets.only(left: 40, right: 4),
-                                          leading: Icon(Icons.dns_outlined, size: 18, color: scheme.outline),
-                                          minLeadingWidth: 24,
-                                          title: Text(client.nameOf(children[j]),
-                                              maxLines: 1, overflow: TextOverflow.ellipsis),
-                                          trailing: children.length > 1 ? handle(j) : null,
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Done')),
-          ],
-        );
-      },
-    );
-  }
-}
 
 /// A machine in a dialog. A saved one: its status dot by its name, why it fails (with Copy)
 /// when it does, while its switch is the Machines page's; its SSH target and name, the command that lets this phone log in there, Forget

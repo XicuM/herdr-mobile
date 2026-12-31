@@ -7,7 +7,6 @@ import '../../services/herdr_client.dart';
 enum _Page {
   appearance('Appearance', 'Theme and accent colour', Icons.palette_outlined),
   notifications('Notifications', 'Alerts when an agent needs you or finishes', Icons.notifications_outlined),
-  list('Agent list', 'What swiping an agent does', Icons.swipe_outlined),
   chat('Chat', 'Default view, text size and what it shows', Icons.forum_outlined),
   terminal('Terminal', 'Font size, zoom and volume keys', Icons.terminal),
   message('Message bar', 'Its visibility and the Enter key', Icons.keyboard_outlined);
@@ -227,22 +226,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ],
             ],
-          ],
-      _Page.list => [
-            for (final (right, icon, title) in [
-              (true, Icons.swipe_right_outlined, 'Swipe right'),
-              (false, Icons.swipe_left_outlined, 'Swipe left'),
-            ])
-              ListTile(
-                leading: Icon(icon),
-                title: Text(title),
-                trailing: DropdownButton<SwipeAction>(
-                  value: right ? client.swipeRight : client.swipeLeft,
-                  underline: const SizedBox.shrink(),
-                  items: [for (final a in SwipeAction.values) DropdownMenuItem(value: a, child: Text(a.label))],
-                  onChanged: (a) => right ? client.setSwipe(right: a) : client.setSwipe(left: a),
-                ),
-              ),
           ],
       _Page.chat => [
             const ListTile(

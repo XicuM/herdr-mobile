@@ -728,7 +728,7 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(800, 1000)); // tall enough for the whole menu
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(MaterialApp(home: SettingsScreen(client: HerdrClientService())));
-    for (final page in ['Appearance', 'Notifications', 'Agent list', 'Chat', 'Terminal', 'Message bar']) {
+    for (final page in ['Appearance', 'Notifications', 'Chat', 'Terminal', 'Message bar']) {
       await tester.tap(find.text(page));
       await tester.pumpAndSettle();
       expect(find.text("What's new"), findsNothing, reason: page);
