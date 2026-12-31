@@ -177,6 +177,9 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
   bool _ctrl = false;
   bool _ctrlLocked = false; // it stays armed after a key
   Timer? _ctrlTap; // runs while a second tap on CTRL would lock it
+  bool _shift = false;
+  bool _shiftLocked = false; // it stays armed after a key
+  Timer? _shiftTap; // runs while a second tap on SHIFT would lock it
   SharedPreferences? _prefs;
   List<String> _history = []; // sent messages, newest first, shared by every pane
   List<String> _recentCommands = []; // sent slash commands (`/models`…), newest first, for one-tap resend
@@ -850,25 +853,39 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
     );
   }
 
-  /// Everything typed or tapped reaches the pane here, with an armed CTRL applied once, or to every
-  /// key while it's locked. Typing while scrolled back returns to the live screen first, so you see what you
+  /// Everything typed or tapped reaches the pane here, with an armed CTRL or SHIFT applied once, or to every
+  /// key while locked. Typing while scrolled back returns to the live screen first, so you see what you
   /// type.
   void _send(String data) {
     _toLive();
     if (_ctrl) {
       final c = data.length == 1 ? data.codeUnitAt(0) : -1;
       if (c == 0x20 || (c >= 0x40 && c < 0x7f)) data = String.fromCharCode(c & 0x1f);
-      setState(() => _ctrl = _ctrlLocked);
+      setState(() {
+        _ctrl = _ctrlLocked;
+        _shift = _shiftLocked;
+      });
+    } else if (_shift) {
+      if (data.length == 1) data = data.toUpperCase();
+      setState(() => _shift = _shiftLocked);
     }
     _ptyChannel?.sendInput(data);
   }
 
   /// Special keys go through xterm so they follow the pane's cursor-key mode.
   void _key(TerminalKey key, {bool shift = false}) {
+    final useShift = shift || _shift;
     final ctrl = _ctrl;
     _toLive();
-    setState(() => _ctrl = _ctrlLocked);
-    _terminal.keyInput(key, shift: shift, ctrl: ctrl);
+    setState(() {
+      _ctrl = _ctrlLocked;
+      _shift = _shiftLocked;
+    });
+    if (key == TerminalKey.enter && useShift && !ctrl) {
+      _terminal.onOutput?.call('\x1b\r');
+      return;
+    }
+    _terminal.keyInput(key, shift: useShift, ctrl: ctrl);
   }
 
   /// Sends the message box as one paste (so multi-line text doesn't submit line by line), then Enter.
@@ -2586,6 +2603,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
   void _tapCtrl() {
     final second = _ctrl && (_ctrlTap?.isActive ?? false); // not once a key has used it
     _ctrlTap?.cancel();
+    _shiftTap?.cancel();
     if (second) {
       setState(() => _ctrl = _ctrlLocked = true);
       if (!_keyboardUp) _openKeyboard();
@@ -2600,6 +2618,23 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
       // Not when an arrow has used it already, or the keys are gone.
       if (mounted && _ctrl && !_keyboardUp) _openKeyboard();
     });
+  }
+
+  /// Arms SHIFT for the next key, or lets go of it; a double tap locks it. Unlike CTRL, it doesn't open the
+  /// soft keyboard since it's mostly used with the bar's own keys (Enter, Tab, arrows).
+  void _tapShift() {
+    final second = _shift && (_shiftTap?.isActive ?? false); // not once a key has used it
+    _shiftTap?.cancel();
+    if (second) {
+      setState(() => _shift = _shiftLocked = true);
+      return;
+    }
+    setState(() {
+      _shift = !_shift;
+      _shiftLocked = false;
+    });
+    if (!_shift) return;
+    _shiftTap = Timer(kDoubleTapTimeout, () {});
   }
 
   /// Opens the soft keyboard into the terminal, from the keyboard button among the control keys, or CTRL.
@@ -2685,8 +2720,9 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
       } else {
         _termFocus.unfocus();
       }
-      // A CTRL armed for the terminal's next key isn't for later.
+      // A CTRL or SHIFT armed for the terminal's next key isn't for later.
       _ctrl = _ctrlLocked = false;
+      _shift = _shiftLocked = false;
     } else if (keyboardUp) {
       // Lift the chat wrapper's focus exclusion before requesting focus so the hand-off completes
       // before the message TextField unmounts on the rebuild.
@@ -3029,6 +3065,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
     });
     client.viewing(false);
     _ctrlTap?.cancel();
+    _shiftTap?.cancel();
     _termScroll.dispose();
     _onMessageChanged();
     _message.removeListener(_onMessageChanged);
@@ -3276,13 +3313,6 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
     final scheme = Theme.of(context).colorScheme;
     // A chat's is the theme's: its terminal, off, may have another pane's.
     final background = _chat ? scheme.surface : _background ?? scheme.surface;
-    // The message bar's own buttons sit on the pane's background, which may be light in a dark theme or dark
-    // in a light one: then they take the inverse colour.
-    final onBackground = ThemeData.estimateBrightnessForColor(background) == scheme.brightness
-        ? Theme.of(context)
-        : Theme.of(context).copyWith(
-            colorScheme: scheme.copyWith(onSurfaceVariant: scheme.onInverseSurface, primary: scheme.onInverseSurface),
-          );
     final snapshot = client.snapshot;
     final pane = client.selectedPane;
     final currentAgent = _currentAgent();
@@ -3980,44 +4010,52 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
               CompositedTransformTarget(
                 link: _messageBar,
                 child: Container(
-                  color: background,
-                  padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainerLow,
+                    border: Border(top: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.45))),
+                  ),
+                  padding: const EdgeInsets.fromLTRB(6, 6, 6, 8),
                   child: KeyboardAccessoryBar(
                     ctrl: _ctrl,
                     ctrlLocked: _ctrlLocked,
                     onCtrl: _tapCtrl,
+                    shift: _shift,
+                    shiftLocked: _shiftLocked,
+                    onShift: _tapShift,
+                    compact: _keyboardUp,
                     onKey: _key,
                     onText: _send,
                     leave: keysOnly
                         ? null
-                        : Theme(
-                            data: onBackground,
-                            child: IconButton(
-                              tooltip: context.l10n.terminalMessageBox,
-                              icon: const Icon(Icons.chat_bubble_outline),
-                              onPressed: () {
-                                // Focus moves before the swap, in one frame.
-                                if (MediaQuery.viewInsetsOf(context).bottom > 0) _messageFocus.requestFocus();
-                                // A CTRL armed for the terminal's next key isn't for later.
-                                _ctrl = _ctrlLocked = false;
-                                client.setKeyBar(false);
-                              },
-                            ),
+                        : IconButton(
+                            tooltip: context.l10n.terminalMessageBox,
+                            color: scheme.onSurfaceVariant,
+                            style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                            icon: const Icon(Icons.chat_bubble_outline),
+                            onPressed: () {
+                              // Focus moves before the swap, in one frame.
+                              if (MediaQuery.viewInsetsOf(context).bottom > 0) _messageFocus.requestFocus();
+                              // A CTRL or SHIFT armed for the terminal's next key isn't for later.
+                              _ctrl = _ctrlLocked = false;
+                              _shift = _shiftLocked = false;
+                              client.setKeyBar(false);
+                            },
                           ),
-                    keyboard: Theme(
-                      data: onBackground,
-                      child: _keyboardUp
-                          ? IconButton(
-                              tooltip: context.l10n.terminalHideKeyboard,
-                              icon: const Icon(Icons.keyboard_hide_outlined),
-                              onPressed: _termFocus.unfocus,
-                            )
-                          : IconButton(
-                              tooltip: context.l10n.terminalKeyboard,
-                              icon: const Icon(Icons.keyboard_outlined),
-                              onPressed: _openKeyboard,
-                            ),
-                    ),
+                    keyboard: _keyboardUp
+                        ? IconButton(
+                            tooltip: context.l10n.terminalHideKeyboard,
+                            color: scheme.onSurfaceVariant,
+                            style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                            icon: const Icon(Icons.keyboard_hide_outlined),
+                            onPressed: _termFocus.unfocus,
+                          )
+                        : IconButton(
+                            tooltip: context.l10n.terminalKeyboard,
+                            color: scheme.onSurfaceVariant,
+                            style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                            icon: const Icon(Icons.keyboard_outlined),
+                            onPressed: _openKeyboard,
+                          ),
                   ),
                 ),
               ),

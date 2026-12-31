@@ -11,7 +11,15 @@ import 'package:xterm/xterm.dart';
 void main() {
   final sent = <String>[];
 
-  Future<void> bar(WidgetTester tester, double width, {Widget? leave}) async {
+  Future<void> bar(
+    WidgetTester tester,
+    double width, {
+    Widget? leave,
+    bool shift = false,
+    bool shiftLocked = false,
+    VoidCallback? onShift,
+    bool compact = false,
+  }) async {
     sent.clear();
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
@@ -21,6 +29,10 @@ void main() {
             child: KeyboardAccessoryBar(
               ctrl: false,
               onCtrl: () => sent.add('ctrl'),
+              shift: shift,
+              shiftLocked: shiftLocked,
+              onShift: onShift ?? () => sent.add('shift'),
+              compact: compact,
               onKey: (key, {shift = false}) => sent.add('${shift ? 'shift ' : ''}${key.name}'),
               onText: sent.add,
               leave: leave,
@@ -34,11 +46,11 @@ void main() {
 
   testWidgets('Every key is in sight on a narrow phone, Enter included, and sends its own', (tester) async {
     await bar(tester, 312);
-    for (final key in ['Esc', 'Tab', 'Shift\nTab', 'Ctrl', '^C', '^D']) {
+    for (final key in ['Esc', 'Tab', '⇧ Tab', 'Ctrl', 'Shift', '^C']) {
       await tester.tap(find.text(key));
     }
     await tester.tap(find.byIcon(Icons.keyboard_return));
-    expect(sent, ['escape', 'tab', 'shift tab', 'ctrl', '\x03', '\x04', 'enter']);
+    expect(sent, ['escape', 'tab', 'shift tab', 'ctrl', 'shift', '\x03', 'enter']);
     expect(find.byType(Scrollable), findsNothing);
     for (final e in find.byType(InkWell).evaluate()) {
       expect(e.size!.width, greaterThanOrEqualTo(48));
@@ -50,13 +62,27 @@ void main() {
     expect(at(Icons.arrow_upward).dy, lessThan(at(Icons.arrow_downward).dy));
     expect(at(Icons.arrow_back).dy, at(Icons.arrow_downward).dy);
     expect(at(Icons.keyboard_return).dx, at(Icons.arrow_forward).dx);
+
+    // Secondary actions on long-press.
+    sent.clear();
+    await tester.longPress(find.text('^C'));
+    await tester.longPress(find.byIcon(Icons.keyboard_return));
+    await tester.longPress(find.text('Tab'));
+    expect(sent, ['\x04', 'shift enter', 'shift tab']);
   });
 
-  testWidgets('What leaves the keys takes the place of ^D, and a wide bar is one row', (tester) async {
+  testWidgets('What leaves the keys takes the place of Shift+Tab, and a wide bar is one row', (tester) async {
     await bar(tester, 780, leave: const Text('box'));
-    expect(find.text('^D'), findsNothing);
+    expect(find.text('Shift'), findsOneWidget);
+    expect(find.text('⇧ Tab'), findsNothing);
     expect(tester.getSize(find.byType(KeyboardAccessoryBar)).height, 48);
     expect(tester.getCenter(find.text('box')).dy, tester.getCenter(find.text('Esc')).dy);
+
+    await bar(tester, 780, leave: const Text('box'), compact: true);
+    expect(tester.getSize(find.byType(KeyboardAccessoryBar)).height, 40);
+
+    await bar(tester, 312, compact: true);
+    expect(tester.getSize(find.byType(KeyboardAccessoryBar)).height, 84);
   });
 
   testWidgets('An arrow acts on touch-down and repeats while held; the last one held wins', (tester) async {
@@ -150,6 +176,37 @@ void main() {
     terminal.onOutput = typed.add;
     await tester.tap(find.byIcon(Icons.keyboard_return));
     expect(typed, ['\r']);
+
+    // Shift arms without opening the keyboard; Shift+Enter sends ESC+CR and disarms.
+    await tester.tap(find.byType(TerminalView));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(tester.testTextInput.isVisible, isFalse);
+    typed.clear();
+    await tester.tap(find.text('Shift'));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(keys().shift, isTrue);
+    expect(tester.testTextInput.isVisible, isFalse);
+    await tester.tap(find.byIcon(Icons.keyboard_return));
+    await tester.pump();
+    expect(typed, ['\x1b\r']);
+    expect(keys().shift, isFalse);
+
+    // Double tap locks Shift; Tab sends backtab and keeps Shift armed; tapping Shift releases it.
+    typed.clear();
+    await tester.tap(find.text('Shift'));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(find.text('Shift'));
+    await tester.pump();
+    expect(keys().shiftLocked, isTrue);
+    await tester.tap(find.text('Tab'));
+    await tester.pump();
+    expect(typed, ['\x1b[Z']);
+    expect(keys().shift, isTrue);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.text('Shift'));
+    await tester.pump();
+    expect((keys().shift, keys().shiftLocked), (false, false));
+
     await tester.pump(const Duration(seconds: 1));
   });
 }
