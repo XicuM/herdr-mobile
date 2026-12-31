@@ -1458,15 +1458,27 @@ class HerdrClientService extends ChangeNotifier {
     }
     final key = '$m/$paneId';
     if (_pickedEfforts[key] case final picked?) {
-      if (transcriptEffort == picked.baseline) return picked.level;
+      if (transcriptEffort == picked.baseline) return picked.level.isEmpty ? null : picked.level;
       _pickedEfforts.remove(key);
     }
     return transcriptEffort;
   }
 
-  /// Sets the effort of the Claude Code in [paneId] on [m] to [level], watched as [switchModel]'s is.
-  Future<String?> switchEffort(String m, String paneId, String level, {String? transcriptEffort}) =>
-      _switch(m, paneId, EffortSwitch(level, transcriptEffort), '/effort $level');
+  /// Sets the effort of the agent in [paneId] on [m] to [level]: watched on Claude Code's screen, as
+  /// [switchModel]'s is, and set through OpenCode's API.
+  Future<String?> switchEffort(
+    String m,
+    String paneId,
+    String level, {
+    String? transcriptEffort,
+    String? harness,
+  }) {
+    harness ??= snapshotOf(m)?.agentOf(paneId)?.name ?? 'claude';
+    if (HarnessModels.normalize(harness) == 'opencode') {
+      return _switchOpenCodeEffort(m, paneId, level, transcriptEffort: transcriptEffort);
+    }
+    return _switch(m, paneId, EffortSwitch(level, transcriptEffort), '/effort $level');
+  }
 
   /// Switches the model of the agent in [paneId] on [m] to [choice]. Null once its command is in, else why
   /// it isn't. Claude Code may ask about it first ([modelSwitch]), and its model is what it says it set;
@@ -1483,6 +1495,10 @@ class HerdrClientService extends ChangeNotifier {
   }) async {
     final key = '$m/$paneId';
     if (_switches.containsKey(key)) return null;
+    if (HarnessModels.normalize(harness) == 'opencode') {
+      return _switchOpenCodeModel(m, paneId, choice,
+          effort: effort, transcriptModel: transcriptModel, transcriptEffort: transcriptEffort);
+    }
     final cmd = HarnessModels.configFor(harness).switchCommand(choice.id);
     if (HarnessModels.normalize(harness) != 'claude') {
       final error = await sendChat(m, paneId, cmd);
@@ -1494,6 +1510,124 @@ class HerdrClientService extends ChangeNotifier {
     }
     return _switch(
         m, paneId, ModelSwitch(choice, transcriptModel, effort: effort, effortBaseline: transcriptEffort), cmd);
+  }
+
+  static const _openCodeApiScript = r'''
+PATH="$PATH:$HOME/.opencode/bin"
+if [ -n "${3:-}" ]; then
+  exec opencode api "$1" "$2" -d "$3"
+fi
+exec opencode api "$1" "$2"
+''';
+
+  /// Runs one of OpenCode's local API calls through the machine's shell, where `opencode` lives in
+  /// `~/.opencode/bin` too.
+  Future<ExecResult> _openCodeApi(String m, String method, String path, [Map<String, Object?>? body]) {
+    final exec = chatExec ?? (List<String> argv) => _exec(m, argv, timeout: 20);
+    return exec([
+      'sh',
+      '-c',
+      _openCodeApiScript,
+      'sh',
+      method,
+      path,
+      if (body != null) jsonEncode(body),
+    ]);
+  }
+
+  static String? _openCodeWhy(ExecResult r) {
+    if (r.code == 0) return null;
+    final text = [r.err.trim(), r.out.trim()].where((s) => s.isNotEmpty).join(' ');
+    final m = RegExp(r'"message"\s*:\s*"((?:[^"\\]|\\.)*)"').firstMatch(text);
+    if (m != null) {
+      try {
+        final decoded = jsonDecode('"${m.group(1)}"');
+        if (decoded is String && decoded.isNotEmpty) return decoded;
+      } catch (_) {}
+    }
+    return text.isEmpty ? 'exit ${r.code}' : text;
+  }
+
+  /// Switches OpenCode's model (and variant) through its own session API, falling back to its `/models`
+  /// picker when the session isn't known or the API refuses.
+  Future<String?> _switchOpenCodeModel(
+    String m,
+    String paneId,
+    ModelChoice choice, {
+    String? effort,
+    String? transcriptModel,
+    String? transcriptEffort,
+  }) async {
+    final key = '$m/$paneId';
+    final session = _openCodeSession(m, paneId);
+    final ref = HarnessModels.splitOpenCodeModelRef(choice.id);
+    if (session != null && ref != null) {
+      final model = <String, Object?>{
+        'id': ref.id,
+        'providerID': ref.providerID,
+        if (effort != null && effort.isNotEmpty) 'variant': effort,
+      };
+      try {
+        final r = await _openCodeApi(m, 'POST', '/api/session/$session/model', {'model': model});
+        final why = _openCodeWhy(r);
+        if (why == null) {
+          _pickedModels[key] = (label: choice.label, baseline: transcriptModel);
+          if (effort != null && effort.isNotEmpty) {
+            _pickedEfforts[key] = (level: effort, baseline: transcriptEffort);
+          } else {
+            _pickedEfforts[key] = (level: '', baseline: transcriptEffort);
+          }
+          notifyListeners();
+          return null;
+        }
+        debugPrint('Switching OpenCode model on $key failed: $why');
+      } catch (e) {
+        debugPrint('Switching OpenCode model on $key failed: $e');
+      }
+    }
+    return sendChat(m, paneId, HarnessModels.configFor('opencode').pickerCommand);
+  }
+
+  /// Changes OpenCode's reasoning variant for the session's current model.
+  Future<String?> _switchOpenCodeEffort(
+    String m,
+    String paneId,
+    String level, {
+    String? transcriptEffort,
+  }) async {
+    final key = '$m/$paneId';
+    final session = _openCodeSession(m, paneId);
+    if (session != null) {
+      try {
+        final info = await _openCodeApi(m, 'GET', '/api/session/$session');
+        final why = _openCodeWhy(info);
+        if (why == null) {
+          final data = (jsonDecode(info.out) as Map)['data'];
+          final model = data is Map ? data['model'] : null;
+          if (model is Map && model['id'] is String && model['providerID'] is String) {
+            final r = await _openCodeApi(m, 'POST', '/api/session/$session/model', {
+              'model': {
+                'id': model['id'],
+                'providerID': model['providerID'],
+                if (level.isNotEmpty) 'variant': level,
+              }
+            });
+            final postWhy = _openCodeWhy(r);
+            if (postWhy == null) {
+              _pickedEfforts[key] = (level: level, baseline: transcriptEffort);
+              notifyListeners();
+              return null;
+            }
+            debugPrint('Switching OpenCode effort on $key failed: $postWhy');
+          }
+        } else {
+          debugPrint('Reading OpenCode session $session failed: $why');
+        }
+      } catch (e) {
+        debugPrint('Switching OpenCode effort on $key failed: $e');
+      }
+    }
+    return sendChat(m, paneId, HarnessModels.configFor('opencode').pickerCommand);
   }
 
   Future<String?> _switch(String m, String paneId, ModelSwitch sw, String cmd) async {
@@ -1593,7 +1727,8 @@ class HerdrClientService extends ChangeNotifier {
         }
         if (sw.effort case final level? when outcome.isNotEmpty) {
           _switches.remove(key); // the effort's takes its place at once, so what waits still does
-          final error = await switchEffort(m, paneId, level, transcriptEffort: sw.effortBaseline);
+          final error = await switchEffort(m, paneId, level,
+              transcriptEffort: sw.effortBaseline, harness: 'claude');
           if (error != null && !_disposed) onError?.call('The model changed, but not its effort: $error');
           return;
         }

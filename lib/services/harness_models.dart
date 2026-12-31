@@ -140,8 +140,8 @@ class HarnessModels {
       'opencode' => HarnessModelConfig(
           harness: norm,
           pickerCommand: '/models',
-          supportsDirectSwitch: false,
-          supportsDynamicList: false,
+          supportsDirectSwitch: true,
+          supportsDynamicList: true,
         ),
       'copilot' => HarnessModelConfig(
           harness: norm,
@@ -253,16 +253,25 @@ printf '%s\n' '{"type":"control_request","request_id":"1","request":{"subtype":"
 """;
 
   /// OpenCode's server loads a folder's commands after its first answers, so this asks until two agree.
+  /// Models and the default are asked too, each left empty if an older server doesn't have the route.
   static const _openCodeScript = r"""
 PATH="$PATH:$HOME/.opencode/bin"
-last= i=0
+last= i=0 now=
 while [ $i -lt 6 ]; do
   now=$(opencode api GET "/api/command?location%5Bdirectory%5D=$1") || exit
-  case "$now" in *'"data":[]'*) ;; "$last") break ;; esac
-  last=$now i=$((i + 1))
+  case "$now" in
+    ''|*'"data":[]'*) last= ;;
+    *)
+      [ "$now" = "$last" ] && break
+      last=$now
+      ;;
+  esac
+  i=$((i + 1))
   sleep 0.5
 done
-printf '%s\n' "$now"
+m=$(opencode api GET "/api/model?location%5Bdirectory%5D=$1" 2>/dev/null) || m=
+d=$(opencode api GET "/api/model/default?location%5Bdirectory%5D=$1" 2>/dev/null) || d=
+printf '%s\n%s\n%s\n' "$now" "$m" "$d"
 """;
 
   /// Asks [harness] what it has in [cwd]. Throws when it can't say.
@@ -284,9 +293,9 @@ printf '%s\n' "$now"
         return listing;
       case 'opencode':
         final r = await exec(['sh', '-c', _openCodeScript, 'sh', Uri.encodeComponent(cwd)]);
-        final commands = r.truncated ? null : parseOpenCodeCommands(r.out);
-        if (commands == null) throw 'Could not list OpenCode\'s commands: ${_why(r)}';
-        return (models: null, commands: commands);
+        final listing = r.truncated ? null : parseOpenCodeListing(r.out);
+        if (listing == null) throw 'Could not list OpenCode\'s models or commands: ${_why(r)}';
+        return listing;
       default:
         return (models: null, commands: null);
     }
@@ -345,7 +354,7 @@ printf '%s\n' "$now"
             if (l is String && l.isNotEmpty) (level: l, id: null),
       ];
 
-  static const _effortOrder = ['low', 'medium', 'high', 'xhigh', 'max'];
+  static const _effortOrder = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
   static final _inName = RegExp(r'^(.+?) \((low|medium|high|xhigh|max)\)$', caseSensitive: false);
 
   /// Antigravity's [name] of a model, `Gemini Neon (High)`, as the model and its effort; the effort is null
@@ -381,6 +390,13 @@ printf '%s\n' "$now"
     ];
   }
 
+  /// Splits OpenCode's model reference (`providerID/modelID`) into its parts; null when it has none.
+  static ({String providerID, String id})? splitOpenCodeModelRef(String ref) {
+    final slash = ref.indexOf('/');
+    if (slash <= 0 || slash == ref.length - 1) return null;
+    return (providerID: ref.substring(0, slash), id: ref.substring(slash + 1));
+  }
+
   /// OpenCode's `GET /api/command`; null when it isn't one, or it has loaded none yet.
   static List<HarnessCommand>? parseOpenCodeCommands(String stdout) {
     try {
@@ -389,6 +405,71 @@ printf '%s\n' "$now"
     } catch (_) {
       return null;
     }
+  }
+
+  /// OpenCode's `GET /api/model` models, as `providerID/modelID` ids with their variants as efforts.
+  /// [defaultModel] is its `GET /api/model/default` answer, when known. Null when it lists none.
+  static List<ModelChoice>? parseOpenCodeModels(String stdout, {String? defaultModel}) {
+    String? recommended;
+    if (defaultModel != null && defaultModel.trim().isNotEmpty) {
+      try {
+        final data = (jsonDecode(defaultModel) as Map)['data'];
+        if (data is Map && data['providerID'] is String && data['id'] is String) {
+          recommended = '${data['providerID']}/${data['id']}';
+        }
+      } catch (_) {}
+    }
+    try {
+      final data = (jsonDecode(stdout) as Map)['data'];
+      if (data is! List) return null;
+      final out = <ModelChoice>[];
+      final seen = <String>{};
+      for (final m in data) {
+        if (m is! Map) continue;
+        final provider = m['providerID'] ?? m['provider'], id = m['id'] ?? m['modelID'], name = m['name'];
+        if (provider is! String || provider.isEmpty || id is! String || id.isEmpty) continue;
+        if (m['enabled'] == false) continue;
+        if (m['type'] != null && m['type'] != 'chat') continue;
+        final ref = '$provider/$id';
+        if (!seen.add(ref)) continue;
+        final efforts = <EffortChoice>[];
+        final variantIds = <String>{};
+        if (m['variants'] case final List variants) {
+          for (final v in variants) {
+            if (v is! Map) continue;
+            final variant = v['id'];
+            if (variant is! String || variant.trim().isEmpty || variant == 'default') continue;
+            if (variantIds.add(variant)) efforts.add((level: variant, id: null));
+          }
+        }
+        efforts.sort((a, b) {
+          final ai = _effortOrder.indexOf(a.level), bi = _effortOrder.indexOf(b.level);
+          if (ai < 0 && bi < 0) return a.level.compareTo(b.level);
+          if (ai < 0) return 1;
+          if (bi < 0) return -1;
+          return ai.compareTo(bi);
+        });
+        out.add(ModelChoice(
+          id: ref,
+          label: name is String && name.trim().isNotEmpty ? name.trim() : id,
+          efforts: efforts,
+          recommended: ref == recommended,
+        ));
+      }
+      return out.isEmpty ? null : out;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// What [_openCodeScript] prints: commands, models, and the default model, one a line; null when none.
+  static HarnessListing? parseOpenCodeListing(String stdout) {
+    final lines = stdout.split('\n');
+    String at(int i) => i < lines.length ? lines[i].trim() : '';
+    final commands = parseOpenCodeCommands(at(0));
+    final models = parseOpenCodeModels(at(1), defaultModel: at(2));
+    if (commands == null && models == null) return null;
+    return (models: models, commands: commands);
   }
 
   static List<HarnessCommand> _commands(Object? list) => [
@@ -432,27 +513,32 @@ printf '%s\n' "$now"
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return '';
     final lower = trimmed.toLowerCase();
+    String? bareMatch;
     for (final choice in known) {
       // Its efforts first: a model listed as one has the id of one of them.
       for (final e in choice.efforts) {
         if (e.id?.toLowerCase() == lower) return choice.at(e.level).label;
       }
-      if (choice.id.toLowerCase() == lower || choice.label.toLowerCase() == lower) {
-        return choice.label;
-      }
+      final id = choice.id.toLowerCase();
+      if (id == lower || choice.label.toLowerCase() == lower) return choice.label;
+      if (id.contains('/') && id.substring(id.lastIndexOf('/') + 1) == lower) bareMatch ??= choice.label;
     }
+    if (bareMatch != null) return bareMatch;
 
-    if (lower == 'gemini-pro-orchestrator-neon') return 'Orchestrator (Neon)';
-    if (lower == 'gemini-pro-orchestrator') return 'Orchestrator (Carbon)';
+    final slash = trimmed.lastIndexOf('/');
+    final bareTrimmed = slash >= 0 && slash < trimmed.length - 1 ? trimmed.substring(slash + 1) : trimmed;
+    final bare = slash >= 0 && slash < trimmed.length - 1 ? lower.substring(slash + 1) : lower;
+    if (bare == 'gemini-pro-orchestrator-neon') return 'Orchestrator (Neon)';
+    if (bare == 'gemini-pro-orchestrator') return 'Orchestrator (Carbon)';
 
-    if (_agyGemini.firstMatch(lower) case final m?) {
+    if (_agyGemini.firstMatch(bare) case final m?) {
       return 'Gemini ${_cap(m.group(1)!)} (${effortLabel(m.group(2)!)})';
     }
-    if (_agyClaude.firstMatch(lower) case final m?) {
+    if (_agyClaude.firstMatch(bare) case final m?) {
       return 'Claude ${_cap(m.group(1)!)} ${m.group(2)}.${m.group(3)} (${effortLabel(m.group(4)!)})';
     }
 
-    final noDate = lower.replaceFirst(_dateSuffix, '');
+    final noDate = bare.replaceFirst(_dateSuffix, '');
     if (_claudeFamilyFirst.firstMatch(noDate) case final m?) {
       final minor = m.group(3);
       final ver = minor == null ? m.group(2)! : '${m.group(2)}.$minor';
@@ -467,7 +553,7 @@ printf '%s\n' "$now"
       return _cap(m.group(1)!);
     }
 
-    return trimmed;
+    return bareTrimmed;
   }
 
   static final _claudeBanner = RegExp(r'Claude Code v\d');

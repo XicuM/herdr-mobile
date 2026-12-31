@@ -2784,7 +2784,8 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
     final error = choice != null
         ? await client.switchModel(m, paneId, agent.name, choice,
             transcriptModel: feed?.model, effort: level, transcriptEffort: feed?.effort)
-        : await client.switchEffort(m, paneId, level!, transcriptEffort: feed?.effort);
+        : await client.switchEffort(m, paneId, level!,
+            transcriptEffort: feed?.effort, harness: agent.name);
     if (error != null) client.onError?.call(error);
     if (mounted && feed != null && _feed == feed) feed.poll();
   }

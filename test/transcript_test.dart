@@ -970,10 +970,12 @@ void main() {
     late String db;
     final p = pid;
 
-    void sql(String statement) {
-      final r = Process.runSync('sqlite3', [db, statement]);
+    void sqlOn(String path, String statement) {
+      final r = Process.runSync('sqlite3', [path, statement]);
       if (r.exitCode != 0) throw StateError('sqlite3 failed: ${r.stderr}');
     }
+
+    void sql(String statement) => sqlOn(db, statement);
 
     Future<ExecResult> run(List<String> argv) async {
       final r = await Process.run(argv.first, argv.sublist(1),
@@ -1082,6 +1084,45 @@ void main() {
       await byHint.poll();
       expect(say(byHint.items), ['me: hi', r'$ ls -> ok', 'me: more']);
       byHint.dispose();
+    });
+
+    test('follows OPENCODE_DB when OpenCode uses a database of its own', () async {
+      final custom = '${dir.path}/custom/opencode.db';
+      Directory('${dir.path}/custom').createSync();
+      sqlOn(custom, '''
+        CREATE TABLE session_v2 (
+          id text PRIMARY KEY, parent_id text, directory text NOT NULL, time_updated integer NOT NULL
+        );
+        CREATE TABLE session_message (
+          id text PRIMARY KEY, session_id text NOT NULL, type text NOT NULL, seq integer NOT NULL,
+          time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL
+        );
+        CREATE TABLE session_part (
+          message_id text NOT NULL, session_id text NOT NULL, ordinal integer NOT NULL, type text NOT NULL,
+          call_id text, time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL,
+          PRIMARY KEY(message_id, ordinal)
+        );
+        INSERT INTO session_v2 VALUES('ses_custom', NULL, '/x', 100);
+        INSERT INTO session_message VALUES('msg_c', 'ses_custom', 'user', 1, 1, 1,
+          '{"text":"custom","files":[],"agents":[]}');
+      ''');
+      Future<ExecResult> customRun(List<String> argv) async {
+        final r = await Process.run(argv.first, argv.sublist(1),
+            environment: {'HOME': dir.path, 'XDG_DATA_HOME': '', 'OPENCODE_DB': custom});
+        return (code: r.exitCode, out: r.stdout as String, err: r.stderr as String, truncated: false);
+      }
+
+      final feed = ChatFeed(
+        pid: () => p,
+        exec: customRun,
+        format: TranscriptFormat.opencode,
+        sessionHint: () => 'ses_custom',
+        cwd: () => '/x',
+      );
+      await feed.poll();
+      expect(feed.state, ChatState.ready);
+      expect(say(feed.items), ['me: custom']);
+      feed.dispose();
     });
 
     test('pages earlier messages through the normalized transcript', () async {

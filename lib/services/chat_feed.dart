@@ -744,15 +744,20 @@ if ! command -v sqlite3 >/dev/null 2>&1; then
   exit 1
 fi
 xdg=${XDG_DATA_HOME:-}
+odb=${OPENCODE_DB:-}
 ph=
 if [ -r "/proc/$pid/environ" ]; then
   ph=$(tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null | sed -n 's/^HOME=//p' | head -n 1)
+  po=$(tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null | sed -n 's/^OPENCODE_DB=//p' | head -n 1)
+  [ -n "$po" ] && odb=$po
   if [ -n "$ph" ] && [ "$ph" = "$HOME" ]; then
     px=$(tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null | sed -n 's/^XDG_DATA_HOME=//p' | head -n 1)
     [ -n "$px" ] && xdg=$px
   fi
 fi
-if [ -n "$xdg" ]; then
+if [ -n "$odb" ]; then
+  db=$odb
+elif [ -n "$xdg" ]; then
   db="$xdg/opencode/opencode.db"
 else
   db="$HOME/.local/share/opencode/opencode.db"

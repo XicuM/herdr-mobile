@@ -82,7 +82,14 @@ void main() {
   late HerdrClientService client;
   String? listing; // what the agent says it has, when asked
 
-  Future<void> open(WidgetTester tester, {String agent = 'claude', String status = 'idle', bool chat = true, HerdrClientService? on}) async {
+  Future<void> open(
+    WidgetTester tester, {
+    String agent = 'claude',
+    String status = 'idle',
+    bool chat = true,
+    HerdrClientService? on,
+    Map<String, dynamic>? terminal,
+  }) async {
     TerminalScreen.clearDraftsForTesting();
     SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
     log = [
@@ -106,7 +113,14 @@ void main() {
       ..setConnectedForTesting(m, true)
       // The process isn't known without herdr-core's records: give it one.
       ..resetForTesting(m, [
-        {'address': 'p1', 'state': 'live', 'status': {'app': agent, 'state': status}, 'foreground': {'pid': 7, 'name': agent, 'cwd': '/x'}, 'cwd': '/x'}
+        {
+          'address': 'p1',
+          'state': 'live',
+          'status': {'app': agent, 'state': status},
+          'foreground': {'pid': 7, 'name': agent, 'cwd': '/x'},
+          'cwd': '/x',
+          ...?terminal,
+        }
       ])
       ..setSnapshotForTesting(snap(agent: agent, status: status))
       ..selectPane('p1')
@@ -1994,6 +2008,132 @@ void main() {
       await close(tester);
     });
 
+    testWidgets('OpenCode lists its models, shows its model and variant, and switches through its API', (tester) async {
+      final commands = jsonEncode({
+        'data': [
+          {'name': 'init', 'description': 'Setup'}
+        ]
+      });
+      final models = jsonEncode({
+        'data': [
+          {
+            'id': 'deepseek-v4.1-flash-free',
+            'modelID': 'deepseek-v4.1-flash-free',
+            'providerID': 'opencode',
+            'name': 'DeepSeek V4.1 Flash 1214 Free',
+            'type': 'chat',
+            'enabled': true,
+            'variants': [
+              {'id': 'low'},
+              {'id': 'high'},
+              {'id': 'max'},
+            ],
+          },
+          {
+            'id': 'crux-alpha-free',
+            'modelID': 'crux-alpha-free',
+            'providerID': 'opencode',
+            'name': 'Crux-Alpha Free',
+            'type': 'chat',
+            'enabled': true,
+            'variants': [
+              {'id': 'none'},
+              {'id': 'medium'},
+            ],
+          },
+        ],
+      });
+      final def = jsonEncode({
+        'data': {'id': 'deepseek-v4.1-flash-free', 'providerID': 'opencode'}
+      });
+      final listing = '$commands\n$models\n$def\n';
+      final rows = [
+        jsonEncode({
+          'id': 'm1',
+          'seq': 1,
+          'type': 'user',
+          'time_created': 1,
+          'data': {'text': 'Hello', 'files': [], 'agents': []},
+          'parts': [],
+        }),
+        jsonEncode({
+          'id': 'm2',
+          'seq': 2,
+          'type': 'assistant',
+          'time_created': 2,
+          'data': {
+            'model': {'id': 'deepseek-v4.1-flash-free', 'providerID': 'opencode', 'variant': 'high'},
+            'content': [],
+          },
+          'parts': [
+            {
+              'ordinal': 0,
+              'type': 'text',
+              'data': {'type': 'text', 'text': 'Hi'},
+            }
+          ],
+        }),
+      ];
+      final apiCalls = <List<String>>[];
+      await open(
+        tester,
+        agent: 'opencode',
+        chat: false,
+        terminal: {
+          'records': {'ses_test': {'app': 'opencode'}}
+        },
+      );
+      client.chatExec = (argv) async {
+        if (argv.length > 5 && argv[5].startsWith('/api/session/')) {
+          apiCalls.add(argv);
+          return (code: 0, out: '', err: '', truncated: false);
+        }
+        if (argv[2].contains('/api/model')) {
+          return (code: 0, out: listing, err: '', truncated: false);
+        }
+        final have = int.parse(argv[6]);
+        final more = argv[5] == 's1' ? rows.sublist(have) : rows;
+        final first = argv[5] == 's1' ? have + 1 : 1;
+        return (
+          code: 0,
+          out: 'chat s1 $first ${rows.length} x ${argv[5] == 's1' ? 'more' : 'reset'}\n${more.map((l) => '$l\n').join()}',
+          err: '',
+          truncated: false,
+        );
+      };
+      await tester.tap(find.byTooltip('Show as chat'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+
+      expect(find.text('deepseek-v4.1-flash-free High', findRichText: true), findsOneWidget);
+      await tester.tap(find.byTooltip('Model and effort'));
+      await tester.pumpAndSettle();
+      expect(find.text('DeepSeek V4.1 Flash 1214 Free'), findsOneWidget);
+      expect(find.text('Crux-Alpha Free'), findsOneWidget);
+      expect(find.text('Recommended'), findsOneWidget);
+      expect(find.descendant(of: find.byType(ModelList), matching: find.byIcon(Icons.check)), findsOneWidget);
+      expect(efforts(tester), ['low', 'high', 'max']);
+      expect(tester.widget<SegmentedButton<String>>(find.byType(SegmentedButton<String>)).selected, {'high'});
+
+      await tester.tap(find.text('Crux-Alpha Free'));
+      await tester.pumpAndSettle();
+      expect(efforts(tester), ['none', 'medium']);
+      await tester.tap(find.text('Medium'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Use Crux-Alpha Free · Medium'));
+      await tester.pump();
+      await tester.pump();
+      expect(apiCalls, hasLength(1));
+      expect(apiCalls.single[4], 'POST');
+      expect(apiCalls.single[5], '/api/session/ses_test/model');
+      expect(jsonDecode(apiCalls.single[6]), {
+        'model': {'id': 'crux-alpha-free', 'providerID': 'opencode', 'variant': 'medium'}
+      });
+      expect(find.text('Crux-Alpha Free Medium', findRichText: true), findsOneWidget);
+      await close(tester);
+    });
+
     testWidgets('Claude\'s effort shows beside its model, and changes once Claude says so', (tester) async {
       await open(tester, agent: 'claude');
       final read = client.chatExec!;
@@ -2358,7 +2498,7 @@ void main() {
     });
 
     testWidgets('An agent whose models are not known opens its own picker', (tester) async {
-      await open(tester, agent: 'opencode', chat: false);
+      await open(tester, agent: 'copilot', chat: false);
       await tester.tap(find.byTooltip('Model'));
       await tester.pumpAndSettle();
       expect(find.byType(ModelList), findsNothing);

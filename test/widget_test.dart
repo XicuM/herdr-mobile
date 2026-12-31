@@ -3947,6 +3947,123 @@ void main() {
     expect(client.activeModelFor('m1', 't1', 'antigravity', 'Claude Opus 5.6 (High)'), 'Claude Opus 5.6 (High)');
   });
 
+  group('OpenCode model switching', () {
+    HerdrClientService openCodeClient({bool session = true}) {
+      SharedPreferences.setMockInitialValues({});
+      final client = HerdrClientService()
+        ..setMachines(['m1'], [])
+        ..resetForTesting('m1', [
+          {
+            'address': 'p1',
+            'state': 'live',
+            'status': {'app': 'opencode', 'state': 'idle'},
+            'foreground': {'pid': 7, 'name': 'opencode', 'cwd': '/x'},
+            'cwd': '/x',
+            if (session) 'records': {'ses_test': {'app': 'opencode'}},
+          }
+        ]);
+      return client;
+    }
+
+    test('switches model and variant through its session API', () async {
+      final calls = <List<String>>[];
+      final client = openCodeClient()
+        ..chatExec = (argv) async {
+          calls.add(argv);
+          return (code: 0, out: '', err: '', truncated: false);
+        };
+      const choice = ModelChoice(
+        id: 'opencode/deepseek-v4.1-flash-free',
+        label: 'DeepSeek V4.1 Flash 1214 Free',
+        efforts: [(level: 'low', id: null), (level: 'max', id: null)],
+      );
+      expect(
+        await client.switchModel('m1', 'p1', 'opencode', choice,
+            transcriptModel: 'opencode/big-pickle', effort: 'max'),
+        isNull,
+      );
+      expect(calls, hasLength(1));
+      final argv = calls.single;
+      expect(argv[0], 'sh');
+      expect(argv[1], '-c');
+      expect(argv[2], contains('opencode api'));
+      expect(argv[3], 'sh');
+      expect(argv[4], 'POST');
+      expect(argv[5], '/api/session/ses_test/model');
+      expect(jsonDecode(argv[6]), {
+        'model': {'id': 'deepseek-v4.1-flash-free', 'providerID': 'opencode', 'variant': 'max'}
+      });
+      expect(client.activeModelFor('m1', 'p1', 'opencode', 'opencode/big-pickle'), 'DeepSeek V4.1 Flash 1214 Free');
+      expect(client.activeEffortFor('m1', 'p1', 'opencode', transcriptEffort: null), 'max');
+
+      // Another model with no variant picked uses its default, and drops the old model's effort.
+      const other = ModelChoice(id: 'opencode/crux-alpha-free', label: 'Crux-Alpha Free');
+      expect(
+        await client.switchModel('m1', 'p1', 'opencode', other,
+            transcriptModel: 'opencode/deepseek-v4.1-flash-free', transcriptEffort: 'max'),
+        isNull,
+      );
+      expect(calls, hasLength(2));
+      expect(jsonDecode(calls.last[6]), {
+        'model': {'id': 'crux-alpha-free', 'providerID': 'opencode'}
+      });
+      expect(client.activeModelFor('m1', 'p1', 'opencode', 'opencode/deepseek-v4.1-flash-free'), 'Crux-Alpha Free');
+      expect(client.activeEffortFor('m1', 'p1', 'opencode', transcriptEffort: 'max'), isNull);
+    });
+
+    test('changes the variant of the session\'s current model', () async {
+      final calls = <List<String>>[];
+      final client = openCodeClient()
+        ..chatExec = (argv) async {
+          calls.add(argv);
+          if (argv[4] == 'GET') {
+            return (
+              code: 0,
+              out: jsonEncode({
+                'data': {
+                  'id': 'ses_test',
+                  'model': {'id': 'deepseek-v4.1-flash-free', 'providerID': 'opencode', 'variant': 'high'},
+                },
+              }),
+              err: '',
+              truncated: false,
+            );
+          }
+          return (code: 0, out: '', err: '', truncated: false);
+        };
+      expect(await client.switchEffort('m1', 'p1', 'low', harness: 'opencode'), isNull);
+      expect(calls, hasLength(2));
+      expect(calls.first.sublist(4), ['GET', '/api/session/ses_test']);
+      expect(calls.last.sublist(4, 6), ['POST', '/api/session/ses_test/model']);
+      expect(jsonDecode(calls.last[6]), {
+        'model': {'id': 'deepseek-v4.1-flash-free', 'providerID': 'opencode', 'variant': 'low'}
+      });
+      expect(client.activeEffortFor('m1', 'p1', 'opencode', transcriptEffort: null), 'low');
+      expect(client.activeEffortFor('m1', 'p1', 'opencode', transcriptEffort: 'low'), 'low');
+    });
+
+    test('falls back to its picker without a usable session or API', () async {
+      for (final mode in ['no session', 'api fails', 'throws']) {
+        final sent = <String>[];
+        final client = openCodeClient(session: mode != 'no session')
+          ..chatSend = ((text) async => sent.add(text))
+          ..chatExec = (argv) async {
+            if (mode == 'throws') throw 'not connected';
+            return (code: 1, out: '{"message":"Session not found: ses_test"}HTTP 404', err: '', truncated: false);
+          };
+        const choice = ModelChoice(id: 'opencode/deepseek-v4.1-flash-free', label: 'DeepSeek V4.1 Flash 1214 Free');
+        expect(
+          await client.switchModel('m1', 'p1', 'opencode', choice, transcriptModel: 'opencode/big-pickle'),
+          isNull,
+        );
+        expect(sent, ['/models'], reason: mode);
+        expect(client.activeModelFor('m1', 'p1', 'opencode', 'opencode/big-pickle'), 'big-pickle');
+        expect(await client.switchEffort('m1', 'p1', 'low', harness: 'opencode'), isNull);
+        expect(sent, ['/models', '/models'], reason: '$mode effort');
+      }
+    });
+  });
+
   group('Phase 1 Navigation IA', () {
     SessionSnapshot phase1Spaces() => SessionSnapshot.fromJson({
           'workspaces': [

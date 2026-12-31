@@ -107,6 +107,55 @@ void main() {
       expect(of([reply, said('Set model to Sonnet 5.6 and saved')]), '');
       expect(of([reply, said('Set model to Sonnet 5.6 and saved'), reply]), 'medium');
     });
+
+    test('OpenCode\'s is its model variant in the transcript', () {
+      String? of(List<Map> entries) => extractEffort(TranscriptFormat.opencode, entries.map(jsonEncode));
+      Map model(String id, String? variant) => {
+            'type': 'assistant',
+            'data': {
+              'model': {'id': id, 'providerID': 'opencode', if (variant != null) 'variant': variant},
+            },
+          };
+      expect(of([]), isNull);
+      expect(of([model('deepseek-v4.1-flash-free', 'default')]), '');
+      expect(of([model('deepseek-v4.1-flash-free', 'low')]), 'low');
+      expect(
+          of([
+            model('deepseek-v4.1-flash-free', 'low'),
+            {
+              'type': 'model-switched',
+              'data': {'model': {'id': 'x', 'providerID': 'opencode', 'variant': 'high'}},
+            },
+          ]),
+          'high');
+      expect(
+          of([
+            model('deepseek-v4.1-flash-free', 'low'),
+            {
+              'type': 'model-switched',
+              'data': {'model': {'id': 'x', 'providerID': 'opencode'}},
+            },
+          ]),
+          '');
+      expect(
+          of([
+            model('deepseek-v4.1-flash-free', 'low'),
+            {
+              'type': 'model-switched',
+              'data': {'model': 'opencode/x#max'},
+            },
+          ]),
+          'max');
+      expect(
+          of([
+            model('deepseek-v4.1-flash-free', 'low'),
+            {
+              'type': 'compaction',
+              'data': {'model': {'id': 'y', 'providerID': 'openai', 'variant': 'minimal'}},
+            },
+          ]),
+          'minimal');
+    });
   });
 
   group('HarnessModels.discover', () {
@@ -145,6 +194,56 @@ void main() {
           (_) async => (code: 0, out: 'gemini-4-neon-high\tGemini Neon (High)\n', err: '', truncated: true),
         ),
         throwsA(contains('cut short')),
+      );
+    });
+
+    test('OpenCode asks for commands, models and the default in its folder', () async {
+      List<String>? seenArgv;
+      final commands = jsonEncode({
+        'data': [
+          {'name': 'init', 'description': 'Setup'}
+        ]
+      });
+      final models = jsonEncode({
+        'data': [
+          {
+            'id': 'crux-alpha-free',
+            'providerID': 'opencode',
+            'name': 'Crux-Alpha Free',
+            'type': 'chat',
+            'enabled': true,
+            'variants': [
+              {'id': 'high'}
+            ],
+          }
+        ]
+      });
+      final def = jsonEncode({
+        'data': {'id': 'crux-alpha-free', 'providerID': 'opencode'}
+      });
+      final listing = await HarnessModels.discover('opencode', '/x/y', (argv) async {
+        seenArgv = argv;
+        return (code: 0, out: '$commands\n$models\n$def\n', err: '', truncated: false);
+      });
+      expect(seenArgv, hasLength(5));
+      expect(seenArgv![0], 'sh');
+      expect(seenArgv![2], contains('/api/command?location%5Bdirectory%5D=\$1'));
+      expect(seenArgv![2], contains('/api/model?location%5Bdirectory%5D=\$1'));
+      expect(seenArgv![2], contains('/api/model/default?location%5Bdirectory%5D=\$1'));
+      expect(seenArgv![4], Uri.encodeComponent('/x/y'));
+      expect(listing.commands!.single.command, '/init');
+      expect(listing.models!.single.id, 'opencode/crux-alpha-free');
+      expect(listing.models!.single.recommended, isTrue);
+    });
+
+    test('OpenCode throws when neither commands nor models are known', () async {
+      await expectLater(
+        HarnessModels.discover(
+          'opencode',
+          '/x',
+          (_) async => (code: 0, out: '{"data":[]}\n{"data":[]}\n{"data":null}\n', err: '', truncated: false),
+        ),
+        throwsA(contains('Could not list OpenCode\'s models or commands')),
       );
     });
   });
@@ -269,6 +368,120 @@ void main() {
       expect(HarnessModels.parseOpenCodeCommands('{"location":{"directory":"/x"},"data":[]}'), isNull);
       expect(HarnessModels.parseOpenCodeCommands('<!doctype html>'), isNull);
     });
+
+    test('OpenCode: its models, variants and default model', () {
+      final defaultOut = jsonEncode({
+        'location': {'directory': '/x'},
+        'data': {'id': 'deepseek-v4.1-flash-free', 'providerID': 'opencode', 'name': 'DeepSeek V4.1 Flash 1214 Free'},
+      });
+      final out = jsonEncode({
+        'location': {'directory': '/x'},
+        'data': [
+          {
+            'id': 'deepseek-v4.1-flash-free',
+            'modelID': 'deepseek-v4.1-flash-free',
+            'providerID': 'opencode',
+            'name': 'DeepSeek V4.1 Flash 1214 Free',
+            'type': 'chat',
+            'enabled': true,
+            'variants': [
+              {'id': 'low'},
+              {'id': 'high'},
+              {'id': 'max'},
+            ],
+          },
+          {
+            'id': 'crux-alpha-free',
+            'modelID': 'crux-alpha-free',
+            'providerID': 'opencode',
+            'name': 'Crux-Alpha Free',
+            'type': 'chat',
+            'enabled': true,
+            'variants': [
+              {'id': 'max'},
+              {'id': 'none'},
+              {'id': 'medium'},
+            ],
+          },
+          {
+            'id': 'disabled',
+            'providerID': 'opencode',
+            'name': 'Disabled',
+            'type': 'chat',
+            'enabled': false,
+            'variants': [],
+          },
+          {
+            'id': 'embed',
+            'providerID': 'opencode',
+            'name': 'Embed',
+            'type': 'embedding',
+            'enabled': true,
+            'variants': [],
+          },
+        ],
+      });
+      final models = HarnessModels.parseOpenCodeModels(out, defaultModel: defaultOut)!;
+      expect(models.map((m) => m.id), ['opencode/deepseek-v4.1-flash-free', 'opencode/crux-alpha-free']);
+      expect(models.map((m) => m.label), ['DeepSeek V4.1 Flash 1214 Free', 'Crux-Alpha Free']);
+      expect(models.map((m) => m.recommended), [true, false]);
+      expect(models.first.efforts.map((e) => e.level), ['low', 'high', 'max']);
+      expect(models.last.efforts.map((e) => e.level), ['none', 'medium', 'max']);
+      expect(models.first.efforts.every((e) => e.id == null), isTrue);
+      expect(models.first.effortIsModel, isFalse);
+      expect(HarnessModels.matchesChoice('opencode/deepseek-v4.1-flash-free', models.first), isTrue);
+      expect(HarnessModels.matchesChoice('DeepSeek V4.1 Flash 1214 Free', models.first), isTrue);
+      expect(HarnessModels.formatModelName('opencode/crux-alpha-free', known: models), 'Crux-Alpha Free');
+      expect(HarnessModels.formatModelName('crux-alpha-free', known: models), 'Crux-Alpha Free');
+      expect(HarnessModels.formatModelName('anthropic/claude-sonnet-4-5'), 'Sonnet 4.5');
+      expect(HarnessModels.formatModelName('opencode/deepseek-v4.1-flash-free'), 'deepseek-v4.1-flash-free');
+      expect(HarnessModels.parseOpenCodeModels('{"data":[]}'), isNull);
+      expect(HarnessModels.parseOpenCodeModels('<!doctype html>'), isNull);
+    });
+
+    test('OpenCode: a listing joins its commands, models and default lines', () {
+      final commands = jsonEncode({
+        'data': [
+          {'name': 'init', 'description': 'Setup'}
+        ]
+      });
+      final models = jsonEncode({
+        'data': [
+          {
+            'id': 'crux-alpha-free',
+            'providerID': 'opencode',
+            'name': 'Crux-Alpha Free',
+            'type': 'chat',
+            'enabled': true,
+            'variants': [
+              {'id': 'high'}
+            ],
+          }
+        ]
+      });
+      final def = jsonEncode({
+        'data': {'id': 'crux-alpha-free', 'providerID': 'opencode'}
+      });
+      final listing = HarnessModels.parseOpenCodeListing('$commands\n$models\n$def\n')!;
+      expect(listing.commands!.single.command, '/init');
+      expect(listing.models!.single.id, 'opencode/crux-alpha-free');
+      expect(listing.models!.single.recommended, isTrue);
+      // Commands may still be loading while models are known, as in a folder with none.
+      final onlyModels = HarnessModels.parseOpenCodeListing('{"data":[]}\n$models\n$def')!;
+      expect(onlyModels.commands, isNull);
+      expect(onlyModels.models!.single.id, 'opencode/crux-alpha-free');
+      expect(HarnessModels.parseOpenCodeListing('<!doctype html>'), isNull);
+    });
+
+    test('splits OpenCode model references, keeping slashes in model ids', () {
+      expect(HarnessModels.splitOpenCodeModelRef('opencode/deepseek-v4.1-flash-free'),
+          (providerID: 'opencode', id: 'deepseek-v4.1-flash-free'));
+      expect(HarnessModels.splitOpenCodeModelRef('openrouter/anthropic/claude-sonnet'),
+          (providerID: 'openrouter', id: 'anthropic/claude-sonnet'));
+      expect(HarnessModels.splitOpenCodeModelRef('deepseek'), isNull);
+      expect(HarnessModels.splitOpenCodeModelRef('/id'), isNull);
+      expect(HarnessModels.splitOpenCodeModelRef('provider/'), isNull);
+    });
   });
 
   group('HarnessModels.configFor', () {
@@ -285,7 +498,8 @@ void main() {
       expect(HarnessModels.configFor('hermes').supportsDirectSwitch, isTrue);
 
       expect(HarnessModels.configFor('opencode').pickerCommand, '/models');
-      expect(HarnessModels.configFor('opencode').supportsDirectSwitch, isFalse);
+      expect(HarnessModels.configFor('opencode').supportsDirectSwitch, isTrue);
+      expect(HarnessModels.configFor('opencode').supportsDynamicList, isTrue);
 
       expect(HarnessModels.configFor('copilot').pickerCommand, '/model');
       expect(HarnessModels.configFor('copilot').supportsDirectSwitch, isFalse);
@@ -397,7 +611,7 @@ void main() {
           },
         }),
       ];
-      expect(extractModel(TranscriptFormat.opencode, dbLines), 'deepseek-v4.1-flash-free');
+      expect(extractModel(TranscriptFormat.opencode, dbLines), 'opencode/deepseek-v4.1-flash-free');
 
       final compactionLines = [
         ...dbLines,
@@ -408,7 +622,7 @@ void main() {
           },
         }),
       ];
-      expect(extractModel(TranscriptFormat.opencode, compactionLines), 'claude-sonnet-4-5');
+      expect(extractModel(TranscriptFormat.opencode, compactionLines), 'anthropic/claude-sonnet-4-5');
 
       final switchedMapLines = [
         ...compactionLines,
@@ -419,7 +633,16 @@ void main() {
           },
         }),
       ];
-      expect(extractModel(TranscriptFormat.opencode, switchedMapLines), 'gpt-5');
+      expect(extractModel(TranscriptFormat.opencode, switchedMapLines), 'openai/gpt-5');
+
+      expect(
+          extractModel(TranscriptFormat.opencode, [
+            jsonEncode({
+              'type': 'model-switched',
+              'data': {'model': 'openai/gpt-5#high'},
+            }),
+          ]),
+          'openai/gpt-5');
     });
   });
 

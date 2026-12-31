@@ -2042,9 +2042,15 @@ final _claudeSetEffort = RegExp(r'^\s*(?:Set effort level to|Effort level set to
 final _claudeModelEffort = RegExp(r'^\s*Set model to .*? with (\w+) effort');
 
 /// The reasoning effort last in use in [lines]: null when they never say, '' when it changed to one they don't
-/// name (`/effort auto`, or another model's own). Antigravity's is part of its model's name.
-String? extractEffort(TranscriptFormat format, Iterable<String> lines) {
-  if (format != TranscriptFormat.claude) return null;
+/// name (`/effort auto`, or another model's own). Antigravity's is part of its model's name; OpenCode's is its
+/// model variant ('' for its default).
+String? extractEffort(TranscriptFormat format, Iterable<String> lines) => switch (format) {
+      TranscriptFormat.claude => _extractClaudeEffort(lines),
+      TranscriptFormat.opencode => _extractOpenCodeEffort(lines),
+      _ => null,
+    };
+
+String? _extractClaudeEffort(Iterable<String> lines) {
   String? effort;
   for (final line in lines) {
     if (!line.contains('"effort"') && !line.contains('<local-command-stdout>')) continue;
@@ -2152,17 +2158,53 @@ String? _extractCodexModel(Iterable<String> lines) {
 
 String? _openCodeModel(Object? m) {
   if (m is String) {
-    final t = m.trim();
+    var t = m.trim();
+    final hash = t.indexOf('#');
+    if (hash >= 0) t = t.substring(0, hash).trim();
     return t.isEmpty ? null : t;
   }
   if (m is Map) {
     final id = m['id'] ?? m['modelID'] ?? m['model'];
-    if (id is String) {
-      final t = id.trim();
-      return t.isEmpty ? null : t;
+    if (id is String && id.trim().isNotEmpty) {
+      final model = id.trim();
+      final provider = m['providerID'] ?? m['provider'];
+      if (provider is String && provider.trim().isNotEmpty) {
+        final p = provider.trim();
+        return model.startsWith('$p/') ? model : '$p/$model';
+      }
+      return model;
     }
   }
   return null;
+}
+
+String? _extractOpenCodeEffort(Iterable<String> lines) {
+  String? effort;
+  for (final line in lines) {
+    final e = _decodeJsonMap(line);
+    if (e == null) continue;
+    final data = e['data'];
+    if (data is! Map) continue;
+    final type = e['type'];
+    final Object? m;
+    if (type == 'model-switched') {
+      m = data['model'] ?? data['modelID'];
+    } else if (type == 'assistant' || type == 'compaction') {
+      m = data['model'] ?? data['modelID'];
+    } else {
+      continue;
+    }
+    if (m == null) continue;
+    String? variant;
+    if (m is Map) {
+      if (m['variant'] is String) variant = (m['variant'] as String).trim();
+    } else if (m is String) {
+      final hash = m.indexOf('#');
+      if (hash >= 0) variant = m.substring(hash + 1).trim();
+    }
+    effort = (variant == null || variant.isEmpty || variant == 'default') ? '' : variant;
+  }
+  return effort;
 }
 
 String? _extractOpenCodeModel(Iterable<String> lines) {
@@ -2173,11 +2215,9 @@ String? _extractOpenCodeModel(Iterable<String> lines) {
     final data = e['data'];
     if (data is! Map) continue;
     final type = e['type'];
-    final m = type == 'model-switched'
+    final m = type == 'model-switched' || type == 'assistant' || type == 'compaction'
         ? (_openCodeModel(data['model']) ?? _openCodeModel(data['modelID']))
-        : (type == 'assistant' || type == 'compaction')
-            ? (_openCodeModel(data['modelID']) ?? _openCodeModel(data['model']))
-            : null;
+        : null;
     if (m != null) model = m;
   }
   return model;
