@@ -422,29 +422,17 @@ class _TerminalScreenState extends State<TerminalScreen> {
       _message.text.isNotEmpty &&
       WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
 
-  /// Reads the agent's reply, or has each one read as it comes.
+  /// Reads the agent's reply.
   Widget _readAloudButtons(String m, String paneId, String text) {
     final client = widget.client;
-    final on = client.isReadAloud(m, paneId);
-    return Row(
-      children: [
-        ValueListenableBuilder(
-          valueListenable: client.speaking,
-          builder: (context, speaking, _) => speaking == '$m/$paneId'
-              ? IconButton(tooltip: 'Stop reading', icon: const Icon(Icons.stop), onPressed: client.stopSpeaking)
-              : IconButton(
-                  tooltip: 'Read aloud',
-                  icon: const Icon(Icons.volume_up_outlined),
-                  onPressed: () => client.speak(m, paneId, text)),
-        ),
-        IconButton(
-          tooltip: on ? 'Stop reading replies aloud' : 'Read replies aloud',
-          isSelected: on,
-          icon: const Icon(Icons.headphones_outlined),
-          selectedIcon: const Icon(Icons.headphones),
-          onPressed: () => client.setReadAloud(m, paneId, !on),
-        ),
-      ],
+    return ValueListenableBuilder(
+      valueListenable: client.speaking,
+      builder: (context, speaking, _) => speaking == '$m/$paneId'
+          ? IconButton(tooltip: 'Stop reading', icon: const Icon(Icons.stop), onPressed: client.stopSpeaking)
+          : IconButton(
+              tooltip: 'Read aloud',
+              icon: const Icon(Icons.volume_up_outlined),
+              onPressed: () => client.speak(m, paneId, text)),
     );
   }
 
@@ -1227,26 +1215,112 @@ class _TerminalScreenState extends State<TerminalScreen> {
     return [...wsItems, ...global.where((item) => !wsItems.contains(item))];
   }
 
-  /// The quota [agent] has left, beside its model in the message box; a tap opens its usage sheet.
-  Widget _usageButton(AgentModel agent, AgentUsage usage) {
-    final used = usage.highestPercent;
-    // Grey while the reading is old or failed, as the mod dims it.
-    final color = _quotaColor(context, usage.stale ? null : used);
-    return Tooltip(
-      message: 'Usage and quotas',
-      child: InkWell(
-        canRequestFocus: false,
-        borderRadius: BorderRadius.circular(16),
-        onTap: () => _showUsage(agent, usage),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-          // With no quota there's still a balance or the day's spend to open.
-          child: used == null
-              ? Icon(Icons.data_usage, size: 16, color: color)
-              : Text(
-                  '${((1.0 - used).clamp(0.0, 1.0) * 100).round()}%',
-                  style: Theme.of(context).textTheme.labelMedium?.copyWith(color: color),
+  /// A compact pill in the message box bottom row showing the agent's quota left, checkout's changed file
+  /// count, and task tracker progress; each segment opens its own view when tapped.
+  Widget _contextPill({
+    required AgentModel? agent,
+    required AgentUsage? usage,
+    required WorkspaceModel? workspace,
+    required TaskList? taskList,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final labelStyle = Theme.of(context).textTheme.labelMedium;
+    final segments = <Widget>[];
+    if (agent != null && usage != null) {
+      final used = usage.highestPercent;
+      // Grey while the reading is old or failed, as the mod dims it.
+      final color = _quotaColor(context, usage.stale ? null : used);
+      segments.add(Tooltip(
+        message: 'Usage and quotas',
+        child: InkWell(
+          canRequestFocus: false,
+          onTap: () => _showUsage(agent, usage),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
+            // With no quota there's still a balance or the day's spend to open.
+            child: used == null
+                ? Icon(Icons.data_usage, size: 14, color: color)
+                : Text(
+                    '${((1.0 - used).clamp(0.0, 1.0) * 100).round()}%',
+                    style: labelStyle?.copyWith(color: color),
+                  ),
+          ),
+        ),
+      ));
+    }
+    if (workspace?.git case final git? when git.changed > 0) {
+      segments.add(Tooltip(
+        message: 'Changes',
+        child: InkWell(
+          canRequestFocus: false,
+          onTap: () => _showChanges(workspace!),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
+            child: Text(
+              '±${git.changed}',
+              style: labelStyle?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+          ),
+        ),
+      ));
+    }
+    if (taskList != null) {
+      final hasFailed = taskList.tasks.any((t) => t.status == TaskStatus.failed);
+      final color = taskList.allDone
+          ? AgentStatus.done.on(context)
+          : hasFailed
+              ? scheme.error
+              : scheme.onSurfaceVariant;
+      segments.add(TapRegion(
+        groupId: 'tasks:$_draftKey',
+        child: Tooltip(
+          message: 'Tasks',
+          child: InkWell(
+            canRequestFocus: false,
+            onTap: _toggleTasks,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    taskList.allDone ? Icons.task_alt : Icons.checklist,
+                    size: 13,
+                    color: color,
+                  ),
+                  const SizedBox(width: 3),
+                  Text(
+                    '${taskList.completedCount}/${taskList.tasks.length}',
+                    style: labelStyle?.copyWith(color: color),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ));
+    }
+    if (segments.isEmpty) return const SizedBox.shrink();
+    return Material(
+      color: scheme.surfaceContainerHighest.withValues(alpha: 0.7),
+      shape: StadiumBorder(side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.5))),
+      clipBehavior: Clip.antiAlias,
+      child: IntrinsicHeight(
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < segments.length; i++) ...[
+              if (i > 0)
+                VerticalDivider(
+                  width: 1,
+                  thickness: 1,
+                  indent: 6,
+                  endIndent: 6,
+                  color: scheme.outlineVariant.withValues(alpha: 0.7),
                 ),
+              segments[i],
+            ],
+          ],
         ),
       ),
     );
@@ -2905,6 +2979,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     final client = widget.client, m = client.machine, id = pane.id;
     final error = Theme.of(context).colorScheme.error;
     final pinned = client.isPinned(id, m), muted = client.isMuted(id, m);
+    final aloud = client.isReadAloud(m, id);
     PopupMenuItem<VoidCallback> item(IconData icon, String text, VoidCallback run, [Color? color]) => PopupMenuItem(
         value: run,
         child: ListTile(leading: Icon(icon, color: color), title: Text(text, style: TextStyle(color: color))));
@@ -2917,6 +2992,12 @@ class _TerminalScreenState extends State<TerminalScreen> {
             () => client.setPinned(id, !pinned, m)),
         item(muted ? Icons.notifications_outlined : Icons.notifications_off_outlined, muted ? 'Unmute' : 'Mute',
             () => client.setMuted(id, !muted, m)),
+        if (client.canSpeak && client.canChat(m, id))
+          item(
+            aloud ? Icons.headphones : Icons.headphones_outlined,
+            aloud ? 'Stop reading replies aloud' : 'Read replies aloud',
+            () => client.setReadAloud(m, id, !aloud),
+          ),
         // Back to the list it goes from, as with Alt+W.
         item(Icons.close, 'Close agent', () {
           closeWithUndo(context, client, 'Agent closed', ['$m/$id'], () => client.closePane(id, m),
@@ -3001,49 +3082,21 @@ class _TerminalScreenState extends State<TerminalScreen> {
         : snapshot.panes.where((p) => p.workspaceId == workspace.id).toList();
     final showTabStrip = wsTabs.length > 1 || wsPanes.length > 1;
     final appBarActions = <Widget>[
-      // What the space's checkout changed, its changed file count on a chip; hidden when clean or outside git
-      // (still reachable inside the Workspace & tabs sheet).
-      if (workspace?.git case final git? when git.changed > 0)
-        Padding(
-          padding: const EdgeInsets.only(right: 8),
-          child: Tooltip(
-            message: 'Changes',
-            child: Material(
-              color: scheme.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(16),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: () => _showChanges(workspace!),
-                child: Container(
-                  height: 32,
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  alignment: Alignment.center,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.difference_outlined, size: 16, color: scheme.onSurfaceVariant),
-                      const SizedBox(width: 4),
-                      Text(
-                        '${git.changed}',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                          color: scheme.onSurface,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
       // Switches the pane between its chat and its terminal, in one place both ways.
       if (pane != null && client.canChat(client.machine, pane.id) && (!chat || client.chatTerminalButton))
         IconButton(
           icon: Icon(chat ? Icons.terminal : Icons.forum_outlined),
           tooltip: chat ? 'Show terminal' : 'Show as chat',
           onPressed: () => _setChat(!chat, keepKeyboard: !client.hideMessageTerminal),
+        ),
+      if (pane != null &&
+          client.canSpeak &&
+          client.canChat(client.machine, pane.id) &&
+          client.isReadAloud(client.machine, pane.id))
+        IconButton(
+          icon: const Icon(Icons.headphones),
+          tooltip: 'Stop reading replies aloud',
+          onPressed: () => client.setReadAloud(client.machine, pane.id, false),
         ),
       if (pane != null && snapshot?.agentOf(pane.id) != null) _agentMenu(pane),
     ];
@@ -3804,17 +3857,26 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                                       mainAxisSize: MainAxisSize.min,
                                                       children: [
                                                         Flexible(
-                                                          child: Text(
-                                                            [
-                                                              _withoutEffort(currentAgent, activeModel) ?? 'Model',
-                                                              if (effort != null) HarnessModels.effortLabel(effort),
-                                                            ].join(' · '),
+                                                          child: Text.rich(
+                                                            TextSpan(
+                                                              style: Theme.of(context)
+                                                                  .textTheme
+                                                                  .labelMedium
+                                                                  ?.copyWith(color: color),
+                                                              children: [
+                                                                TextSpan(
+                                                                  text: _withoutEffort(currentAgent, activeModel) ?? 'Model',
+                                                                  style: const TextStyle(fontWeight: FontWeight.w600),
+                                                                ),
+                                                                if (effort != null)
+                                                                  TextSpan(
+                                                                    text: ' ${HarnessModels.effortLabel(effort)}',
+                                                                    style: const TextStyle(fontWeight: FontWeight.normal),
+                                                                  ),
+                                                              ],
+                                                            ),
                                                             maxLines: 1,
                                                             overflow: TextOverflow.ellipsis,
-                                                            style: Theme.of(context)
-                                                                .textTheme
-                                                                .labelMedium
-                                                                ?.copyWith(color: color),
                                                           ),
                                                         ),
                                                         const SizedBox(width: 4),
@@ -3844,71 +3906,34 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                               : chip();
                                         }(),
                                       ),
-                                    // The agent's usage from herdr-usage on its machine; nothing when none is
-                                    // recorded.
-                                    if (currentAgent != null && currentUsage != null)
-                                      _usageButton(currentAgent, currentUsage),
+                                    // Compact context pill: quota left, git changes, and task progress.
                                     if (chat && currentAgent != null && pane != null && _feed != null)
                                       ListenableBuilder(
                                         listenable: _feed!,
-                                        builder: (context, _) {
-                                          final taskList = _feed!.latestTaskList;
-                                          if (taskList == null) return const SizedBox.shrink();
-                                          final hasFailed = taskList.tasks.any((t) => t.status == TaskStatus.failed);
-                                          final color = taskList.allDone
-                                              ? AgentStatus.done.on(context)
-                                              : hasFailed
-                                                  ? scheme.error
-                                                  : scheme.onSurfaceVariant;
-                                          final open = _tasksFor != null && _tasksFor == _draftKey;
-                                          return TapRegion(
-                                            groupId: 'tasks:$_draftKey',
-                                            child: Tooltip(
-                                              message: 'Tasks',
-                                              child: InkWell(
-                                                canRequestFocus: false,
-                                                borderRadius: BorderRadius.circular(16),
-                                                onTap: _toggleTasks,
-                                                child: Padding(
-                                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-                                                  child: Row(
-                                                    mainAxisSize: MainAxisSize.min,
-                                                    children: [
-                                                      Icon(
-                                                        taskList.allDone ? Icons.task_alt : Icons.checklist,
-                                                        size: 15,
-                                                        color: color,
-                                                      ),
-                                                      const SizedBox(width: 4),
-                                                      Text(
-                                                        '${taskList.completedCount}/${taskList.tasks.length}',
-                                                        style: Theme.of(context)
-                                                            .textTheme
-                                                            .labelMedium
-                                                            ?.copyWith(color: color),
-                                                      ),
-                                                      const SizedBox(width: 2),
-                                                      Icon(
-                                                        open
-                                                            ? Icons.keyboard_arrow_down_rounded
-                                                            : Icons.keyboard_arrow_up_rounded,
-                                                        size: 16,
-                                                        color: color,
-                                                      ),
-                                                    ],
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-                                          );
-                                        },
+                                        builder: (_, __) => _contextPill(
+                                          agent: currentAgent,
+                                          usage: currentUsage,
+                                          workspace: workspace,
+                                          taskList: _feed!.latestTaskList,
+                                        ),
+                                      )
+                                    else
+                                      _contextPill(
+                                        agent: currentAgent,
+                                        usage: currentUsage,
+                                        workspace: workspace,
+                                        taskList: null,
                                       ),
                                   ],
                                 ),
                               ),
                               IconButton(
-                                visualDensity: VisualDensity.compact,
-                                iconSize: 24,
+                                style: IconButton.styleFrom(
+                                  fixedSize: const Size(36, 36),
+                                  padding: EdgeInsets.zero,
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                iconSize: 20,
                                 tooltip: 'Attach file',
                                 icon: const Icon(Icons.attach_file),
                                 onPressed: _picking ? null : _attachFile,

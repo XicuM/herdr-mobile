@@ -674,10 +674,9 @@ void main() {
         ], agents: []))
         ..selectPane('w1:p0');
       await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
-      // Its changed file count and diff icon, on the chip in the top bar.
+      // Its changed file count inside the context pill in the message box.
       final chip = find.byTooltip('Changes');
-      expect(find.descendant(of: chip, matching: find.byIcon(Icons.difference_outlined)), findsOneWidget);
-      expect(find.descendant(of: chip, matching: find.text('3')), findsOneWidget);
+      expect(find.descendant(of: chip, matching: find.text('±3')), findsOneWidget);
       await tester.tap(chip);
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));

@@ -177,8 +177,10 @@ void main() {
     await tester.tap(find.byType(TextField).last);
     await tester.pump();
     expect(client.speaking.value, isNull);
-    await tester.tap(find.byTooltip('Read replies aloud'));
-    await tester.pump();
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Read replies aloud'));
+    await tester.pumpAndSettle();
     expect(client.isReadAloud(m, 'p1'), isTrue);
     expect(find.byTooltip('Stop reading replies aloud'), findsOneWidget);
     await tester.tap(find.byTooltip('Read aloud'));
@@ -1937,7 +1939,7 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      expect(find.text('Gemini Neon · Medium'), findsOneWidget);
+      expect(find.text('Gemini Neon Medium', findRichText: true), findsOneWidget);
 
       // Each model once, with the efforts of the one in use.
       await tester.tap(find.byTooltip('Model and effort'));
@@ -1950,7 +1952,7 @@ void main() {
       await tester.tap(find.text('Use Gemini Neon · Low'));
       await tester.pumpAndSettle();
       expect(sent, ['/model gemini-4-neon-low']);
-      expect(find.text('Gemini Neon · Low'), findsOneWidget);
+      expect(find.text('Gemini Neon Low', findRichText: true), findsOneWidget);
 
       // Another that hasn't that effort goes at one it has.
       await tester.tap(find.byTooltip('Model and effort'));
@@ -1962,7 +1964,7 @@ void main() {
 
       expect(sent.last, '/model gemini-4-carbon-high');
       expect(find.byType(ChatView), findsOneWidget);
-      expect(find.text('Gemini Carbon · High'), findsOneWidget);
+      expect(find.text('Gemini Carbon High', findRichText: true), findsOneWidget);
       await close(tester);
     });
 
@@ -2000,7 +2002,7 @@ void main() {
       }));
       await tester.pump(const Duration(seconds: 3));
       await tester.pump();
-      expect(find.text('Opus 5.6 · Medium'), findsOneWidget);
+      expect(find.text('Opus 5.6 Medium', findRichText: true), findsOneWidget);
 
       var screen = '';
       client.screenText = () async => screen;
@@ -2014,13 +2016,13 @@ void main() {
       await tester.pump();
       expect(sent, ['/effort high']);
       expect(client.modelSwitch(m, 'p1'), isNotNull); // messages wait
-      expect(find.text('Opus 5.6 · Medium'), findsOneWidget);
+      expect(find.text('Opus 5.6 Medium', findRichText: true), findsOneWidget);
       screen = '❯ /effort high\n  ⎿  Set effort level to high (saved as your default for new sessions): Comprehensive\n';
       await tester.pump(const Duration(seconds: 1));
       await tester.pump(const Duration(seconds: 1));
       await tester.pumpAndSettle();
       expect(client.modelSwitch(m, 'p1'), isNull);
-      expect(find.text('Opus 5.6 · High'), findsOneWidget);
+      expect(find.text('Opus 5.6 High', findRichText: true), findsOneWidget);
       await close(tester);
     });
 
@@ -2261,7 +2263,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 500));
       }
       expect(sent, ['/model sonnet', '/effort low', 'hello']);
-      expect(find.text('Sonnet 5.6 · Low'), findsOneWidget);
+      expect(find.text('Sonnet 5.6 Low', findRichText: true), findsOneWidget);
       await close(tester);
     });
 
