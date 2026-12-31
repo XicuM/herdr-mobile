@@ -389,13 +389,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'One on the right for each message of yours: tap to jump to it, or slide to find one';
 
   @override
-  String get settingsTerminalButton => 'Terminal button';
-
-  @override
-  String get settingsTerminalButtonSubtitle =>
-      'Show it in the top bar. When the agent needs you, Answer still opens the terminal.';
-
-  @override
   String get settingsOnThisPhone => 'On this phone';
 
   @override
@@ -487,7 +480,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get homeWelcomeBody =>
-      'Herdr Mobile is a remote control for Herdr, the app for terminals and AI coding agents.\n\n1. Install Herdr (or herdr-core) on each computer, and turn SSH on there.\n2. Make sure this phone reaches it, e.g. on the same Tailscale network.\n3. Add each computer by its SSH target (me@laptop), then copy the login command shown there and run it once on that computer (Tailscale SSH needs none).\n\nEvery agent on every machine is listed here, the ones that need you first. Tap one for its terminal, long-press for its menu, and tap its icon to pick several. Swipe sideways to switch between Agents, Spaces and Machines. In a terminal, its tabs sit under the top bar; type in the box at the bottom, with autocorrect and voice, and pinch to change the font size.';
+      'Herdr Mobile is a remote control for Herdr, the app for terminals and AI coding agents.\n\n1. Install Herdr (or herdr-core) on each computer, and turn SSH on there.\n2. Make sure this phone reaches it, e.g. on the same Tailscale network.\n3. Add each computer by its SSH target (me@laptop), then copy the login command shown there and run it once on that computer (Tailscale SSH needs none).\n\nEvery agent on every machine is listed here, the ones that need you first. Tap one for its terminal, and long-press or tap its icon to pick several. Swipe sideways to switch between Agents, Spaces and Machines. In a terminal, its tabs sit under the top bar; type in the box at the bottom, with autocorrect and voice, and pinch to change the font size.';
 
   @override
   String get homeAddAMachine => 'Add a machine';
@@ -582,24 +575,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String homeFileSkillBody(String machine) {
     return 'Ask an agent on $machine to send you a file and it shows up here. This adds a small skill to the agents there; its page under Machines turns it off.';
-  }
-
-  @override
-  String get homeAgoNow => 'now';
-
-  @override
-  String homeAgoMinutes(int n) {
-    return '${n}m';
-  }
-
-  @override
-  String homeAgoHours(int n) {
-    return '${n}h';
-  }
-
-  @override
-  String homeAgoDays(int n) {
-    return '${n}d';
   }
 
   @override
@@ -896,11 +871,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get terminalShowAsChat => 'Show as chat';
 
   @override
-  String terminalCantReach(String name) {
-    return 'Can\'t reach $name';
-  }
-
-  @override
   String get terminalBackToLive => 'Back to live';
 
   @override
@@ -1169,4 +1139,240 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get terminalCloseSpace => 'Close space';
+
+  @override
+  String get homeNoAgentOpen => 'No agent open';
+
+  @override
+  String get homeNoAgentOpenBody => 'Pick one to see its terminal.';
+
+  @override
+  String get homeNoResults => 'No results';
+
+  @override
+  String homeNothingMatches(String query) {
+    return 'Nothing matches \"$query\".';
+  }
+
+  @override
+  String get homeTabs => 'Tabs';
+
+  @override
+  String get homePaneClosed => 'Pane closed';
+
+  @override
+  String get homeTabClosed => 'Tab closed';
+
+  @override
+  String get wsNewSpaceThere => 'New space there';
+
+  @override
+  String wsBranchCommitsLost(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count commits are only on this branch and are lost for good.',
+      one: '1 commit is only on this branch and is lost for good.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get wsBranchCommitsUnknown =>
+      'Any commits only on this branch are lost for good.';
+
+  @override
+  String get usageTitle => 'Usage and quotas';
+
+  @override
+  String usageUpdated(String ago) {
+    return 'updated $ago ago';
+  }
+
+  @override
+  String usageLastGood(String ago) {
+    return 'last good reading $ago ago';
+  }
+
+  @override
+  String get usageOtherModels => 'Other models';
+
+  @override
+  String usageUsed(int percent) {
+    return '$percent% used';
+  }
+
+  @override
+  String get usageExpired => 'Reset, not read since';
+
+  @override
+  String usageResets(String when) {
+    return 'Resets $when';
+  }
+
+  @override
+  String get usageNoLimits => 'No active rate limits recorded for this agent.';
+
+  @override
+  String usageToday(String what) {
+    return 'Today: $what';
+  }
+
+  @override
+  String usageWeek(String what) {
+    return '7 days: $what';
+  }
+
+  @override
+  String terminalFilesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count files',
+      one: '1 file',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get terminalBinaryFile => 'Binary file';
+
+  @override
+  String get terminalNoLineChanges => 'No changes to its lines';
+
+  @override
+  String terminalQuote(String ref) {
+    return 'Quote $ref';
+  }
+
+  @override
+  String get terminalWorkspaceAndTabs => 'Workspace & tabs';
+
+  @override
+  String get terminalPaneName => 'Pane name';
+
+  @override
+  String terminalTabNumber(String n) {
+    return 'Tab $n';
+  }
+
+  @override
+  String get terminalStartingHint =>
+      'If this takes long, the agent may be asking something first, such as whether to trust the folder.';
+
+  @override
+  String get terminalNotConnected => 'Not connected';
+
+  @override
+  String get terminalAnswerAbove => 'Answer the question above';
+
+  @override
+  String get terminalAnswerInTerminal => 'Answer in the terminal first';
+
+  @override
+  String terminalMessageTo(String agent) {
+    return 'Message $agent…';
+  }
+
+  @override
+  String get terminalMessageTerminal => 'Message terminal…';
+
+  @override
+  String get terminalModel => 'Model';
+
+  @override
+  String get terminalModelAndEffort => 'Model and effort';
+
+  @override
+  String get chatNotOnPhone => 'Not on this phone yet';
+
+  @override
+  String get chatNotOnPhoneBody =>
+      'This chat will show as soon as its computer answers, and is then kept here to read without a connection.';
+
+  @override
+  String get chatCantShow => 'Can\'t show this chat';
+
+  @override
+  String get chatNew => 'New conversation';
+
+  @override
+  String chatNewBody(String agent) {
+    return 'What you and $agent say will show here.';
+  }
+
+  @override
+  String get chatStartingNew => 'Starting new conversation…';
+
+  @override
+  String get chatNotUpdating => 'Not updating: what you see may be behind.';
+
+  @override
+  String get chatConnectForEarlier => 'Connect to load earlier messages';
+
+  @override
+  String get chatLoadEarlier => 'Load earlier messages';
+
+  @override
+  String get chatNotConfirmed =>
+      'Not confirmed yet. Check the terminal before sending it again.';
+
+  @override
+  String get chatImage => 'Image';
+
+  @override
+  String get chatYouRan => 'You ran';
+
+  @override
+  String get chatInBackground => 'In the background';
+
+  @override
+  String get chatFailedInBackground => 'Failed in the background';
+
+  @override
+  String get chatStopped => 'Stopped';
+
+  @override
+  String get chatWentToBackground => 'Went to the background';
+
+  @override
+  String chatInBackgroundHow(String how) {
+    return 'In the background: $how';
+  }
+
+  @override
+  String chatRewound(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Rewound: $count entries left behind',
+      one: 'Rewound: 1 entry left behind',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get hibernateNote =>
+      'Claude Code agents left idle quit to free memory, and wake with their conversation. Works while this app is running and connected; pinned agents are left alone.';
+
+  @override
+  String get notifReply => 'Reply';
+
+  @override
+  String get notifMessage => 'Message';
+
+  @override
+  String get notifDisconnect => 'Disconnect';
+
+  @override
+  String get notifChannelBlocked => 'Agent needs you';
+
+  @override
+  String get notifChannelFinished => 'Agent finished';
+
+  @override
+  String get notifChannelStatus => 'Connection';
+
+  @override
+  String get notifChannelFiles => 'Files from agents';
 }

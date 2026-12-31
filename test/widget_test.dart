@@ -1224,10 +1224,10 @@ void main() {
       await settle();
       expect(find.text('Agents'), findsOneWidget);
       expect(find.textContaining('backend'), findsOneWidget);
-      expect(find.text('Workspaces'), findsNothing);
+      expect(find.text('Spaces'), findsNothing);
       await tester.enterText(find.byType(TextField), 'front');
       await settle();
-      expect(find.text('Workspaces'), findsOneWidget);
+      expect(find.text('Spaces'), findsOneWidget);
       expect(find.text('Agents'), findsOneWidget); // ui, in frontend
 
       // A plain shell's tab, which the agent list doesn't show; tapping it opens its terminal.
@@ -1802,10 +1802,11 @@ void main() {
 
       expect(find.text('Connecting…'), findsOneWidget);
 
-      // Long-press opens the agent context menu; tapping Mute mutes it.
+      // Long-press selects the agent; the top bar mutes it.
       await tester.longPress(find.text('antigravity-refactor'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Mute'));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('1'), findsOneWidget);
+      await tester.tap(find.byTooltip('Mute'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('antigravity-refactor'), findsOneWidget);
@@ -1828,10 +1829,10 @@ void main() {
       expect(client.isMuted('w1:p2'), isTrue);
       expect(find.text('Connecting…'), findsOneWidget); // the selection is over
 
-      // Long-press and Close closes it, with an Undo snackbar.
+      // Long-press selects it, and the top bar's Close closes it, with an Undo snackbar.
       await tester.longPress(find.text('antigravity-refactor'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Close'));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.byTooltip('Close'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pump(const Duration(milliseconds: 400)); // the snackbar

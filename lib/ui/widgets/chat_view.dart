@@ -253,15 +253,15 @@ class _ChatViewState extends State<ChatView> {
     final sending = [for (final p in feed.pending) if (!p.queued) _pending(context, p)];
     switch (feed.state) {
       case ChatState.loading when widget.offline != null:
-        return _notice(context, const Icon(Icons.wifi_off), 'Not on this phone yet',
-            'This chat will show as soon as its computer answers, and is then kept here to read without a connection.');
+        return _notice(context, const Icon(Icons.wifi_off), context.l10n.chatNotOnPhone,
+            context.l10n.chatNotOnPhoneBody);
       case ChatState.loading:
         return const Center(child: CircularProgressIndicator());
       case ChatState.unavailable:
-        return _notice(context, const Icon(Icons.speaker_notes_off_outlined), "Can't show this chat", feed.reason);
+        return _notice(context, const Icon(Icons.speaker_notes_off_outlined), context.l10n.chatCantShow, feed.reason);
       case ChatState.empty when sending.isEmpty && !feed.resetting && widget.status != 'blocked':
-        return _notice(context, AgentIcon(name: feed.format.displayName, size: 48), 'New conversation',
-            'What you and ${feed.format.displayName} say will show here.', terminal: false);
+        return _notice(context, AgentIcon(name: feed.format.displayName, size: 48), context.l10n.chatNew,
+            context.l10n.chatNewBody(feed.format.displayName), terminal: false);
       case ChatState.empty || ChatState.ready:
         break;
     }
@@ -287,7 +287,7 @@ class _ChatViewState extends State<ChatView> {
       if (aloud != null && activeQuestion == null)
         Align(alignment: Alignment.centerRight, child: widget.readAloud!(aloud)),
       ...sending,
-      if (feed.resetting && widget.offline == null) _working(context, 'working', 'Starting new conversation…'),
+      if (feed.resetting && widget.offline == null) _working(context, 'working', context.l10n.chatStartingNew),
       if (activeQuestion != null)
         _QuestionCard(
           key: ValueKey('question:${activeQuestion.command.id}'),
@@ -302,8 +302,8 @@ class _ChatViewState extends State<ChatView> {
         Align(alignment: Alignment.centerRight, child: widget.readAloud!(aloud)),
       if (widget.shells.isNotEmpty) _shells(context),
       // Out of reach, whether it still runs isn't known.
-      if (widget.status == 'working' && !feed.resetting && widget.offline == null) _working(context, 'working', 'Working…'),
-      if (widget.status == 'monitoring' && widget.shells.isEmpty && widget.offline == null) _working(context, 'monitoring', 'Monitoring…'),
+      if (widget.status == 'working' && !feed.resetting && widget.offline == null) _working(context, 'working', context.l10n.statusWorking),
+      if (widget.status == 'monitoring' && widget.shells.isEmpty && widget.offline == null) _working(context, 'monitoring', context.l10n.statusMonitoring),
     ];
     // Whole conversation, what waits below included; one message is nowhere to jump.
     final mine = [
@@ -318,7 +318,7 @@ class _ChatViewState extends State<ChatView> {
         if (widget.offline case final why?)
           _Banner(icon: Icons.wifi_off, text: why, onTerminal: widget.onTerminal)
         else if (feed.stale)
-          _Banner(icon: Icons.sync_problem, text: 'Not updating: what you see may be behind.', onTerminal: widget.onTerminal),
+          _Banner(icon: Icons.sync_problem, text: context.l10n.chatNotUpdating, onTerminal: widget.onTerminal),
         Expanded(
           child: Stack(
             children: [
@@ -433,10 +433,10 @@ class _ChatViewState extends State<ChatView> {
                     child: TextButton(
                       onPressed: feed.loadingEarlier || widget.offline != null ? null : feed.loadEarlier,
                       child: Text(feed.loadingEarlier
-                          ? 'Loading…'
+                          ? context.l10n.commonLoading
                           : widget.offline != null
-                              ? 'Connect to load earlier messages'
-                              : 'Load earlier messages'),
+                              ? context.l10n.chatConnectForEarlier
+                              : context.l10n.chatLoadEarlier),
                     ),
                   );
                 },
@@ -586,7 +586,7 @@ class _ChatViewState extends State<ChatView> {
       );
     }
     final scheme = Theme.of(context).colorScheme;
-    final trouble = p.error ?? (p.late ? 'Not confirmed yet. Check the terminal before sending it again.' : null);
+    final trouble = p.error ?? (p.late ? context.l10n.chatNotConfirmed : null);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
@@ -739,7 +739,7 @@ class _RailState extends State<_Rail> {
                             final parsed = extractMessageAttachments(marks[at].text, extra: marks[at].attachments);
                             if (parsed.text.isNotEmpty) return parsed.text;
                             if (parsed.attachments.isNotEmpty) return parsed.attachments.map((a) => a.name).join(', ');
-                            return 'Image';
+                            return context.l10n.chatImage;
                           }(),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
@@ -1416,9 +1416,9 @@ class _CodeBlock extends MarkdownElementBuilder {
 
 /// Copies [text], turning into a tick for a moment.
 class _Copy extends StatefulWidget {
-  const _Copy(this.text, {this.tooltip = 'Copy', this.label});
+  const _Copy(this.text, {this.tooltip, this.label});
   final String text;
-  final String tooltip;
+  final String? tooltip; // else Copy
   final String? label;
 
   @override
@@ -1445,7 +1445,7 @@ class _CopyState extends State<_Copy> {
     final icon = _done == null ? Icons.content_copy : Icons.check;
     if (widget.label case final label?) {
       return Tooltip(
-        message: widget.tooltip,
+        message: widget.tooltip ?? context.l10n.commonCopy,
         child: TextButton.icon(
           onPressed: _copy,
           icon: Icon(icon, size: 18),
@@ -1454,7 +1454,7 @@ class _CopyState extends State<_Copy> {
       );
     }
     return IconButton(
-      tooltip: widget.tooltip,
+      tooltip: widget.tooltip ?? context.l10n.commonCopy,
       iconSize: 20,
       icon: Icon(icon),
       onPressed: _copy,
@@ -1516,20 +1516,20 @@ class _CommandState extends State<_Command> with AutomaticKeepAliveClientMixin {
     // What it's for, when the agent said, over the command itself.
     final title = switch (c.input['description'] ?? c.input['toolSummary']) {
       final String s when shell && s.trim().isNotEmpty => s.trim(),
-      _ => c.byUser ? 'You ran' : shell ? 'Command' : _toolNames[c.name] ?? c.name,
+      _ => c.byUser ? context.l10n.chatYouRan : shell ? context.l10n.chatCommand : _toolNames[c.name] ?? c.name,
     };
     // Its result came when it went to the background: how it's going is its task's.
     final (status, color, label) = c.task != null && c.taskEnd == null
-        ? (Icons.schedule, scheme.onSurfaceVariant, 'In the background')
+        ? (Icons.schedule, scheme.onSurfaceVariant, context.l10n.chatInBackground)
         : c.taskEnd == 'failed'
-        ? (Icons.error_outline, scheme.error, 'Failed in the background')
+        ? (Icons.error_outline, scheme.error, context.l10n.chatFailedInBackground)
         : c.taskEnd != null && c.taskEnd != 'completed'
-        ? (Icons.stop_circle_outlined, scheme.onSurfaceVariant, 'Stopped')
+        ? (Icons.stop_circle_outlined, scheme.onSurfaceVariant, context.l10n.chatStopped)
         : !c.done
-        ? (Icons.more_horiz, scheme.onSurfaceVariant, 'No result yet')
+        ? (Icons.more_horiz, scheme.onSurfaceVariant, context.l10n.chatNoResultYet)
         : c.failed
-            ? (Icons.error_outline, scheme.error, 'Failed')
-            : (Icons.check, scheme.onSurfaceVariant, 'Done');
+            ? (Icons.error_outline, scheme.error, context.l10n.commonFailed)
+            : (Icons.check, scheme.onSurfaceVariant, context.l10n.commonDone);
     return Padding(
       padding: EdgeInsets.only(top: widget.follows ? 1 : 8, bottom: widget.followed ? 1 : 8),
       child: Material(
@@ -1625,7 +1625,7 @@ class _CommandState extends State<_Command> with AutomaticKeepAliveClientMixin {
                       Padding(
                         padding: const EdgeInsets.only(bottom: 8),
                         child: Text(
-                          c.taskEnd == null ? 'Went to the background' : 'In the background: ${c.taskEnd}',
+                          c.taskEnd == null ? context.l10n.chatWentToBackground : context.l10n.chatInBackgroundHow('${c.taskEnd}'),
                           style: theme.textTheme.labelLarge?.copyWith(color: c.taskEnd == 'failed' ? scheme.error : null),
                         ),
                       ),
@@ -2000,7 +2000,7 @@ class _NoteState extends State<_Note> with AutomaticKeepAliveClientMixin {
               Expanded(
                 child: Text(
                   note.kind == NoteKind.rewound
-                      ? 'Rewound: ${note.items.length} ${note.items.length == 1 ? 'entry' : 'entries'} left behind'
+                      ? context.l10n.chatRewound(note.items.length)
                       : note.title,
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: color),
                 ),
@@ -2041,7 +2041,7 @@ class _NoteState extends State<_Note> with AutomaticKeepAliveClientMixin {
               child: TextButton.icon(
                 onPressed: () => _setOpen(false),
                 icon: const Icon(Icons.expand_less, size: 20),
-                label: const Text('Collapse'),
+                label: Text(context.l10n.commonCollapse),
               ),
             ),
           ),

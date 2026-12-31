@@ -391,13 +391,6 @@ class AppLocalizationsEs extends AppLocalizations {
       'Una a la derecha por cada mensaje tuyo: toca para ir o desliza para buscar';
 
   @override
-  String get settingsTerminalButton => 'Botón de terminal';
-
-  @override
-  String get settingsTerminalButtonSubtitle =>
-      'Mostrarlo en la barra superior. Cuando el agente te necesita, Responder sigue abriendo la terminal.';
-
-  @override
   String get settingsOnThisPhone => 'En este teléfono';
 
   @override
@@ -490,7 +483,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get homeWelcomeBody =>
-      'Herdr Mobile es un control remoto para Herdr, la aplicación de terminales y agentes de programación con IA.\n\n1. Instala Herdr (o herdr-core) en cada equipo y activa SSH.\n2. Asegúrate de que este teléfono pueda alcanzarlo, por ejemplo en la misma red de Tailscale.\n3. Añade cada equipo con su destino SSH (yo@portatil), copia el comando de inicio de sesión y ejecútalo una vez en ese equipo (Tailscale SSH no lo necesita).\n\nTodos los agentes de cada equipo aparecen aquí, primero los que te necesitan. Toca uno para abrir su terminal, mantén pulsado para ver su menú y toca su icono para elegir varios. Desliza a los lados para cambiar entre Agentes, Espacios y Equipos. En una terminal, sus pestañas están bajo la barra superior; escribe en el cuadro de abajo, con autocorrección y voz, y pellizca para cambiar el tamaño de fuente.';
+      'Herdr Mobile es un control remoto para Herdr, la aplicación de terminales y agentes de programación con IA.\n\n1. Instala Herdr (o herdr-core) en cada equipo y activa SSH.\n2. Asegúrate de que este teléfono pueda alcanzarlo, por ejemplo en la misma red de Tailscale.\n3. Añade cada equipo con su destino SSH (yo@portatil), copia el comando de inicio de sesión y ejecútalo una vez en ese equipo (Tailscale SSH no lo necesita).\n\nTodos los agentes de cada equipo aparecen aquí, primero los que te necesitan. Toca uno para abrir su terminal, y mantén pulsado o toca su icono para elegir varios. Desliza a los lados para cambiar entre Agentes, Espacios y Equipos. En una terminal, sus pestañas están bajo la barra superior; escribe en el cuadro de abajo, con autocorrección y voz, y pellizca para cambiar el tamaño de fuente.';
 
   @override
   String get homeAddAMachine => 'Añadir un equipo';
@@ -586,24 +579,6 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String homeFileSkillBody(String machine) {
     return 'Pide a un agente en $machine que te envíe un archivo y aparecerá aquí. Esto añade una pequeña habilidad a los agentes allí; se desactiva desde su página en Equipos.';
-  }
-
-  @override
-  String get homeAgoNow => 'ahora';
-
-  @override
-  String homeAgoMinutes(int n) {
-    return '${n}m';
-  }
-
-  @override
-  String homeAgoHours(int n) {
-    return '${n}h';
-  }
-
-  @override
-  String homeAgoDays(int n) {
-    return '${n}d';
   }
 
   @override
@@ -905,11 +880,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get terminalShowAsChat => 'Mostrar como chat';
 
   @override
-  String terminalCantReach(String name) {
-    return 'No se puede conectar con $name';
-  }
-
-  @override
   String get terminalBackToLive => 'Volver al directo';
 
   @override
@@ -1178,4 +1148,243 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get terminalCloseSpace => 'Cerrar espacio';
+
+  @override
+  String get homeNoAgentOpen => 'Ningún agente abierto';
+
+  @override
+  String get homeNoAgentOpenBody => 'Elige uno para ver su terminal.';
+
+  @override
+  String get homeNoResults => 'Sin resultados';
+
+  @override
+  String homeNothingMatches(String query) {
+    return 'Nada coincide con «$query».';
+  }
+
+  @override
+  String get homeTabs => 'Pestañas';
+
+  @override
+  String get homePaneClosed => 'Panel cerrado';
+
+  @override
+  String get homeTabClosed => 'Pestaña cerrada';
+
+  @override
+  String get wsNewSpaceThere => 'Nuevo espacio ahí';
+
+  @override
+  String wsBranchCommitsLost(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count commits están solo en esta rama y se pierden para siempre.',
+      one: '1 commit está solo en esta rama y se pierde para siempre.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get wsBranchCommitsUnknown =>
+      'Los commits que estén solo en esta rama se pierden para siempre.';
+
+  @override
+  String get usageTitle => 'Uso y cuotas';
+
+  @override
+  String usageUpdated(String ago) {
+    return 'actualizado hace $ago';
+  }
+
+  @override
+  String usageLastGood(String ago) {
+    return 'última lectura correcta hace $ago';
+  }
+
+  @override
+  String get usageOtherModels => 'Otros modelos';
+
+  @override
+  String usageUsed(int percent) {
+    return '$percent % usado';
+  }
+
+  @override
+  String get usageExpired => 'Reiniciado, sin leer desde entonces';
+
+  @override
+  String usageResets(String when) {
+    return 'Se reinicia $when';
+  }
+
+  @override
+  String get usageNoLimits =>
+      'No hay límites de uso activos registrados para este agente.';
+
+  @override
+  String usageToday(String what) {
+    return 'Hoy: $what';
+  }
+
+  @override
+  String usageWeek(String what) {
+    return '7 días: $what';
+  }
+
+  @override
+  String terminalFilesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count archivos',
+      one: '1 archivo',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get terminalBinaryFile => 'Archivo binario';
+
+  @override
+  String get terminalNoLineChanges => 'Sin cambios en sus líneas';
+
+  @override
+  String terminalQuote(String ref) {
+    return 'Citar $ref';
+  }
+
+  @override
+  String get terminalWorkspaceAndTabs => 'Espacio y pestañas';
+
+  @override
+  String get terminalPaneName => 'Nombre del panel';
+
+  @override
+  String terminalTabNumber(String n) {
+    return 'Pestaña $n';
+  }
+
+  @override
+  String get terminalStartingHint =>
+      'Si tarda mucho, puede que el agente esté preguntando algo antes, como si confiar en la carpeta.';
+
+  @override
+  String get terminalNotConnected => 'Sin conexión';
+
+  @override
+  String get terminalAnswerAbove => 'Responde a la pregunta de arriba';
+
+  @override
+  String get terminalAnswerInTerminal => 'Responde antes en la terminal';
+
+  @override
+  String terminalMessageTo(String agent) {
+    return 'Mensaje para $agent…';
+  }
+
+  @override
+  String get terminalMessageTerminal => 'Mensaje para la terminal…';
+
+  @override
+  String get terminalModel => 'Modelo';
+
+  @override
+  String get terminalModelAndEffort => 'Modelo y esfuerzo';
+
+  @override
+  String get chatNotOnPhone => 'Aún no está en este móvil';
+
+  @override
+  String get chatNotOnPhoneBody =>
+      'Este chat aparecerá en cuanto su equipo responda, y después se guarda aquí para leerlo sin conexión.';
+
+  @override
+  String get chatCantShow => 'No se puede mostrar este chat';
+
+  @override
+  String get chatNew => 'Nueva conversación';
+
+  @override
+  String chatNewBody(String agent) {
+    return 'Aquí aparecerá lo que digáis tú y $agent.';
+  }
+
+  @override
+  String get chatStartingNew => 'Iniciando nueva conversación…';
+
+  @override
+  String get chatNotUpdating =>
+      'No se actualiza: lo que ves puede estar atrasado.';
+
+  @override
+  String get chatConnectForEarlier => 'Conecta para cargar mensajes anteriores';
+
+  @override
+  String get chatLoadEarlier => 'Cargar mensajes anteriores';
+
+  @override
+  String get chatNotConfirmed =>
+      'Aún sin confirmar. Mira la terminal antes de volver a enviarlo.';
+
+  @override
+  String get chatImage => 'Imagen';
+
+  @override
+  String get chatYouRan => 'Ejecutaste';
+
+  @override
+  String get chatInBackground => 'En segundo plano';
+
+  @override
+  String get chatFailedInBackground => 'Falló en segundo plano';
+
+  @override
+  String get chatStopped => 'Detenido';
+
+  @override
+  String get chatWentToBackground => 'Pasó a segundo plano';
+
+  @override
+  String chatInBackgroundHow(String how) {
+    return 'En segundo plano: $how';
+  }
+
+  @override
+  String chatRewound(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Rebobinado: $count entradas descartadas',
+      one: 'Rebobinado: 1 entrada descartada',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get hibernateNote =>
+      'Los agentes de Claude Code inactivos se cierran para liberar memoria y despiertan con su conversación. Funciona mientras esta app esté abierta y conectada; los fijados no se tocan.';
+
+  @override
+  String get notifReply => 'Responder';
+
+  @override
+  String get notifMessage => 'Mensaje';
+
+  @override
+  String get notifDisconnect => 'Desconectar';
+
+  @override
+  String get notifChannelBlocked => 'Un agente te necesita';
+
+  @override
+  String get notifChannelFinished => 'Un agente ha terminado';
+
+  @override
+  String get notifChannelStatus => 'Conexión';
+
+  @override
+  String get notifChannelFiles => 'Archivos de los agentes';
 }

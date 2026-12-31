@@ -182,7 +182,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
         final pane = client.selectedPane;
         if (pane != null) {
           final m = client.machine;
-          closeWithUndo(context, client, client.snapshot?.agentOf(pane.id) != null ? 'Agent closed' : 'Pane closed',
+          closeWithUndo(context, client, client.snapshot?.agentOf(pane.id) != null ? context.l10n.homeAgentClosed : context.l10n.homePaneClosed,
               ['$m/${pane.id}'], () => client.closePane(pane.id, m));
         }
       }
@@ -290,7 +290,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
   void _toggle((String, String) agent) =>
       setState(() => _selected.contains(agent) ? _selected.remove(agent) : _selected.add(agent));
 
-  /// Long-press or desktop right-click on an agent row: every action as a menu, plus open/select.
+  /// A right-click on an agent row (a long press selects it): every action as a menu, plus open/select.
   Future<void> _agentMenu(Offset at, String machine, AgentModel agent) async {
     final id = agent.paneId;
     final key = (machine, id);
@@ -573,7 +573,8 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
               client.nameOf(r.$1),
               if (r.$4 != null) r.$2.placeOf(r.$4!),
               AgentStatus.fromString(r.$3.status).label,
-              if (TerminalScreen.hasDraft(r.$3.paneId, r.$1)) 'Draft',
+              AgentStatus.fromString(r.$3.status).localizedLabel(context.l10n),
+              if (TerminalScreen.hasDraft(r.$3.paneId, r.$1)) ...['Draft', context.l10n.commonDraft],
             ]))
               r
         ];
@@ -947,7 +948,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                                   },
                                 )
                               : _empty(
-                                  context, Icons.terminal, 'No agent open', 'Pick one to see its terminal.', null),
+                                  context, Icons.terminal, context.l10n.homeNoAgentOpen, context.l10n.homeNoAgentOpenBody, null),
                         ),
                       ],
                     )
@@ -973,7 +974,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     final theme = Theme.of(context);
     if (blank) return const SizedBox.shrink();
     if (agents.isEmpty && workspaces.isEmpty && tabs.isEmpty && machines.isEmpty) {
-      return _empty(context, Icons.search_off, 'No results', 'Nothing matches "${_query!.trim()}".', null);
+      return _empty(context, Icons.search_off, context.l10n.homeNoResults, context.l10n.homeNothingMatches(_query!.trim()), null);
     }
     Widget header(String text) => Padding(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
@@ -992,11 +993,11 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
         padding: const EdgeInsets.only(bottom: 16),
         children: [
         if (agents.isNotEmpty) ...[
-          header('Agents'),
+          header(context.l10n.homeAgents),
           for (final r in agents) _tile(context, r, showMachine),
         ],
         if (workspaces.isNotEmpty) ...[
-          header('Workspaces'),
+          header(context.l10n.homeSpaces),
           for (final (m, s, ws) in workspaces)
             // Held and lifted (or right-clicked), its menu, as in Spaces.
             HoldMenu(
@@ -1018,7 +1019,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
             ),
         ],
         if (tabs.isNotEmpty) ...[
-          header('Tabs'),
+          header(context.l10n.homeTabs),
           for (final (m, s, t) in tabs)
             ListTile(
               leading: StatusDot(t.agentStatus, size: 10),
@@ -1030,7 +1031,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
             ),
         ],
         if (machines.isNotEmpty) ...[
-          header('Machines'),
+          header(context.l10n.homeMachines),
           MachineList(client: client, only: machines),
         ],
       ],
@@ -1260,7 +1261,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
   Widget _spaceSectionTitle(BuildContext context, String m, WorkspaceModel? ws, int count, bool showMachine) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final name = ws?.displayName ?? 'Other';
+    final name = ws?.displayName ?? context.l10n.commonOther;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
       child: Row(

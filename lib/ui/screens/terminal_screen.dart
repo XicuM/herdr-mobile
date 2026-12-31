@@ -504,7 +504,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
           final pane = client.selectedPane;
           if (pane != null) {
             final m = client.machine;
-            closeWithUndo(context, client, client.snapshot?.agentOf(pane.id) != null ? 'Agent closed' : 'Pane closed',
+            closeWithUndo(context, client, client.snapshot?.agentOf(pane.id) != null ? context.l10n.homeAgentClosed : context.l10n.homePaneClosed,
                 ['$m/${pane.id}'], () => client.closePane(pane.id, m), above: _messageBar);
             if (!widget.embedded && Navigator.canPop(context)) {
               Navigator.pop(context);
@@ -794,7 +794,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
                                         IconButton(
-                                          tooltip: 'Close',
+                                          tooltip: context.l10n.commonClose,
                                           visualDensity: VisualDensity.compact,
                                           icon: const Icon(Icons.close, size: 18),
                                           onPressed: () {
@@ -838,7 +838,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                   const Divider(height: 1),
                   ListTile(
                     leading: const Icon(Icons.add),
-                    title: const Text('New tab'),
+                    title: Text(context.l10n.terminalNewTab),
                     onTap: () async {
                       Navigator.pop(sheetContext);
                       if (wsId != null) await startNew(context, client, at: (client.machine, wsId));
@@ -1251,7 +1251,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
     // Grey while the reading is old or failed, as the mod dims it.
     final color = _quotaColor(context, usage.stale ? null : used);
     return Tooltip(
-      message: 'Usage and quotas',
+      message: context.l10n.usageTitle,
       child: Material(
         color: scheme.surfaceContainerHighest.withValues(alpha: 0.7),
         shape: StadiumBorder(side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.5))),
@@ -1361,18 +1361,18 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                   padding: const EdgeInsets.only(bottom: 16),
                   children: [
                     ListTile(
-                      title: Text('Changes', style: theme.textTheme.titleLarge),
+                      title: Text(context.l10n.terminalChanges, style: theme.textTheme.titleLarge),
                       subtitle: Text.rich(TextSpan(children: [
-                        TextSpan(text: [git.name, git.branch ?? '(detached)'].join(' · ')),
+                        TextSpan(text: [git.name, git.branch ?? context.l10n.wsDetached].join(' · ')),
                         if (snap.hasData && files.isNotEmpty) ...[
-                          TextSpan(text: ' · ${files.length} ${files.length == 1 ? 'file' : 'files'} '),
+                          TextSpan(text: ' · ${context.l10n.terminalFilesCount(files.length)} '),
                           if (added > 0) TextSpan(text: ' +$added', style: const TextStyle(color: addColor)),
                           if (removed > 0) TextSpan(text: ' −$removed', style: TextStyle(color: scheme.error)),
                         ],
                       ])),
                       trailing: IconButton(
                         icon: const Icon(Icons.refresh),
-                        tooltip: 'Refresh',
+                        tooltip: context.l10n.commonRefresh,
                         onPressed: snap.connectionState == ConnectionState.waiting
                             ? null
                             : () => setSheet(() => changes = widget.client.changesOf(ws, on: m)),
@@ -1391,7 +1391,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                         child: Column(children: [
                           Icon(Icons.check_circle_outline, size: 48, color: scheme.outline),
                           const SizedBox(height: 12),
-                          Text('Nothing changed since the last commit',
+                          Text(context.l10n.terminalNothingChanged,
                               style: theme.textTheme.bodyLarge?.copyWith(color: scheme.onSurfaceVariant)),
                         ]),
                       )
@@ -1444,7 +1444,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                                   style: mono,
                                 ),
                                 IconButton(
-                                  tooltip: 'Comment on file',
+                                  tooltip: context.l10n.terminalCommentOnFile,
                                   visualDensity: VisualDensity.compact,
                                   icon: const Icon(Icons.add_comment_outlined, size: 18),
                                   onPressed: () {
@@ -1459,7 +1459,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                                 ListTile(
                                   dense: true,
                                   title: Text(
-                                    head.any((l) => l.startsWith('Binary files')) ? 'Binary file' : 'No changes to its lines',
+                                    head.any((l) => l.startsWith('Binary files')) ? context.l10n.terminalBinaryFile : context.l10n.terminalNoLineChanges,
                                     style: TextStyle(color: scheme.outline),
                                   ),
                                 )
@@ -1531,7 +1531,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
       return const SizedBox.shrink();
     }
     final expanded = _queuedExpandedFor != null && _queuedExpandedFor == _draftKey;
-    final label = queued.length == 1 ? 'Queued' : 'Queued · ${queued.length}';
+    final label = queued.length == 1 ? context.l10n.commonQueued : '${context.l10n.commonQueued} · ${queued.length}';
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final client = widget.client;
@@ -1619,19 +1619,19 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                               TextButton(
                                 style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
                                 onPressed: () => feed.discard(queued[i]),
-                                child: const Text('Dismiss'),
+                                child: Text(context.l10n.commonDismiss),
                               ),
                               TextButton(
                                 style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
                                 onPressed: () => _editQueued(queued[i]),
-                                child: const Text('Edit'),
+                                child: Text(context.l10n.commonEdit),
                               ),
                               FilledButton.tonal(
                                 style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
                                 onPressed: disabled
                                     ? null
                                     : () => client.sendPending(client.machine, paneId, queued[i]),
-                                child: const Text('Send now'),
+                                child: Text(context.l10n.commonSendNow),
                               ),
                             ],
                           ),
@@ -1696,7 +1696,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
             child: onLineTap == null
                 ? gutter
                 : Tooltip(
-                    message: 'Quote @$quoteRef',
+                    message: context.l10n.terminalQuote('@$quoteRef'),
                     child: InkWell(onTap: onLineTap, child: gutter),
                   ),
           ),
@@ -1775,7 +1775,8 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                           if ([
                             if (tier != null && tier.isNotEmpty) tier,
                             if (usage?.readAt case final at?)
-                              '${usage!.failed ? 'last good reading' : 'updated'} ${AgentsHomeScreen.ago(DateTime.fromMillisecondsSinceEpoch(at))} ago',
+                              (usage!.failed ? context.l10n.usageLastGood : context.l10n.usageUpdated)(
+                                  AgentsHomeScreen.ago(DateTime.fromMillisecondsSinceEpoch(at))),
                           ].join(' · ') case final line when line.isNotEmpty)
                             Text(line, style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
                         ],
@@ -1790,7 +1791,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                       Padding(
                         padding: const EdgeInsets.only(top: 8),
                         child: Text(
-                          'Other models',
+                          context.l10n.usageOtherModels,
                           style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
                         ),
                       ),
@@ -1871,12 +1872,12 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                                 children: [
                                   if (bar)
                                     Text(
-                                      pace == null ? '$usedPct% used' : '$usedPct% used · $pace',
+                                      [context.l10n.usageUsed(usedPct), if (pace != null) pace].join(' · '),
                                       style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
                                     ),
                                   if (limit.resetsAt != null && limit.resetsAt!.isNotEmpty)
                                     Text(
-                                      limit.expired ? 'Reset, not read since' : 'Resets ${_formatResetTime(limit.resetsAt!)}',
+                                      limit.expired ? context.l10n.usageExpired : context.l10n.usageResets(_formatResetTime(limit.resetsAt!)),
                                       style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
                                     ),
                                 ],
@@ -1891,7 +1892,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 12),
                     child: Text(
-                      'No active rate limits recorded for this agent.',
+                      context.l10n.usageNoLimits,
                       style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
                     ),
                   ),
@@ -1903,14 +1904,14 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                       if (u.todayPrompts case final p?) '$p prompts',
                       if (u.todayCost case final c?) '\$${c.toStringAsFixed(2)}',
                     ] case final today when today.isNotEmpty)
-                      'Today: ${today.join(' · ')}',
+                      context.l10n.usageToday(today.join(' · ')),
                     if ([
                       if (u.weekTokens case final t?) '${_formatTokens(t)} tokens',
                       if (u.weekPrompts case final p?) '$p prompts',
                       if (u.weekCost case final c?) '\$${c.toStringAsFixed(2)}',
                       if (u.monthCost case final c?) 'month \$${c.toStringAsFixed(2)}',
                     ] case final week when week.isNotEmpty)
-                      '7 days: ${week.join(' · ')}',
+                      context.l10n.usageWeek(week.join(' · ')),
                   ],
                 ].map((line) => Padding(
                       padding: const EdgeInsets.only(top: 8),
@@ -1984,10 +1985,10 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
     final client = widget.client;
     final m = client.machine;
     if (split && pane != null) {
-      closeWithUndo(context, client, 'Pane closed', ['$m/${pane.id}'], () => client.closePane(pane.id, m),
+      closeWithUndo(context, client, context.l10n.homePaneClosed, ['$m/${pane.id}'], () => client.closePane(pane.id, m),
           above: _messageBar);
     } else {
-      closeWithUndo(context, client, 'Tab closed', ['$m/${tab.id}'], () => client.closeTab(tab.id, m),
+      closeWithUndo(context, client, context.l10n.homeTabClosed, ['$m/${tab.id}'], () => client.closeTab(tab.id, m),
           above: _messageBar);
     }
   }
@@ -2068,10 +2069,10 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
         pane == null ? client.selectTab(tab.id) : client.selectPane(pane.id);
       // Empty goes back to what it was called before: its number, or its terminal's title.
       case 'tab':
-        final name = await prompt(context, l10n.terminalRenameTab, l10n.terminalTabName, initial: tab.label, hint: 'Tab ${tab.number}');
+        final name = await prompt(context, l10n.terminalRenameTab, l10n.terminalTabName, initial: tab.label, hint: l10n.terminalTabNumber('${tab.number}'));
         if (name != null) await client.renameTab(tab.id, name, on: m);
       case 'pane':
-        final name = await prompt(context, l10n.terminalRenamePane, 'Pane name',
+        final name = await prompt(context, l10n.terminalRenamePane, l10n.terminalPaneName,
             initial: pane!.name, hint: pane.terminalTitle.isEmpty ? null : pane.terminalTitle);
         if (name != null) await client.renamePane(pane.id, name, on: m);
       case 'left':
@@ -2488,7 +2489,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
             open: widget.client.openDelivery,
           ),
           IconButton(
-            tooltip: 'Dismiss',
+            tooltip: context.l10n.commonDismiss,
             icon: const Icon(Icons.close, size: 20),
             onPressed: () => widget.client.dismissDelivery(d),
           ),
@@ -2778,7 +2779,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
   Future<void> _applyModel(AgentModel agent, String paneId, ModelChoice? choice, String? level) async {
     setState(() => _modelsFor = null);
     final client = widget.client, feed = _feed;
-    if (agent.status == 'blocked') return client.onError?.call('Answer in the terminal first.');
+    if (agent.status == 'blocked') return client.onError?.call(context.l10n.terminalAnswerInTerminal);
     final m = client.machine;
     final error = choice != null
         ? await client.switchModel(m, paneId, agent.name, choice,
@@ -3211,7 +3212,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
         value: run,
         child: ListTile(leading: Icon(icon, color: color), title: Text(text, style: TextStyle(color: color))));
     return PopupMenuButton<VoidCallback>(
-      tooltip: 'More',
+      tooltip: l10n.commonMore,
       onSelected: (run) => run(),
       itemBuilder: (_) => [
         if (canChat)
@@ -3417,7 +3418,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
           alignment: AlignmentDirectional.centerStart,
           heightFactor: 1,
           child: Tooltip(
-          message: 'Workspace & tabs',
+          message: context.l10n.terminalWorkspaceAndTabs,
           child: InkWell(
             onTap: () => _showTabsSheet(workspace),
             borderRadius: BorderRadius.circular(8),
@@ -3528,7 +3529,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                         height: 36,
                         child: Center(
                           child: IconButton(
-                            tooltip: 'New tab',
+                            tooltip: context.l10n.terminalNewTab,
                             iconSize: 20,
                             padding: EdgeInsets.zero,
                             constraints: const BoxConstraints.tightFor(width: 36, height: 36),
@@ -3659,7 +3660,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                                                   }(),
                                                   if (current)
                                                     Tooltip(
-                                                      message: split ? 'Close pane' : 'Close tab',
+                                                      message: split ? context.l10n.terminalClosePane : context.l10n.terminalCloseTab,
                                                       child: InkResponse(
                                                         radius: 16,
                                                         onTap: () => _closeChip(t, p, split),
@@ -3798,7 +3799,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                               child: FilledButton.tonalIcon(
                                 onPressed: _copySelection,
                                 icon: const Icon(Icons.content_copy, size: 18),
-                                label: const Text('Copy'),
+                                label: Text(context.l10n.commonCopy),
                               ),
                             ),
                           ),
@@ -3882,8 +3883,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                                   Text(context.l10n.commonStarting, style: Theme.of(context).textTheme.titleMedium),
                                   const SizedBox(height: 8),
                                   Text(
-                                    'If this takes long, the agent may be asking something first, such as whether to '
-                                    'trust the folder.',
+                                    context.l10n.terminalStartingHint,
                                     textAlign: TextAlign.center,
                                     style: TextStyle(color: scheme.onSurfaceVariant),
                                   ),
@@ -3908,7 +3908,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                           status: currentAgent?.status,
                           options: client.chatOptions,
                           shells: client.shellsOf(client.machine, pane!.id),
-                          offline: _stale || !client.connected ? _ended ?? 'Reconnecting…' : null,
+                          offline: _stale || !client.connected ? _ended ?? context.l10n.commonReconnecting : null,
                           background: background,
                           onOpenUrl: client.openUrl,
                           onTerminal: () => _setChat(false, visit: true),
@@ -3924,7 +3924,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                           },
                           onCopied: () {
                             if (client.systemShowsCopies) return;
-                            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Copied')));
+                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.l10n.commonCopied)));
                           },
                           onAnswerQuestion: _answerQuestion,
                           cachedAttachment: (path) => client.cachedAttachment(client.machine, path),
@@ -3955,12 +3955,12 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                                   actions: [
                                     if (Platform.isAndroid)
                                       IconButton(
-                                        tooltip: 'Share',
+                                        tooltip: context.l10n.commonShare,
                                         icon: const Icon(Icons.share_outlined),
                                         onPressed: () => client.openDelivery(d, share: true),
                                       ),
                                     IconButton(
-                                      tooltip: 'Open',
+                                      tooltip: context.l10n.commonOpen,
                                       icon: const Icon(Icons.open_in_new),
                                       onPressed: () => client.openDelivery(d),
                                     ),
@@ -3993,7 +3993,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                         child: TextButton.icon(
                           onPressed: () => setState(() => _allFiles = !_allFiles),
                           icon: Icon(_allFiles ? Icons.expand_less : Icons.expand_more, size: 18),
-                          label: Text(_allFiles ? 'Show fewer' : '${files.length - 1} more'),
+                          label: Text(_allFiles ? context.l10n.terminalShowFewer : context.l10n.terminalMoreCount(files.length - 1)),
                         ),
                       ),
                   ],
@@ -4126,11 +4126,11 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                           decoration: InputDecoration(
                             hintText: chat
                                 ? !client.connected
-                                    ? 'Not connected'
+                                    ? context.l10n.terminalNotConnected
                                     : (currentAgent?.status == 'blocked'
-                                    ? (_hasActiveQuestion() ? 'Answer the question above' : 'Answer in the terminal first')
-                                    : 'Message ${widget.client.chatAgentName(widget.client.machine, pane?.id ?? '')}…')
-                                : 'Message terminal…',
+                                    ? (_hasActiveQuestion() ? context.l10n.terminalAnswerAbove : context.l10n.terminalAnswerInTerminal)
+                                    : context.l10n.terminalMessageTo(widget.client.chatAgentName(widget.client.machine, pane?.id ?? '')))
+                                : context.l10n.terminalMessageTerminal,
                             hintMaxLines: 1,
                             border: InputBorder.none,
                             isDense: true,
@@ -4148,7 +4148,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                                       IconButton(
                                         visualDensity: VisualDensity.compact,
                                         iconSize: 20,
-                                        tooltip: 'Control keys',
+                                        tooltip: context.l10n.terminalControlKeys,
                                         icon: const Icon(Icons.keyboard_command_key),
                                         onPressed: () {
                                           // Focus moves before the swap, in one frame, mirroring the message box
@@ -4189,7 +4189,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                                             return TapRegion(
                                               groupId: _draftKey,
                                               child: Tooltip(
-                                                message: effort == null ? 'Model' : 'Model and effort',
+                                                message: effort == null ? context.l10n.terminalModel : context.l10n.terminalModelAndEffort,
                                                 child: InkWell(
                                                   canRequestFocus: false,
                                                   borderRadius: BorderRadius.circular(16),
@@ -4210,7 +4210,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                                                                   ?.copyWith(color: color),
                                                               children: [
                                                                 TextSpan(
-                                                                  text: _withoutEffort(currentAgent, activeModel) ?? 'Model',
+                                                                  text: _withoutEffort(currentAgent, activeModel) ?? context.l10n.terminalModel,
                                                                   style: const TextStyle(fontWeight: FontWeight.w600),
                                                                 ),
                                                                 if (effort != null)

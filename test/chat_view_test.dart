@@ -783,9 +783,7 @@ void main() {
     for (final n in [1, 2, 3]) {
       expect(find.text('\$ step $n'), findsOneWidget);
     }
-    client.setChatTerminalButton(false);
-    await tester.pump();
-    // Show terminal is now always available inside the ⋮ menu.
+    // Show terminal is always available inside the ⋮ menu.
     await tapMoreItem(tester, 'Show terminal');
     expect(find.byType(ChatView), findsNothing);
     await tapMoreItem(tester, 'Show as chat');

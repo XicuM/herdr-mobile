@@ -158,7 +158,6 @@ class HerdrClientService extends ChangeNotifier {
   bool _chatByDefault = true;
 
   ChatOptions _chatOptions = const ChatOptions();
-  bool _chatTerminalButton = true;
 
   /// The agents switched to the other view, as `machine/pane_id`.
   Set<String> _otherView = {};
@@ -335,6 +334,7 @@ class HerdrClientService extends ChangeNotifier {
         _asleep = false;
         setQuiet(false);
         _loadSystemSeed();
+        _sendLabels(); // the phone's language may be another
         for (final m in _machines) {
           // One still dialing is left to finish (it times out): another would race it.
           if (!_off.contains(m) && (parentOf(m) == null || !_off.contains(parentOf(m)!)) && !isConnected(m) &&
@@ -884,16 +884,6 @@ class HerdrClientService extends ChangeNotifier {
       ..setBool('chat_events', o.events)
       ..setBool('chat_rail', o.rail)
       ..setDouble('chat_text_scale', o.textScale));
-    notifyListeners();
-  }
-
-  /// Whether a chat has the button to its terminal (beside the message box, or in the top bar when the
-  /// message bar is hidden); a terminal's always has the one back.
-  bool get chatTerminalButton => _chatTerminalButton;
-
-  void setChatTerminalButton(bool on) {
-    _chatTerminalButton = on;
-    SharedPreferences.getInstance().then((p) => p.setBool('chat_terminal_button', on));
     notifyListeners();
   }
 
@@ -2268,6 +2258,7 @@ exec opencode api "$1" "$2"
             AppLocalizations.supportedLocales.any((l) => l.languageCode == savedLocale)
         ? Locale(savedLocale)
         : null;
+    _sendLabels();
     _keyBar = p.getBool('show_keys') ?? false;
     _volumeKeys = VolumeKeys.values.asNameMap()[p.getString('volume_keys')] ?? VolumeKeys.fontSize;
     _pinchZoom = p.getBool('pinch_zoom') ?? true;
@@ -2285,7 +2276,6 @@ exec opencode api "$1" "$2"
       rail: p.getBool('chat_rail') ?? true,
       textScale: p.getDouble('chat_text_scale') ?? 1,
     );
-    _chatTerminalButton = p.getBool('chat_terminal_button') ?? true;
     _otherView = (p.getStringList('other_view_panes') ?? []).toSet();
     final alerts = p.getBool('background_alerts');
     alerts == null ? setAlerts(true) : _alerts = alerts;
@@ -3514,8 +3504,26 @@ fi
         .then((p) => brightness == null ? p.remove('theme_mode') : p.setString('theme_mode', brightness.name));
   }
 
+  /// The words Android writes itself: notification buttons and the names of their channels.
+  void _sendLabels() {
+    if (!Platform.isAndroid) return;
+    final t = l10n;
+    _native('labels', {
+      'reply': t.notifReply,
+      'message': t.notifMessage,
+      'disconnect': t.notifDisconnect,
+      'read': t.terminalReadAloud,
+      'stop': t.terminalStopReading,
+      'blocked': t.notifChannelBlocked,
+      'finished': t.notifChannelFinished,
+      'status': t.notifChannelStatus,
+      'files': t.notifChannelFiles,
+    });
+  }
+
   void setLocale(Locale? locale) {
     _locale = locale;
+    _sendLabels();
     notifyListeners();
     SharedPreferences.getInstance()
         .then((p) => locale == null ? p.remove('app_locale') : p.setString('app_locale', locale.languageCode));

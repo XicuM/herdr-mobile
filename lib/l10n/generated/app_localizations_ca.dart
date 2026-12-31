@@ -391,13 +391,6 @@ class AppLocalizationsCa extends AppLocalizations {
       'Una a la dreta per a cada missatge teu: toca per anar-hi o llisca per cercar';
 
   @override
-  String get settingsTerminalButton => 'Botó de terminal';
-
-  @override
-  String get settingsTerminalButtonSubtitle =>
-      'Mostra\'l a la barra superior. Quan l\'agent et necessita, Respon continua obrint el terminal.';
-
-  @override
   String get settingsOnThisPhone => 'En aquest telèfon';
 
   @override
@@ -490,7 +483,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get homeWelcomeBody =>
-      'Herdr Mobile és un comandament a distància per a Herdr, l\'aplicació de terminals i agents de programació amb IA.\n\n1. Instal·la Herdr (o herdr-core) a cada equip i activa SSH.\n2. Assegura\'t que aquest telèfon hi arribi, per exemple a la mateixa xarxa de Tailscale.\n3. Afegeix cada equip amb el seu destí SSH (jo@portatil), copia l\'ordre d\'inici de sessió i executa-la una vegada a aquell equip (Tailscale SSH no la necessita).\n\nTots els agents de cada equip apareixen aquí, primer els que et necessiten. Toca\'n un per obrir el terminal, mantén premut per veure el menú i toca la icona per triar-ne diversos. Llisca cap als costats per canviar entre Agents, Espais i Equips. En un terminal, les pestanyes són sota la barra superior; escriu al quadre de baix, amb autocorrecció i veu, i pessiga per canviar la mida de la lletra.';
+      'Herdr Mobile és un comandament a distància per a Herdr, l\'aplicació de terminals i agents de programació amb IA.\n\n1. Instal·la Herdr (o herdr-core) a cada equip i activa SSH.\n2. Assegura\'t que aquest telèfon hi arribi, per exemple a la mateixa xarxa de Tailscale.\n3. Afegeix cada equip amb el seu destí SSH (jo@portatil), copia l\'ordre d\'inici de sessió i executa-la una vegada a aquell equip (Tailscale SSH no la necessita).\n\nTots els agents de cada equip apareixen aquí, primer els que et necessiten. Toca\'n un per obrir el terminal, i mantén premut o toca la icona per triar-ne diversos. Llisca cap als costats per canviar entre Agents, Espais i Equips. En un terminal, les pestanyes són sota la barra superior; escriu al quadre de baix, amb autocorrecció i veu, i pessiga per canviar la mida de la lletra.';
 
   @override
   String get homeAddAMachine => 'Afegeix un equip';
@@ -587,24 +580,6 @@ class AppLocalizationsCa extends AppLocalizations {
   @override
   String homeFileSkillBody(String machine) {
     return 'Demana a un agent a $machine que t\'enviï un fitxer i apareixerà aquí. Això afegeix una petita habilitat als agents d\'allà; es desactiva des de la seva pàgina a Equips.';
-  }
-
-  @override
-  String get homeAgoNow => 'ara';
-
-  @override
-  String homeAgoMinutes(int n) {
-    return '${n}m';
-  }
-
-  @override
-  String homeAgoHours(int n) {
-    return '${n}h';
-  }
-
-  @override
-  String homeAgoDays(int n) {
-    return '${n}d';
   }
 
   @override
@@ -902,11 +877,6 @@ class AppLocalizationsCa extends AppLocalizations {
   String get terminalShowAsChat => 'Mostra com a xat';
 
   @override
-  String terminalCantReach(String name) {
-    return 'No es pot connectar amb $name';
-  }
-
-  @override
   String get terminalBackToLive => 'Torna al directe';
 
   @override
@@ -1176,4 +1146,244 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get terminalCloseSpace => 'Tancar espai';
+
+  @override
+  String get homeNoAgentOpen => 'Cap agent obert';
+
+  @override
+  String get homeNoAgentOpenBody => 'Tria\'n un per veure\'n el terminal.';
+
+  @override
+  String get homeNoResults => 'Cap resultat';
+
+  @override
+  String homeNothingMatches(String query) {
+    return 'Res no coincideix amb «$query».';
+  }
+
+  @override
+  String get homeTabs => 'Pestanyes';
+
+  @override
+  String get homePaneClosed => 'Tauler tancat';
+
+  @override
+  String get homeTabClosed => 'Pestanya tancada';
+
+  @override
+  String get wsNewSpaceThere => 'Espai nou allà';
+
+  @override
+  String wsBranchCommitsLost(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count commits són només en aquesta branca i es perden per sempre.',
+      one: '1 commit és només en aquesta branca i es perd per sempre.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get wsBranchCommitsUnknown =>
+      'Els commits que siguin només en aquesta branca es perden per sempre.';
+
+  @override
+  String get usageTitle => 'Ús i quotes';
+
+  @override
+  String usageUpdated(String ago) {
+    return 'actualitzat fa $ago';
+  }
+
+  @override
+  String usageLastGood(String ago) {
+    return 'última lectura correcta fa $ago';
+  }
+
+  @override
+  String get usageOtherModels => 'Altres models';
+
+  @override
+  String usageUsed(int percent) {
+    return '$percent % usat';
+  }
+
+  @override
+  String get usageExpired => 'Reiniciat, sense llegir des de llavors';
+
+  @override
+  String usageResets(String when) {
+    return 'Es reinicia $when';
+  }
+
+  @override
+  String get usageNoLimits =>
+      'No hi ha límits d\'ús actius registrats per a aquest agent.';
+
+  @override
+  String usageToday(String what) {
+    return 'Avui: $what';
+  }
+
+  @override
+  String usageWeek(String what) {
+    return '7 dies: $what';
+  }
+
+  @override
+  String terminalFilesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count fitxers',
+      one: '1 fitxer',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get terminalBinaryFile => 'Fitxer binari';
+
+  @override
+  String get terminalNoLineChanges => 'Cap canvi a les línies';
+
+  @override
+  String terminalQuote(String ref) {
+    return 'Cita $ref';
+  }
+
+  @override
+  String get terminalWorkspaceAndTabs => 'Espai i pestanyes';
+
+  @override
+  String get terminalPaneName => 'Nom del tauler';
+
+  @override
+  String terminalTabNumber(String n) {
+    return 'Pestanya $n';
+  }
+
+  @override
+  String get terminalStartingHint =>
+      'Si triga molt, potser l\'agent pregunta alguna cosa abans, com ara si confiar en la carpeta.';
+
+  @override
+  String get terminalNotConnected => 'Sense connexió';
+
+  @override
+  String get terminalAnswerAbove => 'Respon la pregunta de dalt';
+
+  @override
+  String get terminalAnswerInTerminal => 'Respon abans al terminal';
+
+  @override
+  String terminalMessageTo(String agent) {
+    return 'Missatge per a $agent…';
+  }
+
+  @override
+  String get terminalMessageTerminal => 'Missatge per al terminal…';
+
+  @override
+  String get terminalModel => 'Model';
+
+  @override
+  String get terminalModelAndEffort => 'Model i esforç';
+
+  @override
+  String get chatNotOnPhone => 'Encara no és en aquest mòbil';
+
+  @override
+  String get chatNotOnPhoneBody =>
+      'Aquest xat apareixerà quan el seu equip respongui, i després es desa aquí per llegir-lo sense connexió.';
+
+  @override
+  String get chatCantShow => 'No es pot mostrar aquest xat';
+
+  @override
+  String get chatNew => 'Conversa nova';
+
+  @override
+  String chatNewBody(String agent) {
+    return 'Aquí apareixerà el que digueu tu i $agent.';
+  }
+
+  @override
+  String get chatStartingNew => 'Iniciant una conversa nova…';
+
+  @override
+  String get chatNotUpdating =>
+      'No s\'actualitza: el que veus pot estar endarrerit.';
+
+  @override
+  String get chatConnectForEarlier =>
+      'Connecta per carregar missatges anteriors';
+
+  @override
+  String get chatLoadEarlier => 'Carrega missatges anteriors';
+
+  @override
+  String get chatNotConfirmed =>
+      'Encara sense confirmar. Mira el terminal abans de tornar-lo a enviar.';
+
+  @override
+  String get chatImage => 'Imatge';
+
+  @override
+  String get chatYouRan => 'Has executat';
+
+  @override
+  String get chatInBackground => 'En segon pla';
+
+  @override
+  String get chatFailedInBackground => 'Ha fallat en segon pla';
+
+  @override
+  String get chatStopped => 'Aturat';
+
+  @override
+  String get chatWentToBackground => 'Ha passat a segon pla';
+
+  @override
+  String chatInBackgroundHow(String how) {
+    return 'En segon pla: $how';
+  }
+
+  @override
+  String chatRewound(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Rebobinat: $count entrades descartades',
+      one: 'Rebobinat: 1 entrada descartada',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get hibernateNote =>
+      'Els agents de Claude Code inactius es tanquen per alliberar memòria i es desperten amb la seva conversa. Funciona mentre aquesta app estigui oberta i connectada; els fixats no es toquen.';
+
+  @override
+  String get notifReply => 'Respon';
+
+  @override
+  String get notifMessage => 'Missatge';
+
+  @override
+  String get notifDisconnect => 'Desconnecta';
+
+  @override
+  String get notifChannelBlocked => 'Un agent et necessita';
+
+  @override
+  String get notifChannelFinished => 'Un agent ha acabat';
+
+  @override
+  String get notifChannelStatus => 'Connexió';
+
+  @override
+  String get notifChannelFiles => 'Fitxers dels agents';
 }

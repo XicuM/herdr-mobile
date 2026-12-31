@@ -74,35 +74,14 @@ class HerdrApp : Application() {
                 nm.deleteNotificationChannel(legacy)
             }
 
-            val audioAttributes = AudioAttributes.Builder()
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                .build()
-
-            val blockedSound = Uri.parse("${ContentResolver.SCHEME_ANDROID_RESOURCE}://$packageName/${R.raw.herdr_blocked}")
-            val doneSound = Uri.parse("${ContentResolver.SCHEME_ANDROID_RESOURCE}://$packageName/${R.raw.herdr_done}")
-
-            val blockedChannel = NotificationChannel(BLOCKED, "Agent needs you", NotificationManager.IMPORTANCE_HIGH).apply {
-                setSound(blockedSound, audioAttributes)
-                enableVibration(true)
-            }
-            val finishedChannel = NotificationChannel(FINISHED, "Agent finished", NotificationManager.IMPORTANCE_HIGH).apply {
-                setSound(doneSound, audioAttributes)
-                enableVibration(true)
-            }
-
-            nm.createNotificationChannels(listOf(
-                NotificationChannel(STATUS, "Connection", NotificationManager.IMPORTANCE_MIN),
-                blockedChannel,
-                finishedChannel,
-                NotificationChannel(FILES, "Files from agents", NotificationManager.IMPORTANCE_HIGH),
-            ))
+            createChannels()
         }
         val engine = FlutterEngine(this)
         channel = MethodChannel(engine.dartExecutor.binaryMessenger, "herdr/android")
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "ready" -> { dartReady = true; flushOpen(); flushShared(); flushReplies() }
+                "labels" -> setLabels(call.arguments<Map<String, String>>()!!)
                 "status" -> setStatus(call.argument<String>("title")?.let { it to call.argument<String>("text")!! })
                 "alert" -> alert(
                     call.argument<String>("key")!!, call.argument<String>("title")!!, call.argument<String>("text")!!,
@@ -418,6 +397,45 @@ class HerdrApp : Application() {
         }
     }
 
+    /** The words Dart gave for what Android writes itself, in the app's language. */
+    private var labels: Map<String, String> = emptyMap()
+    private fun label(key: String, english: String) = labels[key] ?: english
+
+    private fun setLabels(given: Map<String, String>) {
+        if (given == labels) return
+        labels = given
+        if (Build.VERSION.SDK_INT >= 26) createChannels()
+        if (serviceRunning) nm.notify(STATUS_ID, statusNotification())
+    }
+
+    /** Making a channel again only changes its name. */
+    @android.annotation.TargetApi(26)
+    private fun createChannels() {
+        val audioAttributes = AudioAttributes.Builder()
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+            .build()
+
+        val blockedSound = Uri.parse("${ContentResolver.SCHEME_ANDROID_RESOURCE}://$packageName/${R.raw.herdr_blocked}")
+        val doneSound = Uri.parse("${ContentResolver.SCHEME_ANDROID_RESOURCE}://$packageName/${R.raw.herdr_done}")
+
+        val blockedChannel = NotificationChannel(BLOCKED, label("blocked", "Agent needs you"), NotificationManager.IMPORTANCE_HIGH).apply {
+            setSound(blockedSound, audioAttributes)
+            enableVibration(true)
+        }
+        val finishedChannel = NotificationChannel(FINISHED, label("finished", "Agent finished"), NotificationManager.IMPORTANCE_HIGH).apply {
+            setSound(doneSound, audioAttributes)
+            enableVibration(true)
+        }
+
+        nm.createNotificationChannels(listOf(
+            NotificationChannel(STATUS, label("status", "Connection"), NotificationManager.IMPORTANCE_MIN),
+            blockedChannel,
+            finishedChannel,
+            NotificationChannel(FILES, label("files", "Files from agents"), NotificationManager.IMPORTANCE_HIGH),
+        ))
+    }
+
     @Suppress("DEPRECATION")
     fun statusNotification(): Notification = builder(STATUS)
         .setContentTitle(status?.first ?: "Herdr Mobile")
@@ -426,7 +444,7 @@ class HerdrApp : Application() {
         .setStyle(Notification.BigTextStyle().bigText(status?.second))
         .setOngoing(true)
         .setContentIntent(openIntent(STATUS_ID, null, null))
-        .addAction(Notification.Action.Builder(0, "Disconnect", PendingIntent.getService(this, 0,
+        .addAction(Notification.Action.Builder(0, label("disconnect", "Disconnect"), PendingIntent.getService(this, 0,
             Intent(this, StatusService::class.java).setAction(DISCONNECT),
             if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)).build())
         .build()
@@ -528,8 +546,8 @@ class HerdrApp : Application() {
             val send = PendingIntent.getService(this, id, Intent(this, StatusService::class.java).setAction(REPLY)
                 .putExtra("machine", machine).putExtra("pane", pane),
                 PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0))
-            b.addAction(Notification.Action.Builder(0, "Reply", send)
-                .addRemoteInput(RemoteInput.Builder(REPLY).setLabel("Message").build())
+            b.addAction(Notification.Action.Builder(0, label("reply", "Reply"), send)
+                .addRemoteInput(RemoteInput.Builder(REPLY).setLabel(label("message", "Message")).build())
                 // An agent runs commands: not from a locked phone.
                 .apply { if (Build.VERSION.SDK_INT >= 31) setAuthenticationRequired(true) }
                 .build())
@@ -541,7 +559,7 @@ class HerdrApp : Application() {
             if (!reading) intent.putExtra("key", key)
             val immutable = if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0
             val speakIntent = PendingIntent.getService(this, id + 2, intent, PendingIntent.FLAG_UPDATE_CURRENT or immutable)
-            b.addAction(Notification.Action.Builder(0, if (reading) "Stop reading" else "Read aloud", speakIntent).build())
+            b.addAction(Notification.Action.Builder(0, if (reading) label("stop", "Stop reading") else label("read", "Read aloud"), speakIntent).build())
         } else {
             alerts.remove(key)
         }

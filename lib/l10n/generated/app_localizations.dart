@@ -834,18 +834,6 @@ abstract class AppLocalizations {
   /// **'One on the right for each message of yours: tap to jump to it, or slide to find one'**
   String get settingsMessageMarksSubtitle;
 
-  /// No description provided for @settingsTerminalButton.
-  ///
-  /// In en, this message translates to:
-  /// **'Terminal button'**
-  String get settingsTerminalButton;
-
-  /// No description provided for @settingsTerminalButtonSubtitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Show it in the top bar. When the agent needs you, Answer still opens the terminal.'**
-  String get settingsTerminalButtonSubtitle;
-
   /// No description provided for @settingsOnThisPhone.
   ///
   /// In en, this message translates to:
@@ -1011,7 +999,7 @@ abstract class AppLocalizations {
   /// No description provided for @homeWelcomeBody.
   ///
   /// In en, this message translates to:
-  /// **'Herdr Mobile is a remote control for Herdr, the app for terminals and AI coding agents.\n\n1. Install Herdr (or herdr-core) on each computer, and turn SSH on there.\n2. Make sure this phone reaches it, e.g. on the same Tailscale network.\n3. Add each computer by its SSH target (me@laptop), then copy the login command shown there and run it once on that computer (Tailscale SSH needs none).\n\nEvery agent on every machine is listed here, the ones that need you first. Tap one for its terminal, long-press for its menu, and tap its icon to pick several. Swipe sideways to switch between Agents, Spaces and Machines. In a terminal, its tabs sit under the top bar; type in the box at the bottom, with autocorrect and voice, and pinch to change the font size.'**
+  /// **'Herdr Mobile is a remote control for Herdr, the app for terminals and AI coding agents.\n\n1. Install Herdr (or herdr-core) on each computer, and turn SSH on there.\n2. Make sure this phone reaches it, e.g. on the same Tailscale network.\n3. Add each computer by its SSH target (me@laptop), then copy the login command shown there and run it once on that computer (Tailscale SSH needs none).\n\nEvery agent on every machine is listed here, the ones that need you first. Tap one for its terminal, and long-press or tap its icon to pick several. Swipe sideways to switch between Agents, Spaces and Machines. In a terminal, its tabs sit under the top bar; type in the box at the bottom, with autocorrect and voice, and pinch to change the font size.'**
   String get homeWelcomeBody;
 
   /// No description provided for @homeAddAMachine.
@@ -1181,30 +1169,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Ask an agent on {machine} to send you a file and it shows up here. This adds a small skill to the agents there; its page under Machines turns it off.'**
   String homeFileSkillBody(String machine);
-
-  /// No description provided for @homeAgoNow.
-  ///
-  /// In en, this message translates to:
-  /// **'now'**
-  String get homeAgoNow;
-
-  /// No description provided for @homeAgoMinutes.
-  ///
-  /// In en, this message translates to:
-  /// **'{n}m'**
-  String homeAgoMinutes(int n);
-
-  /// No description provided for @homeAgoHours.
-  ///
-  /// In en, this message translates to:
-  /// **'{n}h'**
-  String homeAgoHours(int n);
-
-  /// No description provided for @homeAgoDays.
-  ///
-  /// In en, this message translates to:
-  /// **'{n}d'**
-  String homeAgoDays(int n);
 
   /// No description provided for @machineOff.
   ///
@@ -1722,12 +1686,6 @@ abstract class AppLocalizations {
   /// **'Show as chat'**
   String get terminalShowAsChat;
 
-  /// No description provided for @terminalCantReach.
-  ///
-  /// In en, this message translates to:
-  /// **'Can\'t reach {name}'**
-  String terminalCantReach(String name);
-
   /// No description provided for @terminalBackToLive.
   ///
   /// In en, this message translates to:
@@ -2111,6 +2069,372 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Close space'**
   String get terminalCloseSpace;
+
+  /// No description provided for @homeNoAgentOpen.
+  ///
+  /// In en, this message translates to:
+  /// **'No agent open'**
+  String get homeNoAgentOpen;
+
+  /// No description provided for @homeNoAgentOpenBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Pick one to see its terminal.'**
+  String get homeNoAgentOpenBody;
+
+  /// No description provided for @homeNoResults.
+  ///
+  /// In en, this message translates to:
+  /// **'No results'**
+  String get homeNoResults;
+
+  /// No description provided for @homeNothingMatches.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing matches \"{query}\".'**
+  String homeNothingMatches(String query);
+
+  /// No description provided for @homeTabs.
+  ///
+  /// In en, this message translates to:
+  /// **'Tabs'**
+  String get homeTabs;
+
+  /// No description provided for @homePaneClosed.
+  ///
+  /// In en, this message translates to:
+  /// **'Pane closed'**
+  String get homePaneClosed;
+
+  /// No description provided for @homeTabClosed.
+  ///
+  /// In en, this message translates to:
+  /// **'Tab closed'**
+  String get homeTabClosed;
+
+  /// No description provided for @wsNewSpaceThere.
+  ///
+  /// In en, this message translates to:
+  /// **'New space there'**
+  String get wsNewSpaceThere;
+
+  /// No description provided for @wsBranchCommitsLost.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 commit is only on this branch and is lost for good.} other{{count} commits are only on this branch and are lost for good.}}'**
+  String wsBranchCommitsLost(int count);
+
+  /// No description provided for @wsBranchCommitsUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Any commits only on this branch are lost for good.'**
+  String get wsBranchCommitsUnknown;
+
+  /// No description provided for @usageTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Usage and quotas'**
+  String get usageTitle;
+
+  /// No description provided for @usageUpdated.
+  ///
+  /// In en, this message translates to:
+  /// **'updated {ago} ago'**
+  String usageUpdated(String ago);
+
+  /// No description provided for @usageLastGood.
+  ///
+  /// In en, this message translates to:
+  /// **'last good reading {ago} ago'**
+  String usageLastGood(String ago);
+
+  /// No description provided for @usageOtherModels.
+  ///
+  /// In en, this message translates to:
+  /// **'Other models'**
+  String get usageOtherModels;
+
+  /// No description provided for @usageUsed.
+  ///
+  /// In en, this message translates to:
+  /// **'{percent}% used'**
+  String usageUsed(int percent);
+
+  /// No description provided for @usageExpired.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset, not read since'**
+  String get usageExpired;
+
+  /// No description provided for @usageResets.
+  ///
+  /// In en, this message translates to:
+  /// **'Resets {when}'**
+  String usageResets(String when);
+
+  /// No description provided for @usageNoLimits.
+  ///
+  /// In en, this message translates to:
+  /// **'No active rate limits recorded for this agent.'**
+  String get usageNoLimits;
+
+  /// No description provided for @usageToday.
+  ///
+  /// In en, this message translates to:
+  /// **'Today: {what}'**
+  String usageToday(String what);
+
+  /// No description provided for @usageWeek.
+  ///
+  /// In en, this message translates to:
+  /// **'7 days: {what}'**
+  String usageWeek(String what);
+
+  /// No description provided for @terminalFilesCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 file} other{{count} files}}'**
+  String terminalFilesCount(int count);
+
+  /// No description provided for @terminalBinaryFile.
+  ///
+  /// In en, this message translates to:
+  /// **'Binary file'**
+  String get terminalBinaryFile;
+
+  /// No description provided for @terminalNoLineChanges.
+  ///
+  /// In en, this message translates to:
+  /// **'No changes to its lines'**
+  String get terminalNoLineChanges;
+
+  /// No description provided for @terminalQuote.
+  ///
+  /// In en, this message translates to:
+  /// **'Quote {ref}'**
+  String terminalQuote(String ref);
+
+  /// No description provided for @terminalWorkspaceAndTabs.
+  ///
+  /// In en, this message translates to:
+  /// **'Workspace & tabs'**
+  String get terminalWorkspaceAndTabs;
+
+  /// No description provided for @terminalPaneName.
+  ///
+  /// In en, this message translates to:
+  /// **'Pane name'**
+  String get terminalPaneName;
+
+  /// No description provided for @terminalTabNumber.
+  ///
+  /// In en, this message translates to:
+  /// **'Tab {n}'**
+  String terminalTabNumber(String n);
+
+  /// No description provided for @terminalStartingHint.
+  ///
+  /// In en, this message translates to:
+  /// **'If this takes long, the agent may be asking something first, such as whether to trust the folder.'**
+  String get terminalStartingHint;
+
+  /// No description provided for @terminalNotConnected.
+  ///
+  /// In en, this message translates to:
+  /// **'Not connected'**
+  String get terminalNotConnected;
+
+  /// No description provided for @terminalAnswerAbove.
+  ///
+  /// In en, this message translates to:
+  /// **'Answer the question above'**
+  String get terminalAnswerAbove;
+
+  /// No description provided for @terminalAnswerInTerminal.
+  ///
+  /// In en, this message translates to:
+  /// **'Answer in the terminal first'**
+  String get terminalAnswerInTerminal;
+
+  /// No description provided for @terminalMessageTo.
+  ///
+  /// In en, this message translates to:
+  /// **'Message {agent}…'**
+  String terminalMessageTo(String agent);
+
+  /// No description provided for @terminalMessageTerminal.
+  ///
+  /// In en, this message translates to:
+  /// **'Message terminal…'**
+  String get terminalMessageTerminal;
+
+  /// No description provided for @terminalModel.
+  ///
+  /// In en, this message translates to:
+  /// **'Model'**
+  String get terminalModel;
+
+  /// No description provided for @terminalModelAndEffort.
+  ///
+  /// In en, this message translates to:
+  /// **'Model and effort'**
+  String get terminalModelAndEffort;
+
+  /// No description provided for @chatNotOnPhone.
+  ///
+  /// In en, this message translates to:
+  /// **'Not on this phone yet'**
+  String get chatNotOnPhone;
+
+  /// No description provided for @chatNotOnPhoneBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This chat will show as soon as its computer answers, and is then kept here to read without a connection.'**
+  String get chatNotOnPhoneBody;
+
+  /// No description provided for @chatCantShow.
+  ///
+  /// In en, this message translates to:
+  /// **'Can\'t show this chat'**
+  String get chatCantShow;
+
+  /// No description provided for @chatNew.
+  ///
+  /// In en, this message translates to:
+  /// **'New conversation'**
+  String get chatNew;
+
+  /// No description provided for @chatNewBody.
+  ///
+  /// In en, this message translates to:
+  /// **'What you and {agent} say will show here.'**
+  String chatNewBody(String agent);
+
+  /// No description provided for @chatStartingNew.
+  ///
+  /// In en, this message translates to:
+  /// **'Starting new conversation…'**
+  String get chatStartingNew;
+
+  /// No description provided for @chatNotUpdating.
+  ///
+  /// In en, this message translates to:
+  /// **'Not updating: what you see may be behind.'**
+  String get chatNotUpdating;
+
+  /// No description provided for @chatConnectForEarlier.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect to load earlier messages'**
+  String get chatConnectForEarlier;
+
+  /// No description provided for @chatLoadEarlier.
+  ///
+  /// In en, this message translates to:
+  /// **'Load earlier messages'**
+  String get chatLoadEarlier;
+
+  /// No description provided for @chatNotConfirmed.
+  ///
+  /// In en, this message translates to:
+  /// **'Not confirmed yet. Check the terminal before sending it again.'**
+  String get chatNotConfirmed;
+
+  /// No description provided for @chatImage.
+  ///
+  /// In en, this message translates to:
+  /// **'Image'**
+  String get chatImage;
+
+  /// No description provided for @chatYouRan.
+  ///
+  /// In en, this message translates to:
+  /// **'You ran'**
+  String get chatYouRan;
+
+  /// No description provided for @chatInBackground.
+  ///
+  /// In en, this message translates to:
+  /// **'In the background'**
+  String get chatInBackground;
+
+  /// No description provided for @chatFailedInBackground.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed in the background'**
+  String get chatFailedInBackground;
+
+  /// No description provided for @chatStopped.
+  ///
+  /// In en, this message translates to:
+  /// **'Stopped'**
+  String get chatStopped;
+
+  /// No description provided for @chatWentToBackground.
+  ///
+  /// In en, this message translates to:
+  /// **'Went to the background'**
+  String get chatWentToBackground;
+
+  /// No description provided for @chatInBackgroundHow.
+  ///
+  /// In en, this message translates to:
+  /// **'In the background: {how}'**
+  String chatInBackgroundHow(String how);
+
+  /// No description provided for @chatRewound.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Rewound: 1 entry left behind} other{Rewound: {count} entries left behind}}'**
+  String chatRewound(int count);
+
+  /// No description provided for @hibernateNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Claude Code agents left idle quit to free memory, and wake with their conversation. Works while this app is running and connected; pinned agents are left alone.'**
+  String get hibernateNote;
+
+  /// No description provided for @notifReply.
+  ///
+  /// In en, this message translates to:
+  /// **'Reply'**
+  String get notifReply;
+
+  /// No description provided for @notifMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Message'**
+  String get notifMessage;
+
+  /// No description provided for @notifDisconnect.
+  ///
+  /// In en, this message translates to:
+  /// **'Disconnect'**
+  String get notifDisconnect;
+
+  /// No description provided for @notifChannelBlocked.
+  ///
+  /// In en, this message translates to:
+  /// **'Agent needs you'**
+  String get notifChannelBlocked;
+
+  /// No description provided for @notifChannelFinished.
+  ///
+  /// In en, this message translates to:
+  /// **'Agent finished'**
+  String get notifChannelFinished;
+
+  /// No description provided for @notifChannelStatus.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection'**
+  String get notifChannelStatus;
+
+  /// No description provided for @notifChannelFiles.
+  ///
+  /// In en, this message translates to:
+  /// **'Files from agents'**
+  String get notifChannelFiles;
 }
 
 class _AppLocalizationsDelegate

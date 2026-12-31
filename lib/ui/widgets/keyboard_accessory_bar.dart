@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:xterm/xterm.dart';
+import '../../l10n/l10n.dart';
 
 /// The keys a phone keyboard can't type, all in sight and always in the same place: two rows of six, the arrows
 /// an inverted T under the right thumb beside Enter; one row where it's wide (a phone on its side, a tablet).
@@ -103,9 +104,9 @@ class _KeyboardAccessoryBarState extends State<KeyboardAccessoryBar> {
               child: Text(
                 hint,
                 style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      fontSize: 8.5,
+                      fontSize: 10,
                       height: 1.0,
-                      color: color.withValues(alpha: 0.55),
+                      color: color.withValues(alpha: 0.75),
                     ),
               ),
             ),
@@ -217,7 +218,7 @@ class _KeyboardAccessoryBarState extends State<KeyboardAccessoryBar> {
             Text(label),
             if (locked) ...[
               const SizedBox(width: 2),
-              const Icon(Icons.lock, size: 14, semanticLabel: 'locked'),
+              Icon(Icons.lock, size: 14, semanticLabel: context.l10n.commonLocked),
             ],
           ],
         ),
@@ -254,7 +255,7 @@ class _KeyboardAccessoryBarState extends State<KeyboardAccessoryBar> {
       foreground: scheme.onErrorContainer,
     );
     final enter = _key(
-      const Icon(Icons.keyboard_return, semanticLabel: 'Enter'),
+      Icon(Icons.keyboard_return, semanticLabel: context.l10n.commonEnter),
       () => _press(() => w.onKey(TerminalKey.enter)),
       onLongPress: () => w.onKey(TerminalKey.enter, shift: true),
       hint: '⇧',
@@ -263,10 +264,10 @@ class _KeyboardAccessoryBarState extends State<KeyboardAccessoryBar> {
     );
     final keyboard = _utilityCell(w.keyboard);
     final leave = w.leave == null ? null : _utilityCell(w.leave!);
-    final left = _arrow(Icons.arrow_back, 'Left', TerminalKey.arrowLeft);
-    final down = _arrow(Icons.arrow_downward, 'Down', TerminalKey.arrowDown);
-    final up = _arrow(Icons.arrow_upward, 'Up', TerminalKey.arrowUp);
-    final right = _arrow(Icons.arrow_forward, 'Right', TerminalKey.arrowRight);
+    final left = _arrow(Icons.arrow_back, context.l10n.commonLeft, TerminalKey.arrowLeft);
+    final down = _arrow(Icons.arrow_downward, context.l10n.commonDown, TerminalKey.arrowDown);
+    final up = _arrow(Icons.arrow_upward, context.l10n.commonUp, TerminalKey.arrowUp);
+    final right = _arrow(Icons.arrow_forward, context.l10n.commonRight, TerminalKey.arrowRight);
 
     return LayoutBuilder(builder: (context, constraints) {
       final wide = constraints.maxWidth >= 12 * (height + _gap);
