@@ -3,6 +3,16 @@ import 'package:flutter/material.dart';
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
+    '3.3.0',
+    [
+      'Read replies and questions aloud (and stop reading) straight from their notification, with automatic language detection on Android.',
+      'Redesigned Agents, Spaces and Machines tabs with swipe navigation and context menu.',
+      'Combined usage quota, git changes and tasks into one pill in the message box.',
+      'Pick a folder when creating a new space, and keep workspace order on the phone when Herdr desktop is absent.',
+      'Always show the tab strip, even on single-tab workspaces.',
+    ]
+  ),
+  (
     '3.2.0',
     [
       'The bottom bar has Inbox, Spaces and Machines. Spaces lists each computer\'s spaces with their agents; machines are switched and added on Machines. Assistant mode is gone.',
