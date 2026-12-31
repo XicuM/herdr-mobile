@@ -5412,7 +5412,7 @@ class _RecordingClient extends HerdrClientService {
   String? addedName;
 
   @override
-  Future<bool> addSshMachine(String bridge, String target, String name) async {
+  Future<bool> addSshMachine(String bridge, String target, String name, {bool installFileSkill = false}) async {
     addedBridge = bridge;
     addedTarget = target;
     addedName = name;

@@ -819,8 +819,6 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                                 // Clear of the bottom-right button, over its foot.
                                 padding: const EdgeInsets.only(bottom: 88),
                                 children: [
-                                  if (client.fileSkillOffer case final m? when !selecting)
-                                    _fileSkillCard(context, m),
                                   for (final (j, i) in visible.indexed) ...[
                                     if (j == 0 || tree[visible[j - 1]].section != tree[i].section)
                                       _sectionTitle(context, _section(tree[i].section),
@@ -1098,7 +1096,6 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     return ListView(
       padding: const EdgeInsets.only(bottom: 88),
       children: [
-        if (client.fileSkillOffer case final m? when !selecting) _fileSkillCard(context, m),
         for (final key in orderedKeys) ...[
           Builder(builder: (context) {
             final (m, wsId) = key;
@@ -1590,32 +1587,6 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
   static AgentStatus? _section(String section) => section == 'pinned'
       ? null
       : switch (AgentStatus.fromString(section)) { AgentStatus.unknown => AgentStatus.idle, final s => s };
-
-  /// Offers, once per machine, to tell its agents how to send files here.
-  Widget _fileSkillCard(BuildContext context, String m) => Card.filled(
-        margin: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(context.l10n.homeFileSkillTitle, style: Theme.of(context).textTheme.titleSmall),
-              const SizedBox(height: 4),
-              Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: Text(context.l10n.homeFileSkillBody(client.nameOf(m))),
-              ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(onPressed: () => client.dismissFileSkillOffer(m), child: Text(context.l10n.commonNotNow)),
-                  TextButton(onPressed: () => client.setFileSkill(m, true), child: Text(context.l10n.commonTurnOn)),
-                ],
-              ),
-            ],
-          ),
-        ),
-      );
 
   /// A section's title, as Herdr's: the status in its colour (Pinned in the plain one), then how many, dim.
   Widget _sectionTitle(BuildContext context, AgentStatus? status, int count) {

@@ -124,43 +124,70 @@ void main() {
     });
   });
 
-  testWidgets('offered once on the home screen, and switched on the page of its machine', (tester) async {
+  testWidgets('chosen in Add machine, installed on first connect, and switched on the page of its machine', (tester) async {
     SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
     const m = 'me@box';
+    const mOff = 'me@other';
     final core = _Core();
+    final coreOff = _Core();
     final errors = <String>[];
     final client = HerdrClientService()
       ..onError = errors.add
-      ..load(await SharedPreferences.getInstance())
-      ..setMachines([m], [], [])
-      ..configure(m, connect: false);
-    await client.connectForTesting(m, core);
-    await client.checkFileSkill(m);
-    expect(client.fileSkillOn(m), isFalse);
+      ..load(await SharedPreferences.getInstance());
 
     await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: client)));
     await tester.pump();
-    expect(find.text('Get files from your agents'), findsOneWidget);
-    core.fails = true;
-    await tester.tap(find.text('Turn on'));
-    await tester.pump();
-    expect(errors.single, contains('read-only'));
-    expect(find.text('Get files from your agents'), findsOneWidget, reason: 'still to be answered');
-    core.fails = false;
-    await tester.tap(find.text('Turn on'));
-    await tester.pump();
-    await tester.pump();
-    expect(core.on, isTrue);
     expect(find.text('Get files from your agents'), findsNothing);
 
+    // Add machine dialog defaults to the file skill switch enabled.
+    showMachinePage(tester.element(find.byType(AgentsHomeScreen)), client);
+    await tester.pumpAndSettle();
+    expect(find.text('Agents can send files here'), findsOneWidget);
+    expect(tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value, isTrue);
+
+    await tester.enterText(find.byType(TextField).first, m);
+    await tester.tap(find.text('Add'));
+    await tester.pump();
+
+    // First connect with install failing reports the error.
+    core.fails = true;
+    await client.connectForTesting(m, core);
+    await client.checkFileSkill(m);
+    expect(errors.single, contains('read-only'));
+    expect(core.on, isFalse);
+
+    // Toggle back on from the saved machine's page.
+    core.fails = false;
+    Navigator.of(tester.element(find.byType(AlertDialog))).pop();
+    await tester.pumpAndSettle();
     showMachinePage(tester.element(find.byType(AgentsHomeScreen)), client, m);
     await tester.pump(const Duration(seconds: 1));
-    expect(tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value, isTrue);
     await tester.ensureVisible(find.byType(SwitchListTile));
     await tester.tap(find.byType(SwitchListTile));
     await tester.pump(const Duration(seconds: 1));
-    expect(core.on, isFalse);
-    expect(client.fileSkillOffer, isNull, reason: 'turned off, not asked about again');
+    expect(core.on, isTrue);
+    expect(tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value, isTrue);
+
+    // Home screen never shows the old offer card.
+    Navigator.of(tester.element(find.byType(AlertDialog))).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Get files from your agents'), findsNothing);
+
+    // Adding a machine with the switch off does not install on first connect.
+    showMachinePage(tester.element(find.byType(AgentsHomeScreen)), client);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byType(SwitchListTile));
+    await tester.tap(find.byType(SwitchListTile));
+    await tester.pump();
+    expect(tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value, isFalse);
+    await tester.enterText(find.byType(TextField).first, mOff);
+    await tester.tap(find.text('Add'));
+    await tester.pump();
+    await client.connectForTesting(mOff, coreOff);
+    await client.checkFileSkill(mOff);
+    expect(coreOff.on, isFalse);
+    expect(client.fileSkillOn(mOff), isFalse);
+
     await tester.pumpWidget(const SizedBox());
     client.dispose();
   });

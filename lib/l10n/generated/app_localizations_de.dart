@@ -574,14 +574,6 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
-  String get homeFileSkillTitle => 'Dateien von deinen Agenten erhalten';
-
-  @override
-  String homeFileSkillBody(String machine) {
-    return 'Bitte einen Agenten auf $machine, dir eine Datei zu senden, und sie erscheint hier. Dadurch wird den Agenten dort eine kleine Fähigkeit hinzugefügt; auf ihrer Seite unter Geräte lässt sie sich abschalten.';
-  }
-
-  @override
   String get machineOff => 'Aus';
 
   @override

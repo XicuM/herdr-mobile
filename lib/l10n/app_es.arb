@@ -181,8 +181,6 @@
   "homeAgentClosed": "Agente cerrado",
   "homeAgentsClosed": "Agentes cerrados",
   "homeHelpersCount": "{count, plural, =1{1 ayudante} other{{count} ayudantes}}",
-  "homeFileSkillTitle": "Recibe archivos de tus agentes",
-  "homeFileSkillBody": "Pide a un agente en {machine} que te envíe un archivo y aparecerá aquí. Esto añade una pequeña habilidad a los agentes allí; se desactiva desde su página en Equipos.",
 
   "machineOff": "Apagado",
   "machineConnected": "Conectado",

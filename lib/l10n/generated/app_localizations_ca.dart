@@ -575,14 +575,6 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
-  String get homeFileSkillTitle => 'Rep fitxers dels teus agents';
-
-  @override
-  String homeFileSkillBody(String machine) {
-    return 'Demana a un agent a $machine que t\'enviï un fitxer i apareixerà aquí. Això afegeix una petita habilitat als agents d\'allà; es desactiva des de la seva pàgina a Equips.';
-  }
-
-  @override
   String get machineOff => 'Apagat';
 
   @override

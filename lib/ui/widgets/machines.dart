@@ -233,6 +233,7 @@ class _MachineDialogState extends State<_MachineDialog> {
   late final TextEditingController name =
       TextEditingController(text: m == null || client.nameOf(m!) == m ? '' : client.nameOf(m!));
   var busy = false;
+  var installFileSkill = true;
   String? targetError;
 
   @override
@@ -268,7 +269,7 @@ class _MachineDialogState extends State<_MachineDialog> {
       setState(() => busy = true);
       final done = reached
           ? await client.editSshMachine(m!, to, name.text.trim())
-          : await client.addSshMachine(via!, to, name.text.trim());
+          : await client.addSshMachine(via!, to, name.text.trim(), installFileSkill: installFileSkill);
       if (!mounted) return;
       if (done) return _close();
       return setState(() => busy = false);
@@ -279,7 +280,7 @@ class _MachineDialogState extends State<_MachineDialog> {
     if (m == null) {
       // Stays to show how connecting goes, with the login command at hand; it closes once connected.
       setState(() => added = to);
-      return client.configure(to, name: name.text.trim());
+      return client.configure(to, name: name.text.trim(), installFileSkill: installFileSkill);
     }
     _close();
     client.updateMachine(m!, to: to, name: name.text.trim());
@@ -449,17 +450,25 @@ class _MachineDialogState extends State<_MachineDialog> {
                         style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
                   ),
                 ],
-                if (m != null)
-                  if (client.fileSkillOn(m) case final on?) ...[
-                    const SizedBox(height: 8),
-                    SwitchListTile(
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-                      title: Text(context.l10n.machineFileSkillToggle),
-                      subtitle: Text(context.l10n.machineFileSkillToggleSubtitle),
-                      value: on,
-                      onChanged: busy ? null : _setFileSkill,
-                    ),
-                  ],
+                if (m == null) ...[
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                    title: Text(context.l10n.machineFileSkillToggle),
+                    subtitle: Text(context.l10n.machineFileSkillToggleSubtitle),
+                    value: installFileSkill,
+                    onChanged: busy ? null : (v) => setState(() => installFileSkill = v),
+                  ),
+                ] else if (client.fileSkillOn(m) case final on?) ...[
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                    title: Text(context.l10n.machineFileSkillToggle),
+                    subtitle: Text(context.l10n.machineFileSkillToggleSubtitle),
+                    value: on,
+                    onChanged: busy ? null : _setFileSkill,
+                  ),
+                ],
                 if (m != null && client.isHostKeyError(m))
                   TextButton.icon(
                     onPressed: () => client.forgetHostKey(m),

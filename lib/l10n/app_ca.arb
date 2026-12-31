@@ -181,8 +181,6 @@
   "homeAgentClosed": "Agent tancat",
   "homeAgentsClosed": "Agents tancats",
   "homeHelpersCount": "{count, plural, =1{1 ajudant} other{{count} ajudants}}",
-  "homeFileSkillTitle": "Rep fitxers dels teus agents",
-  "homeFileSkillBody": "Demana a un agent a {machine} que t'enviï un fitxer i apareixerà aquí. Això afegeix una petita habilitat als agents d'allà; es desactiva des de la seva pàgina a Equips.",
 
   "machineOff": "Apagat",
   "machineConnected": "Connectat",

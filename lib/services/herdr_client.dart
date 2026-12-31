@@ -3309,21 +3309,16 @@ fi
   /// Whether [m]'s agents have been told how to send files here ([FileSkill]); null while that isn't known.
   bool? fileSkillOn(String m) => isConnected(m) ? _fileSkill[m] : null;
 
-  /// A machine to offer it for, once each: one this phone dials, whose agents don't have it.
-  String? get fileSkillOffer => _machines
-      .where((m) => m != 'local' && parentOf(m) == null && fileSkillOn(m) == false && !_fileSkillAsked.contains(m))
-      .firstOrNull;
+  /// Machines added with the file-skill toggle enabled, waiting to install on first connect.
+  final _pendingFileSkill = <String>{};
 
-  Set<String> get _fileSkillAsked => {...?_prefs?.getStringList('file_skill_asked')};
-
-  /// Answered or not wanted: [fileSkillOffer] doesn't bring [m] up again. Its page still has the switch.
-  void dismissFileSkillOffer(String m) {
-    _prefs?.setStringList('file_skill_asked', [..._fileSkillAsked.difference({m}), m]);
-    notifyListeners();
-  }
-
-  /// Asks [m] whether it has it, which also updates an older one there.
+  /// Asks [m] whether it has it, which also updates an older one there. If [m] was added with the file-skill
+  /// toggle on, installs it now instead.
   Future<void> checkFileSkill(String m) async {
+    if (_pendingFileSkill.remove(m)) {
+      await setFileSkill(m, true);
+      return;
+    }
     try {
       await _runFileSkill(m, 'check');
     } catch (e) {
@@ -3333,9 +3328,9 @@ fi
 
   /// Installs or removes it on [m]; a failure goes to [onError].
   Future<void> setFileSkill(String m, bool on) async {
+    _pendingFileSkill.remove(m);
     try {
       await _runFileSkill(m, on ? 'on' : 'off');
-      dismissFileSkillOffer(m);
     } catch (e) {
       onError?.call("Could not ${on ? 'let agents on ${nameOf(m)} send files' : 'turn it off on ${nameOf(m)}'}: ${_parseError(e)}");
     }
@@ -3556,11 +3551,12 @@ fi
 
   /// Shows [m] (an SSH target, or a machine another one's core reaches), remembering it in the machine list
   /// and, with [connect], connecting it if it was off.
-  void configure(String m, {String? name, bool connect = true}) {
+  void configure(String m, {String? name, bool connect = true, bool installFileSkill = false}) {
     _setActive(m);
     if (!_machines.contains(machine)) _machines = [..._machines, machine];
     if (name != null && name.isNotEmpty) _names = {..._names, machine: name};
     if (connect) _off = {..._off}..remove(machine);
+    if (installFileSkill) _pendingFileSkill.add(m);
     _saveMachines();
     notifyListeners();
   }
@@ -3597,6 +3593,7 @@ fi
       _conns.remove(m);
       _dropPending(m);
       _fileSkill.remove(m);
+      _pendingFileSkill.remove(m);
       _deliveries.removeWhere((d) => d.machine == m);
       _dropFiles(m, const {});
       saved?.deleteMachine(m);
@@ -3609,9 +3606,19 @@ fi
 
   /// Adds [target] (`user@host`, or a host from the SSH config there) to [root]'s herdr-core, which then
   /// reaches it like its other machines. False on failure, reported to [onError].
-  Future<bool> addSshMachine(String root, String target, String name) async {
+  Future<bool> addSshMachine(String root, String target, String name, {bool installFileSkill = false}) async {
+    final before = _machines.where((x) => parentOf(x) == root).toSet();
     final ok = await _core('add $target', root, 'machine.add', {'target': target, if (name.isNotEmpty) 'name': name});
     await _discover(root);
+    if (ok != null && installFileSkill) {
+      for (final m in _machines.where((x) => parentOf(x) == root && !before.contains(x))) {
+        if (isConnected(m)) {
+          setFileSkill(m, true).ignore();
+        } else {
+          _pendingFileSkill.add(m);
+        }
+      }
+    }
     return ok != null;
   }
 

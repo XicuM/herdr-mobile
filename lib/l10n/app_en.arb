@@ -185,9 +185,6 @@
   "homeAgentsClosed": "Agents closed",
   "homeHelpersCount": "{count, plural, =1{1 helper} other{{count} helpers}}",
   "@homeHelpersCount": { "placeholders": { "count": { "type": "int" } } },
-  "homeFileSkillTitle": "Get files from your agents",
-  "homeFileSkillBody": "Ask an agent on {machine} to send you a file and it shows up here. This adds a small skill to the agents there; its page under Machines turns it off.",
-  "@homeFileSkillBody": { "placeholders": { "machine": { "type": "String" } } },
 
   "machineOff": "Off",
   "machineConnected": "Connected",

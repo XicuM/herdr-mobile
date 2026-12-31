@@ -570,14 +570,6 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get homeFileSkillTitle => 'Get files from your agents';
-
-  @override
-  String homeFileSkillBody(String machine) {
-    return 'Ask an agent on $machine to send you a file and it shows up here. This adds a small skill to the agents there; its page under Machines turns it off.';
-  }
-
-  @override
   String get machineOff => 'Off';
 
   @override

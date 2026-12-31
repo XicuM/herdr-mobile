@@ -1158,18 +1158,6 @@ abstract class AppLocalizations {
   /// **'{count, plural, =1{1 helper} other{{count} helpers}}'**
   String homeHelpersCount(int count);
 
-  /// No description provided for @homeFileSkillTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Get files from your agents'**
-  String get homeFileSkillTitle;
-
-  /// No description provided for @homeFileSkillBody.
-  ///
-  /// In en, this message translates to:
-  /// **'Ask an agent on {machine} to send you a file and it shows up here. This adds a small skill to the agents there; its page under Machines turns it off.'**
-  String homeFileSkillBody(String machine);
-
   /// No description provided for @machineOff.
   ///
   /// In en, this message translates to:
