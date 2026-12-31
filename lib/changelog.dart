@@ -3,6 +3,18 @@ import 'package:flutter/material.dart';
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
+    '3.4.0',
+    [
+      'Multi-language support (English, Spanish, German, Catalan) across the UI and Android notifications, with a language selector in Settings.',
+      'Agent hibernation and wake support (manual and configurable auto-hibernate when idle), plus hibernated agents in search.',
+      'Dynamic OpenCode model and variant discovery with direct switching, including clearing a variant back to default.',
+      'Redesigned Material 3 terminal extra keys bar with a Shift modifier and a stable layout across keyboard toggles.',
+      'Git changes chip moved to the top bar, usage and tasks split in the composer, and smoother swipe-to-switch-tabs across the chat area.',
+      'Improved worktree management (bare repos, unmerged-commit warnings, progress feedback) and aligned Agents, Spaces and Machines lists.',
+      'Sound-only alerts when viewing the active pane (respecting Do Not Disturb and muted channels), Claude Skill expansion merging, /clear conversation tracking, and file-skill opt-in during machine setup.',
+    ]
+  ),
+  (
     '3.3.0',
     [
       'Read replies and questions aloud (and stop reading) straight from their notification, with automatic language detection on Android.',
