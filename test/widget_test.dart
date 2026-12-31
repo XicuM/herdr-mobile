@@ -4046,7 +4046,172 @@ void main() {
       await tester.pump();
       await tester.tap(find.byTooltip('New space'));
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Create in ~'), findsOneWidget);
+      await tester.tap(find.text('Create in ~'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(client.createdWorkspaceOn, 'm1');
+      expect(client.createdWorkspaceFolder, '/home/u');
+    });
+
+    testWidgets('New space folder picker browses into folders and navigates to parent', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = _Phase1Client()
+        ..setMachines(['m1'], ['m1=box'])
+        ..switchMachine('m1')
+        ..setSnapshotForTesting(phase1Spaces())
+        ..setConnectedForTesting('m1', true);
+      await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: client)));
+      await tester.pump();
+      await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Spaces')));
+      await tester.pump();
+      await tester.tap(find.byTooltip('New space'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      await tester.tap(find.text('Projects'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('~/Projects'), findsOneWidget);
+      expect(find.text('Create in Projects'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Parent folder'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('~'), findsOneWidget);
+
+      await tester.tap(find.text('Projects'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('herdr-mobile'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Create in herdr-mobile'), findsOneWidget);
+      await tester.tap(find.text('Create in herdr-mobile'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(client.createdWorkspaceOn, 'm1');
+      expect(client.createdWorkspaceFolder, '/home/u/Projects/herdr-mobile');
+    });
+
+    testWidgets('New space folder picker filters list and opens typed path', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = _Phase1Client()
+        ..setMachines(['m1'], ['m1=box'])
+        ..switchMachine('m1')
+        ..setSnapshotForTesting(phase1Spaces())
+        ..setConnectedForTesting('m1', true);
+      await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: client)));
+      await tester.pump();
+      await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Spaces')));
+      await tester.pump();
+      await tester.tap(find.byTooltip('New space'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      final filterField = find.widgetWithText(TextField, 'Filter or enter path');
+      await tester.enterText(filterField, 'proj');
+      await tester.pump();
+      expect(find.text('Projects'), findsOneWidget);
+      expect(find.text('docs'), findsNothing);
+
+      await tester.enterText(filterField, '~/docs');
+      await tester.pump();
+      expect(find.text('Open ~/docs'), findsOneWidget);
+      await tester.tap(find.text('Open ~/docs'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('~/docs'), findsOneWidget);
+      expect(find.text('Create in docs'), findsOneWidget);
+    });
+
+    testWidgets('New space folder picker toggles hidden folders', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = _Phase1Client()
+        ..setMachines(['m1'], ['m1=box'])
+        ..switchMachine('m1')
+        ..setSnapshotForTesting(phase1Spaces())
+        ..setConnectedForTesting('m1', true);
+      await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: client)));
+      await tester.pump();
+      await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Spaces')));
+      await tester.pump();
+      await tester.tap(find.byTooltip('New space'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(find.text('.config'), findsNothing);
+      await tester.tap(find.byTooltip('Show hidden folders'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(client.listFolderCalls.last.showHidden, isTrue);
+      expect(find.text('.config'), findsOneWidget);
+    });
+
+    testWidgets('New space folder picker switches between connected machines', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = _Phase1Client()
+        ..setMachines(['m1', 'm2'], ['m1=box', 'm2=server'])
+        ..switchMachine('m1')
+        ..setSnapshotForTesting(phase1Spaces())
+        ..setConnectedForTesting('m1', true)
+        ..setConnectedForTesting('m2', true);
+      await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: client)));
+      await tester.pump();
+      await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Spaces')));
+      await tester.pump();
+      await tester.tap(find.byTooltip('New space'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      await tester.tap(find.text('box'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Choose machine'), findsOneWidget);
+      await tester.tap(find.text('server'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('srv-apps'), findsOneWidget);
+      await tester.tap(find.text('srv-apps'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('Create in srv-apps'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(client.createdWorkspaceOn, 'm2');
+      expect(client.createdWorkspaceFolder, '/srv/srv-apps');
+    });
+
+    test('HerdrClientService.listFolders parses stdout and throws stderr on non-zero exit', () async {
+      SharedPreferences.setMockInitialValues({});
+      const root = 'me@box';
+      var fail = false;
+      final link = _FakeHcLink((method, params) {
+        if (method == 'events.subscribe') return {'channel': 1, 'terminals': const []};
+        if (method == 'machine.list') return {'machines': const []};
+        if (method == 'machine.exec') {
+          if (fail) {
+            return {'code': 1, 'stdout': '', 'stderr': base64Encode(utf8.encode('Folder not found: /nope\n'))};
+          }
+          return {
+            'code': 0,
+            'stdout': base64Encode(utf8.encode('/home/me\n/home/me\nzebra\nAlpha\nbeta\n')),
+            'stderr': '',
+          };
+        }
+        return {};
+      });
+      final client = HerdrClientService()..setMachines([root], []);
+      await client.connectForTesting(root, link);
+
+      final res = await client.listFolders(root);
+      expect(res.path, '/home/me');
+      expect(res.home, '/home/me');
+      expect(res.dirs, ['Alpha', 'beta', 'zebra']);
+
+      fail = true;
+      await expectLater(client.listFolders(root, path: '/nope'), throwsA('Folder not found: /nope'));
     });
 
     testWidgets('Spaces has each space\'s agents under it, most urgent first', (tester) async {
@@ -4433,6 +4598,8 @@ class _NoopSendClient extends HerdrClientService {
 class _Phase1Client extends HerdrClientService {
   String? createdTabWs;
   String? createdWorkspaceOn;
+  String? createdWorkspaceFolder;
+  final List<({String m, String? path, bool showHidden})> listFolderCalls = [];
 
   @override
   Future<String?> createTab(String workspaceId, [Map? agent]) async {
@@ -4443,6 +4610,36 @@ class _Phase1Client extends HerdrClientService {
   @override
   Future<void> createWorkspace({String? folder, String? on}) async {
     createdWorkspaceOn = on;
+    createdWorkspaceFolder = folder;
+  }
+
+  @override
+  Future<({String path, String home, List<String> dirs})> listFolders(
+    String m, {
+    String? path,
+    bool showHidden = false,
+  }) async {
+    listFolderCalls.add((m: m, path: path, showHidden: showHidden));
+    final home = m == 'm2' ? '/srv' : '/home/u';
+    final raw = (path == null || path.isEmpty || path == '~')
+        ? home
+        : path.startsWith('~/')
+            ? '$home/${path.substring(2)}'
+            : path;
+    final tree = m == 'm2'
+        ? <String, List<String>>{
+            '/srv': ['srv-apps', 'logs'],
+            '/srv/srv-apps': ['api'],
+          }
+        : <String, List<String>>{
+            '/home/u': ['Projects', 'docs', if (showHidden) '.config'],
+            '/home/u/Projects': ['herdr-mobile'],
+            '/home/u/Projects/herdr-mobile': [],
+            '/home/u/docs': [],
+          };
+    final dirs = tree[raw];
+    if (dirs == null) throw 'Folder not found: $raw';
+    return (path: raw, home: home, dirs: dirs);
   }
 }
 

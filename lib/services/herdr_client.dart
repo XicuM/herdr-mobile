@@ -4388,6 +4388,55 @@ fi
     await _app('move tab', 'tab.move', {'id': tabId, 'index': to + 1});
   }
 
+  /// Lists the subdirectories of [path] (home when null or empty) on [m]: the resolved absolute path,
+  /// the machine's `$HOME`, and sorted subdirectory names (dotfiles included only when [showHidden] is true).
+  /// Throws a readable message if [path] cannot be opened.
+  Future<({String path, String home, List<String> dirs})> listFolders(
+    String m, {
+    String? path,
+    bool showHidden = false,
+  }) async {
+    final r = await _exec(
+      m,
+      [
+        'sh',
+        '-c',
+        r'''p=$1; hidden=$2
+case $p in
+  ""|"~") p=$HOME ;;
+  "~"/*) p=$HOME/${p#"~/"} ;;
+esac
+cd "$p" 2>/dev/null || { printf 'Folder not found: %s\n' "$p" >&2; exit 1; }
+printf '%s\n%s\n' "$PWD" "$HOME"
+if [ "$hidden" = "1" ]; then
+  set -- ./* ./.[!.]* ./..?*
+else
+  set -- ./*
+fi
+for d do
+  [ -d "$d" ] && printf '%s\n' "${d#./}"
+done''',
+        'sh',
+        path ?? '',
+        showHidden ? '1' : '0',
+      ],
+      timeout: 15,
+    );
+    if (r.code != 0) {
+      final msg = r.err.trim();
+      throw msg.isNotEmpty ? msg : 'Could not open folder';
+    }
+    final lines = const LineSplitter().convert(r.out);
+    if (lines.length < 2) throw 'Unexpected folder listing';
+    final resolved = lines[0];
+    final home = lines[1];
+    final dirs = [
+      for (final line in lines.skip(2))
+        if (line.isNotEmpty) line,
+    ]..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return (path: resolved, home: home, dirs: dirs);
+  }
+
   /// A new space on [on] (else the active machine), in [folder] or else its home. Without the Herdr app herdr-core makes
   /// a phone-owned space ([phoneSpace]) with a terminal there, named after its folder as the app does.
   Future<void> createWorkspace({String? folder, String? on}) async {

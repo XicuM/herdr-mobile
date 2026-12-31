@@ -45,28 +45,322 @@ Future<bool> startNew(BuildContext context, HerdrClientService client, {(String,
   return picked != null && await start(picked.$1, picked.$2, picked.$3);
 }
 
-/// Makes a space on the only connected machine, or asks on which.
-Future<void> newSpace(BuildContext context, HerdrClientService client) async {
+/// Opens a folder picker sheet to create a new space on [on] (or any connected machine when null).
+Future<void> newSpace(BuildContext context, HerdrClientService client, {String? on}) async {
   final connected = client.machines.where((m) => !client.isHidden(m) && client.isConnected(m)).toList();
-  if (connected.isEmpty) return;
-  final target = connected.length == 1
-      ? connected.first
-      : await showDialog<String>(
-          context: context,
-          builder: (context) => SimpleDialog(
-            title: const Text('New space on'),
-            children: [
-              for (final m in connected)
+  final List<String> machines;
+  final String initial;
+  if (on != null) {
+    if (!client.isConnected(on)) return;
+    machines = [on];
+    initial = on;
+  } else {
+    if (connected.isEmpty) return;
+    machines = connected;
+    initial = connected.contains(client.machine) ? client.machine : connected.first;
+  }
+  final picked = await showModalBottomSheet<({String machine, String? folder})>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: true,
+    builder: (context) => _NewSpaceSheet(client: client, machines: machines, initialMachine: initial),
+  );
+  if (picked != null) await client.createWorkspace(folder: picked.folder, on: picked.machine);
+}
+
+class _NewSpaceSheet extends StatefulWidget {
+  const _NewSpaceSheet({required this.client, required this.machines, required this.initialMachine});
+  final HerdrClientService client;
+  final List<String> machines;
+  final String initialMachine;
+
+  @override
+  State<_NewSpaceSheet> createState() => _NewSpaceSheetState();
+}
+
+class _NewSpaceSheetState extends State<_NewSpaceSheet> {
+  late String _machine = widget.initialMachine;
+  bool _pickingMachine = false;
+  String? _path;
+  String? _home;
+  List<String> _dirs = const [];
+  bool _loading = true;
+  String? _error;
+  bool _showHidden = false;
+  int _req = 0;
+  final _filter = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _load(null);
+  }
+
+  @override
+  void dispose() {
+    _filter.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load(String? path) async {
+    final id = ++_req;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final res = await widget.client.listFolders(_machine, path: path, showHidden: _showHidden);
+      if (!mounted || id != _req) return;
+      setState(() {
+        _path = res.path;
+        _home = res.home;
+        _dirs = res.dirs;
+        _filter.clear();
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted || id != _req) return;
+      setState(() {
+        _error = '$e';
+        _loading = false;
+      });
+    }
+  }
+
+  String _childPath(String name) {
+    final base = _path ?? '';
+    return base == '/' ? '/$name' : '$base/$name';
+  }
+
+  String? _parentPath() {
+    final raw = _path;
+    if (raw == null || raw == '/' || raw.isEmpty) return null;
+    final p = raw.length > 1 && raw.endsWith('/') ? raw.substring(0, raw.length - 1) : raw;
+    final i = p.lastIndexOf('/');
+    return i <= 0 ? '/' : p.substring(0, i);
+  }
+
+  String _displayPath() {
+    final p = _path;
+    if (p == null || p.isEmpty) return '~';
+    final home = _home;
+    if (home != null && home.isNotEmpty) {
+      if (p == home) return '~';
+      if (p.startsWith('$home/')) return '~/${p.substring(home.length + 1)}';
+    }
+    return p;
+  }
+
+  String _folderLabel() {
+    final p = _path;
+    if (p == null || p.isEmpty || (_home != null && p == _home)) return '~';
+    if (p == '/') return '/';
+    return p.substring(p.lastIndexOf('/') + 1);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final client = widget.client;
+    final q = _filter.text.trim();
+    final isPath = q.startsWith('/') || q.startsWith('~');
+    final filteredDirs = isPath || q.isEmpty
+        ? _dirs
+        : _dirs.where((d) => d.toLowerCase().contains(q.toLowerCase())).toList();
+    final parent = _parentPath();
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.78),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+              child: Text(_pickingMachine ? 'Choose machine' : 'New space', style: theme.textTheme.titleLarge),
+            ),
+            if (widget.machines.length > 1)
+              if (_pickingMachine)
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.only(bottom: 16),
+                    children: [
+                      for (final m in widget.machines)
+                        ListTile(
+                          leading: Icon(
+                            HerdrClientService.parentOf(m) == null ? Icons.desktop_windows_outlined : Icons.dns_outlined,
+                          ),
+                          title: Text(client.nameOf(m)),
+                          trailing: m == _machine ? Icon(Icons.check, color: theme.colorScheme.primary) : null,
+                          onTap: () {
+                            setState(() {
+                              _machine = m;
+                              _pickingMachine = false;
+                              _path = null;
+                              _home = null;
+                              _dirs = const [];
+                              _filter.clear();
+                            });
+                            _load(null);
+                          },
+                        ),
+                    ],
+                  ),
+                )
+              else ...[
                 ListTile(
+                  dense: true,
                   leading: Icon(
-                      HerdrClientService.parentOf(m) == null ? Icons.desktop_windows_outlined : Icons.dns_outlined),
-                  title: Text(client.nameOf(m)),
-                  onTap: () => Navigator.pop(context, m),
+                    HerdrClientService.parentOf(_machine) == null ? Icons.desktop_windows_outlined : Icons.dns_outlined,
+                  ),
+                  title: Text(client.nameOf(_machine), maxLines: 1, overflow: TextOverflow.ellipsis),
+                  trailing: const Icon(Icons.unfold_more),
+                  onTap: () => setState(() => _pickingMachine = true),
                 ),
+                const Divider(height: 1),
+              ],
+            if (!_pickingMachine) ...[
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                child: Row(
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.arrow_upward, size: 20),
+                      tooltip: 'Parent folder',
+                      onPressed: _loading || parent == null ? null : () => _load(parent),
+                    ),
+                    Expanded(
+                      child: Text(
+                        _displayPath(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodyMedium?.copyWith(fontFamily: 'monospace'),
+                      ),
+                    ),
+                    IconButton(
+                      icon: Icon(_showHidden ? Icons.visibility : Icons.visibility_off_outlined, size: 20),
+                      tooltip: _showHidden ? 'Hide hidden folders' : 'Show hidden folders',
+                      onPressed: _loading
+                          ? null
+                          : () {
+                              setState(() => _showHidden = !_showHidden);
+                              _load(_path);
+                            },
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: TextField(
+                  controller: _filter,
+                  onChanged: (_) => setState(() {}),
+                  textInputAction: TextInputAction.go,
+                  onSubmitted: (_) {
+                    final submitted = _filter.text.trim();
+                    if (submitted.startsWith('/') || submitted.startsWith('~')) {
+                      _load(submitted);
+                    } else if (filteredDirs.length == 1) {
+                      _load(_childPath(filteredDirs.first));
+                    }
+                  },
+                  decoration: InputDecoration(
+                    isDense: true,
+                    prefixIcon: const Icon(Icons.search, size: 18),
+                    hintText: 'Filter or enter path',
+                    border: const OutlineInputBorder(),
+                    suffixIcon: _filter.text.isEmpty
+                        ? null
+                        : IconButton(
+                            icon: const Icon(Icons.clear, size: 18),
+                            onPressed: () {
+                              _filter.clear();
+                              setState(() {});
+                            },
+                          ),
+                  ),
+                ),
+              ),
+              Flexible(
+                child: _loading
+                    ? const Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Center(child: CircularProgressIndicator()),
+                      )
+                    : _error != null
+                        ? Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  _error!,
+                                  textAlign: TextAlign.center,
+                                  style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.error),
+                                ),
+                                const SizedBox(height: 12),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    TextButton(onPressed: () => _load(_path), child: const Text('Retry')),
+                                    if (_path != null && _path != _home)
+                                      TextButton(onPressed: () => _load(null), child: const Text('Go to ~')),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          )
+                        : ListView(
+                            shrinkWrap: true,
+                            children: [
+                              if (isPath && q != _displayPath())
+                                ListTile(
+                                  dense: true,
+                                  leading: const Icon(Icons.subdirectory_arrow_right),
+                                  title: Text('Open $q'),
+                                  onTap: () => _load(q),
+                                ),
+                              for (final d in filteredDirs)
+                                ListTile(
+                                  dense: true,
+                                  leading: const Icon(Icons.folder_outlined),
+                                  title: Text(d, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                  trailing: const Icon(Icons.chevron_right, size: 18),
+                                  onTap: () => _load(_childPath(d)),
+                                ),
+                              if (filteredDirs.isEmpty && !isPath)
+                                Padding(
+                                  padding: const EdgeInsets.all(24),
+                                  child: Center(
+                                    child: Text(
+                                      q.isEmpty ? 'No subfolders' : 'No matching folders',
+                                      style: theme.textTheme.bodyMedium
+                                          ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+              ),
+              const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                child: FilledButton.icon(
+                  onPressed: () => Navigator.pop(context, (machine: _machine, folder: _path)),
+                  icon: const Icon(Icons.add),
+                  label: Text('Create in ${_folderLabel()}'),
+                ),
+              ),
             ],
-          ),
-        );
-  if (target != null) await client.createWorkspace(on: target);
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _NewSheet extends StatefulWidget {

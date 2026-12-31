@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../../models/session.dart';
 import '../../services/herdr_client.dart';
 import 'machines.dart';
+import 'new_sheet.dart';
 
 /// The machines whose spaces are hidden in Spaces, and the main checkouts (`machine/workspace`) whose
 /// worktrees are; static so it outlives the page.
@@ -250,7 +251,7 @@ class WorkspaceList extends StatelessWidget {
                           child: ListTile(
                             leading: const Icon(Icons.add),
                             title: const Text('New space there'),
-                            onTap: () => at(m, client.createWorkspace),
+                            onTap: () => newSpace(context, client, on: m),
                           ),
                         );
                       }
