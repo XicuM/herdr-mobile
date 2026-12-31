@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:material_color_utilities/material_color_utilities.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1798,6 +1799,20 @@ class HerdrClientService extends ChangeNotifier {
         p.getStringList('hc_machines_off') ?? []);
     _hostKeys = _pairs(p.getStringList('ssh_host_keys') ?? []);
     _spaceColors = _pairs(p.getStringList('space_colors') ?? []);
+    _spaceOrder = {};
+    final rawOrder = p.getString('space_order');
+    if (rawOrder != null) {
+      try {
+        final decoded = jsonDecode(rawOrder);
+        if (decoded is Map) {
+          for (final e in decoded.entries) {
+            if (e.key is String && e.value is List) {
+              _spaceOrder[e.key as String] = [for (final id in e.value as List) '$id'];
+            }
+          }
+        }
+      } catch (_) {}
+    }
     final active = p.getString('hc_active');
     _machine = active != null && _machines.contains(active) ? active : _machines.firstOrNull ?? '';
     _machines.forEach(_restore);
@@ -2173,11 +2188,16 @@ class HerdrClientService extends ChangeNotifier {
   Future<void> _fetchLayout(String m) async {
     final (link, prefix) = _route(m);
     if (link == null) return;
+    final prevOrder = _layoutSpaceIds(_conns[m]?.layout);
     try {
       final res = await link.call('doc.get', {'name': 'herdr-app', if (prefix.isNotEmpty) 'on': prefix.substring(0, prefix.length - 1)});
       _conns.putIfAbsent(m, _Conn.new)
         ..layout = res['value'] as Map?
         ..error = null;
+      final nextOrder = _layoutSpaceIds(_conns[m]?.layout);
+      if (prevOrder != null && nextOrder != null && !listEquals(prevOrder, nextOrder)) {
+        if (_spaceOrder.remove(m) != null) _saveSpaceOrder();
+      }
     } on HcError catch (e) {
       _conns[m]?.error = e.kind == 'unavailable' || e.kind == 'machine_unknown' ? e.message : null;
     }
@@ -2294,12 +2314,24 @@ class HerdrClientService extends ChangeNotifier {
       }
     }
     final placed = <String>{};
-    for (final Map space in [
+    final allSpaces = <Map>[
       ...spaces,
       ...phoneSpaces,
       for (final MapEntry(:key, :value) in loose.entries)
         {'id': key, 'name': '', 'folder': folderOf(value.first)},
-    ]) {
+    ];
+    final order = _spaceOrder[m];
+    if (order != null && order.isNotEmpty) {
+      final rank = {for (final (i, id) in order.indexed) id: i};
+      final natural = {for (final (i, s) in allSpaces.indexed) '${s['id']}': i};
+      allSpaces.sort((a, b) {
+        final ai = rank['${a['id']}'] ?? order.length;
+        final bi = rank['${b['id']}'] ?? order.length;
+        if (ai != bi) return ai.compareTo(bi);
+        return (natural['${a['id']}'] ?? 0).compareTo(natural['${b['id']}'] ?? 0);
+      });
+    }
+    for (final Map space in allSpaces) {
       final from = panes.length;
       final tabFrom = tabs.length;
       final mine = loose[space['id']] ?? unplaced.where((a) => spaceOf(a) == space['id']);
@@ -3759,6 +3791,22 @@ fi
   void _saveSpaceColors() => SharedPreferences.getInstance()
       .then((p) => p.setStringList('space_colors', [for (final e in _spaceColors.entries) '${e.key}=${e.value}']));
 
+  /// Per-machine space order kept on the phone (pref `space_order`, JSON map) when the Herdr desktop app isn't
+  /// available to reorder spaces, or for phone-owned/loose spaces. Cleared when a desktop layout update changes
+  /// the space order or `space.move` succeeds.
+  Map<String, List<String>> _spaceOrder = {};
+
+  void _setSpaceOrder(String m, List<WorkspaceModel> list) {
+    _spaceOrder[m] = [for (final w in list) w.id];
+    _saveSpaceOrder();
+  }
+
+  void _saveSpaceOrder() =>
+      SharedPreferences.getInstance().then((p) => p.setString('space_order', jsonEncode(_spaceOrder)));
+
+  static List<String>? _layoutSpaceIds(Map? layout) =>
+      layout == null ? null : [for (final Map s in (layout['spaces'] as List?) ?? const []) '${s['id']}'];
+
   /// The installed agents a new tab on [m] can start, in the Herdr app's order: `{key, name, run}`.
   List<Map> agentsOn(String m) {
     final root = parentOf(m);
@@ -4542,18 +4590,38 @@ tr '\0' '\n' | head -n 50 | tr '\n' '\0' | xargs -0 -r -n1 sh -c 'git diff --no-
   }
 
   /// Moves [ids] (a workspace) before [beforeId], or to the end when null. Reorders the local snapshot
-  /// first so the list doesn't jump back while the request runs.
-  Future<void> moveWorkspaces(List<String> ids, String? beforeId) async {
-    final list = snapshot?.workspaces;
+  /// first so the list doesn't jump back while the request runs. Without the Herdr app (or for phone-owned/loose
+  /// spaces), saves the new order on the phone ([_spaceOrder]).
+  Future<void> moveWorkspaces(List<String> ids, String? beforeId, {String? on}) async {
+    final m = on ?? machine;
+    final list = snapshotOf(m)?.workspaces;
     if (list == null) return;
     final moved = list.where((w) => ids.contains(w.id)).toList();
     list.removeWhere((w) => ids.contains(w.id));
     final at = list.indexWhere((w) => w.id == beforeId);
     list.insertAll(at < 0 ? list.length : at, moved);
     notifyListeners();
-    for (final w in moved.where((w) => !_isOwnSpace(machine, w.id))) {
-      await _app('move workspace', 'space.move', {'id': w.id, 'index': list.indexOf(w) + 1});
+    final appMoved = moved.where((w) => !_isOwnSpace(m, w.id)).toList();
+    if (appMoved.isEmpty) {
+      _setSpaceOrder(m, list);
+      return;
     }
+    var fellBack = false;
+    for (final w in appMoved) {
+      final res = await _app(
+        'move workspace',
+        'space.move',
+        {'id': w.id, 'index': list.indexOf(w) + 1},
+        on: m,
+        without: () async {
+          fellBack = true;
+          _setSpaceOrder(m, list);
+          return true;
+        },
+      );
+      if (res == null || fellBack) return;
+    }
+    if (_spaceOrder.remove(m) != null) _saveSpaceOrder();
   }
 
   /// Opens [url] in the system's browser.

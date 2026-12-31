@@ -334,4 +334,164 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 200));
     });
   });
+
+  group('Reordering workspaces without the Herdr desktop app', () {
+    Map<String, dynamic> layoutOf(List<String> ids) => {
+          'spaces': [
+            for (final id in ids)
+              {
+                'id': id,
+                'name': id,
+                'tabs': [
+                  {
+                    'id': 'tb:$id',
+                    'name': '',
+                    'root': {'content': {'terminal': 't_$id'}},
+                  },
+                ],
+              },
+          ],
+        };
+
+    List<Map<String, dynamic>> termsOf(List<String> ids) => [
+          for (final id in ids)
+            {'address': 't_$id', 'state': 'live', 'cwd': '/p/$id', 'labels': const {}, 'status': null},
+        ];
+
+    List<String> idsOf(HerdrClientService client) =>
+        [for (final w in client.snapshotOf(m)?.workspaces ?? const <WorkspaceModel>[]) w.id];
+
+    test('falls back to saved phone order on spawn_failed and survives rebuild and restart', () async {
+      SharedPreferences.setMockInitialValues({});
+      final errors = <String>[];
+      FakeCore makeCore() => FakeCore((method, p) {
+            if (method == 'doc.get') return {'version': 1, 'value': layoutOf(['sp1', 'sp2', 'sp3'])};
+            if (method == 'machine.exec' && (p['argv'] as List).first == 'herdr-app') {
+              throw HcError('spawn_failed', 'no such file');
+            }
+            return null;
+          });
+
+      final client = HerdrClientService()
+        ..setMachines([m], [])
+        ..onError = errors.add;
+      await client.connectForTesting(m, makeCore());
+      client.resetForTesting(m, termsOf(['sp1', 'sp2', 'sp3']), layoutOf(['sp1', 'sp2', 'sp3']));
+      expect(idsOf(client), ['sp1', 'sp2', 'sp3']);
+
+      await client.moveWorkspaces(['sp3'], 'sp1', on: m);
+      expect(errors, isEmpty);
+      expect(idsOf(client), ['sp3', 'sp1', 'sp2']);
+
+      // A subsequent rebuild from a terminal event keeps the phone order.
+      client.handleNotificationForTesting(m, {
+        'method': 'event',
+        'params': {'type': 'title', 'terminal': 't_sp1', 'data': {'title': 'renamed'}},
+      });
+      expect(idsOf(client), ['sp3', 'sp1', 'sp2']);
+
+      // Persists across a fresh HerdrClientService loading SharedPreferences.
+      await Future<void>.delayed(Duration.zero);
+      final restarted = HerdrClientService()..load(await SharedPreferences.getInstance());
+      restarted.setMachines([m], []);
+      await restarted.connectForTesting(m, makeCore());
+      restarted.resetForTesting(m, termsOf(['sp1', 'sp2', 'sp3']), layoutOf(['sp1', 'sp2', 'sp3']));
+      expect(idsOf(restarted), ['sp3', 'sp1', 'sp2']);
+    });
+
+    test('falls back when herdr-app exits with no Herdr window', () async {
+      SharedPreferences.setMockInitialValues({});
+      final errors = <String>[];
+      final core = FakeCore((method, p) {
+        if (method == 'doc.get') return {'version': 1, 'value': layoutOf(['sp1', 'sp2'])};
+        if (method == 'machine.exec' && (p['argv'] as List).first == 'herdr-app') {
+          return {'code': 2, 'stdout': '', 'stderr': base64.encode(utf8.encode('no Herdr window'))};
+        }
+        return null;
+      });
+      final client = HerdrClientService()
+        ..setMachines([m], [])
+        ..onError = errors.add;
+      await client.connectForTesting(m, core);
+      client.resetForTesting(m, termsOf(['sp1', 'sp2']), layoutOf(['sp1', 'sp2']));
+
+      await client.moveWorkspaces(['sp2'], 'sp1', on: m);
+      expect(errors, isEmpty);
+      expect(idsOf(client), ['sp2', 'sp1']);
+    });
+
+    test('reordering phone-owned/loose spaces persists across rebuild', () async {
+      SharedPreferences.setMockInitialValues({});
+      final errors = <String>[];
+      final core = FakeCore((method, p) => method == 'doc.get' ? {'version': 0, 'value': null} : null);
+      final client = HerdrClientService()
+        ..setMachines([m], [])
+        ..onError = errors.add;
+      await client.connectForTesting(m, core);
+      client.resetForTesting(m, [
+        {'address': 't1', 'state': 'live', 'cwd': '/a', 'labels': {'herdr.space': 'space:1'}, 'status': null},
+        {'address': 't2', 'state': 'live', 'cwd': '/b', 'labels': {'herdr.space': 'space:2'}, 'status': null},
+      ]);
+      expect(idsOf(client), ['space:1', 'space:2']);
+
+      await client.moveWorkspaces(['space:2'], 'space:1', on: m);
+      expect(errors, isEmpty);
+      expect(idsOf(client), ['space:2', 'space:1']);
+
+      client.handleNotificationForTesting(m, {
+        'method': 'event',
+        'params': {'type': 'title', 'terminal': 't1', 'data': {'title': 'hi'}},
+      });
+      expect(idsOf(client), ['space:2', 'space:1']);
+    });
+
+    test('successful space.move clears saved phone order', () async {
+      SharedPreferences.setMockInitialValues({
+        'space_order': jsonEncode({m: ['sp3', 'sp1', 'sp2']}),
+      });
+      final calls = <Map>[];
+      final core = FakeCore((method, p) {
+        if (method == 'doc.get') return {'version': 1, 'value': layoutOf(['sp1', 'sp2', 'sp3'])};
+        if (method == 'machine.exec' && (p['argv'] as List).first == 'herdr-app') {
+          calls.add(p);
+          return {'code': 0, 'stdout': '', 'stderr': ''};
+        }
+        return null;
+      });
+      final client = HerdrClientService()..load(await SharedPreferences.getInstance());
+      client.setMachines([m], []);
+      await client.connectForTesting(m, core);
+      client.resetForTesting(m, termsOf(['sp1', 'sp2', 'sp3']), layoutOf(['sp1', 'sp2', 'sp3']));
+      expect(idsOf(client), ['sp3', 'sp1', 'sp2']);
+
+      await client.moveWorkspaces(['sp2'], 'sp3', on: m);
+      expect(calls, hasLength(1));
+      final prefs = await SharedPreferences.getInstance();
+      expect(jsonDecode(prefs.getString('space_order') ?? '{}'), isEmpty);
+    });
+
+    test('live doc event changing desktop order clears saved phone order', () async {
+      SharedPreferences.setMockInitialValues({
+        'space_order': jsonEncode({m: ['sp3', 'sp1', 'sp2']}),
+      });
+      var currentLayout = layoutOf(['sp1', 'sp2', 'sp3']);
+      final core = FakeCore((method, p) => method == 'doc.get' ? {'version': 2, 'value': currentLayout} : null);
+      final client = HerdrClientService()..load(await SharedPreferences.getInstance());
+      client.setMachines([m], []);
+      await client.connectForTesting(m, core);
+      client.resetForTesting(m, termsOf(['sp1', 'sp2', 'sp3']), currentLayout);
+      expect(idsOf(client), ['sp3', 'sp1', 'sp2']);
+
+      // Desktop reorders spaces and emits a doc event.
+      currentLayout = layoutOf(['sp2', 'sp3', 'sp1']);
+      client.handleNotificationForTesting(m, {
+        'method': 'event',
+        'params': {'type': 'doc', 'data': {'name': 'herdr-app'}},
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(idsOf(client), ['sp2', 'sp3', 'sp1']);
+      final prefs = await SharedPreferences.getInstance();
+      expect(jsonDecode(prefs.getString('space_order') ?? '{}'), isEmpty);
+    });
+  });
 }
