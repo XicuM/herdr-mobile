@@ -10,6 +10,9 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  intl: any
   xterm:
     path: third_party/xterm # 4.0.0 with its keyboard input fixed (see that copy's custom_text_edit.dart)
   shared_preferences: ^2.2.3
@@ -27,6 +30,7 @@ dev_dependencies:
   flutter_lints: ^3.0.0
 
 flutter:
+  generate: true
   uses-material-design: true
   assets:
     - assets/logos/

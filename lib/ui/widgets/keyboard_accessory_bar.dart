@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:xterm/xterm.dart';
+import '../../l10n/l10n.dart';
 
 /// The keys a phone keyboard can't type, all in sight and always in the same place: two rows of six, the arrows
 /// an inverted T under the right thumb beside Enter; one row where it's wide (a phone on its side, a tablet).
@@ -127,7 +128,7 @@ class _KeyboardAccessoryBarState extends State<KeyboardAccessoryBar> {
             const Text('Ctrl'),
             if (widget.ctrlLocked) ...[
               const SizedBox(width: 2),
-              const Icon(Icons.lock, size: 14, semanticLabel: 'locked'),
+              Icon(Icons.lock, size: 14, semanticLabel: context.l10n.commonLocked),
             ],
           ],
         ),
@@ -148,15 +149,16 @@ class _KeyboardAccessoryBarState extends State<KeyboardAccessoryBar> {
     final shiftTab = _text('Shift\nTab', () => w.onKey(TerminalKey.tab, shift: true));
     final interrupt = _text('^C', () => w.onText('\x03'), foreground: scheme.error);
     final enter = _key(
-      const Icon(Icons.keyboard_return, semanticLabel: 'Enter'),
+      Icon(Icons.keyboard_return, semanticLabel: context.l10n.commonEnter),
       () => _press(() => w.onKey(TerminalKey.enter)),
       background: scheme.primary,
       foreground: scheme.onPrimary,
     );
-    final left = _arrow(Icons.arrow_back, 'Left', TerminalKey.arrowLeft);
-    final down = _arrow(Icons.arrow_downward, 'Down', TerminalKey.arrowDown);
-    final up = _arrow(Icons.arrow_upward, 'Up', TerminalKey.arrowUp);
-    final right = _arrow(Icons.arrow_forward, 'Right', TerminalKey.arrowRight);
+    final l10n = context.l10n;
+    final left = _arrow(Icons.arrow_back, l10n.commonLeft, TerminalKey.arrowLeft);
+    final down = _arrow(Icons.arrow_downward, l10n.commonDown, TerminalKey.arrowDown);
+    final up = _arrow(Icons.arrow_upward, l10n.commonUp, TerminalKey.arrowUp);
+    final right = _arrow(Icons.arrow_forward, l10n.commonRight, TerminalKey.arrowRight);
 
     return LayoutBuilder(builder: (context, constraints) {
       final rows = constraints.maxWidth >= 12 * (_height + _gap)

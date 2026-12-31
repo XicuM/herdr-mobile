@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../changelog.dart';
+import '../../l10n/l10n.dart';
 import '../../models/agent_status.dart';
 import '../../models/session.dart';
 import '../../services/herdr_client.dart';
@@ -43,10 +44,6 @@ class AgentsHomeScreen extends StatefulWidget {
   State<AgentsHomeScreen> createState() => _AgentsHomeScreenState();
 }
 
-sealed class _Detail {}
-
-class _SettingsDetail extends _Detail {}
-
 enum _HomeTab { agents, spaces, machines }
 
 class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
@@ -65,9 +62,6 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
   String? _query;
   final _search = TextEditingController();
   final _searchFocus = FocusNode();
-
-  /// The detail view shown on the right side in landscape wide mode instead of the terminal.
-  _Detail? _detail;
 
   /// The terminal's own screen, while it's pushed over the agents (on a narrow screen).
   Route<dynamic>? _terminalRoute;
@@ -133,7 +127,6 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     if (!mounted || ModalRoute.of(context)?.isCurrent != true) return false;
     // On wide screens, the terminal is embedded beside the agents and handles pane/tab shortcuts.
     final wideTerminalActive = _isWide(context) &&
-        _detail == null &&
         client.selectedPaneId != null &&
         !client.isDisconnected &&
         (client.snapshot == null || client.selectedPane != null);
@@ -187,7 +180,6 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     if (key == LogicalKeyboardKey.keyH) {
       if (event is! KeyUpEvent) {
         if (_query != null) _closeSearch();
-        if (_detail != null) setState(() => _detail = null);
       }
       return true;
     }
@@ -265,30 +257,21 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     if (!mounted) return;
     final addMachine = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(firstRun ? 'Welcome to Herdr Mobile' : "What's new"),
-        content: SingleChildScrollView(
-          child: firstRun
-              ? const Text(
-                  'Herdr Mobile is a remote control for Herdr, the app for terminals and AI coding agents.\n\n'
-                  '1. Install Herdr (or herdr-core) on each computer, and turn SSH on there.\n'
-                  '2. Make sure this phone reaches it, e.g. on the same Tailscale network.\n'
-                  '3. Add each computer by its SSH target (me@laptop), then copy the login command shown there '
-                  'and run it once on that computer (Tailscale SSH needs none).\n\n'
-                  'Every agent on every machine is listed here, the ones that need you first. Tap one for its '
-                  'terminal, long-press for its menu, and tap its icon to pick several. Swipe sideways to switch '
-                  'between Agents, Spaces and Machines. In a terminal, its tabs sit under the top bar; type in the '
-                  'box at the bottom, with autocorrect and voice, and pinch to change the font size.',
-                )
-              : ChangelogView(entries),
-        ),
-        actions: [
-          if (firstRun)
-            TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Add a machine'))
-          else
-            TextButton(onPressed: () => Navigator.pop(context), child: const Text('OK')),
-        ],
-      ),
+      builder: (context) {
+        final l10n = context.l10n;
+        return AlertDialog(
+          title: Text(firstRun ? l10n.homeWelcomeTitle : l10n.settingsWhatsNew),
+          content: SingleChildScrollView(
+            child: firstRun ? Text(l10n.homeWelcomeBody) : ChangelogView(entries),
+          ),
+          actions: [
+            if (firstRun)
+              TextButton(onPressed: () => Navigator.pop(context, true), child: Text(l10n.homeAddAMachine))
+            else
+              TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.commonOk)),
+          ],
+        );
+      },
     );
     if (addMachine == true && mounted) showMachinePage(context, client);
   }
@@ -303,26 +286,27 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     final pinned = client.isPinned(id, machine);
     final muted = client.isMuted(id, machine);
     final read = client.isRead(id, machine);
+    final l10n = context.l10n;
     final picked = await showMenu<Object>(
       context: context,
       position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
       items: [
-        const PopupMenuItem(
-            value: 'open', child: ListTile(leading: Icon(Icons.terminal), title: Text('Open terminal'))),
-        const PopupMenuItem(
-            value: 'rename', child: ListTile(leading: Icon(Icons.edit_outlined), title: Text('Rename'))),
+        PopupMenuItem(
+            value: 'open', child: ListTile(leading: const Icon(Icons.terminal), title: Text(l10n.homeOpenTerminal))),
+        PopupMenuItem(
+            value: 'rename', child: ListTile(leading: const Icon(Icons.edit_outlined), title: Text(l10n.commonRename))),
         PopupMenuItem(
           value: 'pin',
           child: ListTile(
             leading: Icon(pinned ? Icons.push_pin : Icons.push_pin_outlined),
-            title: Text(pinned ? 'Unpin' : 'Pin'),
+            title: Text(pinned ? l10n.homeUnpin : l10n.homePin),
           ),
         ),
         PopupMenuItem(
           value: 'mute',
           child: ListTile(
             leading: Icon(muted ? Icons.notifications_outlined : Icons.notifications_off_outlined),
-            title: Text(muted ? 'Unmute' : 'Mute'),
+            title: Text(muted ? l10n.homeUnmute : l10n.homeMute),
           ),
         ),
         if (read != null)
@@ -330,19 +314,19 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
             value: 'read',
             child: ListTile(
               leading: Icon(read ? Icons.mark_chat_unread_outlined : Icons.mark_chat_read_outlined),
-              title: Text(read ? 'Mark unread' : 'Mark read'),
+              title: Text(read ? l10n.homeMarkUnread : l10n.homeMarkRead),
             ),
           ),
         PopupMenuItem(
             value: 'select',
             child: ListTile(
                 leading: Icon(_selected.contains(key) ? Icons.check_box_outline_blank : Icons.check_box_outlined),
-                title: Text(_selected.contains(key) ? 'Deselect' : 'Select'))),
+                title: Text(_selected.contains(key) ? l10n.homeDeselect : l10n.homeSelect))),
         PopupMenuItem(
           value: 'close',
           child: ListTile(
             leading: Icon(Icons.close, color: Theme.of(context).colorScheme.error),
-            title: Text('Close', style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            title: Text(l10n.commonClose, style: TextStyle(color: Theme.of(context).colorScheme.error)),
           ),
         ),
       ],
@@ -402,7 +386,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
   void _close(List<(String, String)> agents) {
     if (agents.isEmpty) return;
     setState(_selected.clear);
-    closeWithUndo(context, client, agents.length == 1 ? 'Agent closed' : 'Agents closed',
+    closeWithUndo(context, client, agents.length == 1 ? context.l10n.homeAgentClosed : context.l10n.homeAgentsClosed,
         [for (final (m, id) in agents) '$m/$id'], () async {
       for (final (m, id) in agents) {
         await client.closePane(id, m);
@@ -435,19 +419,12 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
   }
 
   void _openSettings(BuildContext context) {
-    if (_isWide(context)) {
-      setState(() => _detail = _SettingsDetail());
-      return;
-    }
     Navigator.push(context, MaterialPageRoute(builder: (_) => SettingsScreen(client: client)));
   }
 
   /// Pushes the selected pane's terminal; on a wide screen it's already beside the agents.
   Future<void> _openTerminal(BuildContext context) async {
-    if (_isWide(context)) {
-      setState(() => _detail = null);
-      return;
-    }
+    if (_isWide(context)) return;
     final existingRoute = _terminalRoute;
     if (existingRoute != null && existingRoute.isActive) {
       if (!existingRoute.isCurrent) {
@@ -486,16 +463,8 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
       if (wide && route != null && route.isActive) {
         Navigator.popUntil(context, (r) => r == route);
         Navigator.pop(context);
-      } else if (!wide) {
-        if (_detail != null) {
-          final d = _detail;
-          _detail = null;
-          if (d is _SettingsDetail) {
-            Navigator.push(context, MaterialPageRoute(builder: (_) => SettingsScreen(client: client)));
-          }
-        } else if (showing && ModalRoute.of(context)?.isCurrent == true) {
-          _openTerminal(context);
-        }
+      } else if (!wide && showing && ModalRoute.of(context)?.isCurrent == true) {
+        _openTerminal(context);
       }
     });
   }
@@ -604,7 +573,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                 // same as the agents' background, instead of M3's scrolled-under surfaceContainer.
                 notificationPredicate: (_) => false,
                 leading: IconButton(
-                  tooltip: 'Clear selection',
+                  tooltip: context.l10n.commonClearSelection,
                   icon: const Icon(Icons.arrow_back),
                   onPressed: () => setState(_selected.clear),
                 ),
@@ -613,7 +582,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                 actions: [
                   if (_selected.length == 1)
                     IconButton(
-                      tooltip: 'Rename',
+                      tooltip: context.l10n.commonRename,
                       icon: const Icon(Icons.edit_outlined),
                       onPressed: () {
                         final (m, id) = _selected.first;
@@ -622,29 +591,29 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                       },
                     ),
                   IconButton(
-                    tooltip: allPinned ? 'Unpin' : 'Pin',
+                    tooltip: allPinned ? context.l10n.homeUnpin : context.l10n.homePin,
                     icon: Icon(allPinned ? Icons.push_pin : Icons.push_pin_outlined),
                     onPressed: _pinSelected,
                   ),
                   IconButton(
-                    tooltip: allMuted ? 'Unmute' : 'Mute',
+                    tooltip: allMuted ? context.l10n.homeUnmute : context.l10n.homeMute,
                     icon: Icon(allMuted ? Icons.notifications_outlined : Icons.notifications_off_outlined),
                     onPressed: _muteSelected,
                   ),
                   IconButton(
-                    tooltip: 'Close',
+                    tooltip: context.l10n.commonClose,
                     icon: const Icon(Icons.close),
                     onPressed: () => _close(_selected.toList()),
                   ),
                   PopupMenuButton<VoidCallback>(
-                    tooltip: 'More',
+                    tooltip: context.l10n.commonMore,
                     onSelected: (run) => run(),
                     itemBuilder: (_) => [
-                      if (anyUnread) PopupMenuItem(value: () => _readSelected(true), child: const Text('Mark read')),
-                      if (anyRead) PopupMenuItem(value: () => _readSelected(false), child: const Text('Mark unread')),
+                      if (anyUnread) PopupMenuItem(value: () => _readSelected(true), child: Text(context.l10n.homeMarkRead)),
+                      if (anyRead) PopupMenuItem(value: () => _readSelected(false), child: Text(context.l10n.homeMarkUnread)),
                       PopupMenuItem(
                         value: () => setState(() => _selected.addAll([for (final r in shown) (r.$1, r.$3.paneId)])),
-                        child: const Text('Select all'),
+                        child: Text(context.l10n.commonSelectAll),
                       ),
                     ],
                   ),
@@ -660,13 +629,13 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                       controller: _search,
                       focusNode: _searchFocus,
                       autofocus: true,
-                      decoration: const InputDecoration(hintText: 'Search', border: InputBorder.none),
+                      decoration: InputDecoration(hintText: context.l10n.commonSearch, border: InputBorder.none),
                       onChanged: (q) => setState(() => _query = q),
                     ),
                     actions: [
                       if (_query?.isNotEmpty ?? false)
                         IconButton(
-                          tooltip: 'Clear',
+                          tooltip: context.l10n.commonClear,
                           icon: const Icon(Icons.close),
                           onPressed: () => setState(() {
                             _search.clear();
@@ -679,27 +648,30 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                     // The same, so the bar keeps the agents' background however far the list is scrolled.
                     notificationPredicate: (_) => false,
                     automaticallyImplyLeading: false,
-                    title: Text(connected.isEmpty && on.isNotEmpty
-                        ? 'Connecting…'
-                        : switch (_tab) {
-                            _HomeTab.agents => 'Agents',
-                            _HomeTab.spaces => 'Spaces',
-                            _HomeTab.machines => 'Machines',
-                          }),
+                    title: Text(
+                      connected.isEmpty && on.isNotEmpty
+                          ? context.l10n.commonConnecting
+                          : switch (_tab) {
+                              _HomeTab.agents => context.l10n.homeAgents,
+                              _HomeTab.spaces => context.l10n.homeSpaces,
+                              _HomeTab.machines => context.l10n.homeMachines,
+                            },
+                      style: const TextStyle(fontWeight: FontWeight.w900),
+                    ),
                     actions: [
                       if (_tab == _HomeTab.agents)
                         IconButton(
-                          tooltip: client.groupBySpace ? 'Sort by priority' : 'Group by space',
+                          tooltip: client.groupBySpace ? context.l10n.homeSortByPriority : context.l10n.homeGroupBySpace,
                           icon: Icon(client.groupBySpace ? Icons.sort : Icons.workspaces_outlined),
                           onPressed: () => client.setGroupBySpace(!client.groupBySpace),
                         ),
                       IconButton(
-                        tooltip: 'Search',
+                        tooltip: context.l10n.commonSearch,
                         icon: const Icon(Icons.search),
                         onPressed: () => setState(() => _query = ''),
                       ),
                       IconButton(
-                        tooltip: 'Settings',
+                        tooltip: context.l10n.commonSettings,
                         icon: const Icon(Icons.settings_outlined),
                         onPressed: () => _openSettings(context),
                       ),
@@ -709,18 +681,18 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
         final noMachines = _empty(
           context,
           Icons.desktop_windows_outlined,
-          'No machines',
-          'Add a computer running Herdr, by its SSH target, to see its agents.',
+          context.l10n.homeNoMachinesTitle,
+          context.l10n.homeNoMachinesBody,
           FilledButton.icon(
             onPressed: () => showMachinePage(context, client),
             icon: const Icon(Icons.add),
-            label: const Text('Add a machine'),
+            label: Text(context.l10n.homeAddAMachine),
           ),
         );
         Widget toMachines() =>
-            FilledButton.tonal(onPressed: () => _selectTab(_HomeTab.machines), child: const Text('Machines'));
+            FilledButton.tonal(onPressed: () => _selectTab(_HomeTab.machines), child: Text(context.l10n.homeMachines));
         Widget allOff() =>
-            _empty(context, Icons.link_off, 'All machines are off', 'Switch one on to see its agents.', toMachines());
+            _empty(context, Icons.link_off, context.l10n.homeAllMachinesOffTitle, context.l10n.homeAllMachinesOffBody, toMachines());
         // While none is connected: why, or that they're on their way.
         Widget unreached() =>
             switch ([for (final m in on) if (client.errorOf(m) case final e?) '${client.nameOf(m)}: $e']) {
@@ -728,12 +700,12 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
               final errors => _empty(
                   context,
                   Icons.cloud_off,
-                  "Can't reach your machines",
+                  context.l10n.homeCantReachMachines,
                   errors.join('\n'),
                   Wrap(spacing: 8, children: [
                     FilledButton(
                       onPressed: () => on.where((m) => !client.isConnected(m)).forEach(client.redial),
-                      child: const Text('Retry'),
+                      child: Text(context.l10n.commonRetry),
                     ),
                     toMachines(),
                   ])),
@@ -750,8 +722,8 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                         ? _empty(
                             context,
                             Icons.smart_toy_outlined,
-                            'No agents',
-                            connected.isEmpty ? 'Agents started in herdr show up here.' : 'Start one with New.',
+                            context.l10n.homeNoAgentsTitle,
+                            connected.isEmpty ? context.l10n.homeNoAgentsBodyOffline : context.l10n.homeNoAgentsBodyOnline,
                             null)
                         : client.groupBySpace
                             ? _agentsBySpaceList(context, tree, visible, on, showMachine, selecting)
@@ -784,7 +756,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                 data: spaceTiles(Theme.of(context)),
                 child: WorkspaceList(
                   client: client,
-                  showCurrent: wide && _detail == null && showing,
+                  showCurrent: wide && showing,
                   open: () => _openTerminal(context),
                 ),
               );
@@ -823,17 +795,17 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                       isLabelVisible: blockedCount > 0,
                       child: const Icon(Icons.smart_toy),
                     ),
-                    label: 'Agents',
+                    label: context.l10n.homeAgents,
                   ),
-                  const NavigationDestination(
-                    icon: Icon(Icons.workspaces_outlined),
-                    selectedIcon: Icon(Icons.workspaces),
-                    label: 'Spaces',
+                  NavigationDestination(
+                    icon: const Icon(Icons.workspaces_outlined),
+                    selectedIcon: const Icon(Icons.workspaces),
+                    label: context.l10n.homeSpaces,
                   ),
-                  const NavigationDestination(
-                    icon: Icon(Icons.desktop_windows_outlined),
-                    selectedIcon: Icon(Icons.desktop_windows),
-                    label: 'Machines',
+                  NavigationDestination(
+                    icon: const Icon(Icons.desktop_windows_outlined),
+                    selectedIcon: const Icon(Icons.desktop_windows),
+                    label: context.l10n.homeMachines,
                   ),
                 ],
               )
@@ -848,20 +820,19 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
         final fab = !showNav || (_tab != _HomeTab.machines && connected.isEmpty)
             ? null
             : switch (_tab) {
-                _HomeTab.agents => button('New', _new),
-                _HomeTab.spaces => button('New space', () => newSpace(context, client)),
+                _HomeTab.agents => button(context.l10n.homeNew, _new),
+                _HomeTab.spaces => button(context.l10n.homeNewSpace, () => newSpace(context, client)),
                 _HomeTab.machines =>
-                  machines.isEmpty ? null : button('Add machine', () => showMachinePage(context, client)),
+                  machines.isEmpty ? null : button(context.l10n.homeAddMachine, () => showMachinePage(context, client)),
               };
 
         final Widget scaffold = PopScope(
-          // Back leaves the selection first, then the search, then the detail view, then goes to Agents.
-          canPop: !selecting && !searching && _detail == null && _tab == _HomeTab.agents,
+          // Back leaves the selection first, then the search, then goes to Agents.
+          canPop: !selecting && !searching && _tab == _HomeTab.agents,
           onPopInvokedWithResult: (didPop, _) {
             if (didPop) return;
             if (selecting) return setState(_selected.clear);
             if (searching) return _closeSearch();
-            if (_detail != null) return setState(() => _detail = null);
             if (_tab != _HomeTab.agents) return _selectTab(_HomeTab.agents);
           },
           child: Scaffold(
@@ -886,25 +857,19 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                         ),
                         const VerticalDivider(width: 1),
                         Expanded(
-                          child: switch (_detail) {
-                            _SettingsDetail() => SettingsScreen(
-                                client: client,
-                                onClose: () => setState(() => _detail = null),
-                              ),
-                            null => showing
-                                ? TerminalScreen(
-                                    client: client,
-                                    embedded: true,
-                                    onOpenSpaces: () => _selectTab(_HomeTab.spaces),
-                                    onOpenMachines: () => _selectTab(_HomeTab.machines),
-                                    onOpenSearch: () {
-                                      _searchFocus.requestFocus();
-                                      setState(() => _query = _query ?? '');
-                                    },
-                                  )
-                                : _empty(
-                                        context, Icons.terminal, 'No agent open', 'Pick one to see its terminal.', null),
-                          },
+                          child: showing
+                              ? TerminalScreen(
+                                  client: client,
+                                  embedded: true,
+                                  onOpenSpaces: () => _selectTab(_HomeTab.spaces),
+                                  onOpenMachines: () => _selectTab(_HomeTab.machines),
+                                  onOpenSearch: () {
+                                    _searchFocus.requestFocus();
+                                    setState(() => _query = _query ?? '');
+                                  },
+                                )
+                              : _empty(
+                                  context, Icons.terminal, 'No agent open', 'Pick one to see its terminal.', null),
                         ),
                       ],
                     )
@@ -1273,7 +1238,9 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                       child: Text.rich(
                         TextSpan(children: [
                           TextSpan(
-                            text: status.label.isEmpty ? 'Idle' : status.label,
+                            text: status.localizedLabel(context.l10n).isEmpty
+                                ? context.l10n.commonIdle
+                                : status.localizedLabel(context.l10n),
                             style: TextStyle(
                               color: status == AgentStatus.idle || status == AgentStatus.unknown
                                   ? scheme.onSurfaceVariant
@@ -1311,7 +1278,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                   ],
                   if (hasDraft) ...[
                     const SizedBox(width: 4),
-                    Text('Draft',
+                    Text(context.l10n.commonDraft,
                         style: theme.textTheme.labelMedium
                             ?.copyWith(color: AgentStatus.readable(context, AgentStatus.draftColor), fontWeight: FontWeight.w600)),
                   ],
@@ -1331,7 +1298,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
   /// How an agent on [machine] is. Out of reach, that isn't known: its row, with what the phone had, is dimmed.
   Widget _mark(BuildContext context, String machine, String? status) => client.isConnected(machine)
       ? StatusGlyph(status)
-      : Icon(Icons.cloud_off, size: 16, color: Theme.of(context).colorScheme.outline, semanticLabel: 'Offline');
+      : Icon(Icons.cloud_off, size: 16, color: Theme.of(context).colorScheme.outline, semanticLabel: context.l10n.commonOffline);
 
   /// The row between an agent and its [helpers], at their [depth]: how many, and a tap folds them away or
   /// back. Folded, it carries the most urgent one's status mark, so a helper that needs you still shows.
@@ -1353,7 +1320,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
             ),
             const SizedBox(width: 16),
             Expanded(
-              child: Text('${helpers.length} ${helpers.length == 1 ? 'helper' : 'helpers'}',
+              child: Text(context.l10n.homeHelpersCount(helpers.length),
                   style: Theme.of(context).textTheme.labelLarge?.copyWith(color: scheme.onSurfaceVariant)),
             ),
             if (folded) _mark(context, helpers.first.row.$1, urgent),
@@ -1376,19 +1343,17 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Get files from your agents', style: Theme.of(context).textTheme.titleSmall),
+              Text(context.l10n.homeFileSkillTitle, style: Theme.of(context).textTheme.titleSmall),
               const SizedBox(height: 4),
               Padding(
                 padding: const EdgeInsets.only(right: 8),
-                child: Text(
-                    'Ask an agent on ${client.nameOf(m)} to send you a file and it shows up here. This adds a '
-                    'small skill to the agents there; its page under Machines turns it off.'),
+                child: Text(context.l10n.homeFileSkillBody(client.nameOf(m))),
               ),
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
-                  TextButton(onPressed: () => client.dismissFileSkillOffer(m), child: const Text('Not now')),
-                  TextButton(onPressed: () => client.setFileSkill(m, true), child: const Text('Turn on')),
+                  TextButton(onPressed: () => client.dismissFileSkillOffer(m), child: Text(context.l10n.commonNotNow)),
+                  TextButton(onPressed: () => client.setFileSkill(m, true), child: Text(context.l10n.commonTurnOn)),
                 ],
               ),
             ],
@@ -1403,7 +1368,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
       child: Text.rich(
         TextSpan(children: [
-          TextSpan(text: status?.label.replaceAll('…', '') ?? 'Pinned'),
+          TextSpan(text: status?.localizedLabel(context.l10n).replaceAll('…', '') ?? context.l10n.commonPinned),
           TextSpan(text: '  $count', style: TextStyle(color: theme.colorScheme.outline)),
         ]),
         style: theme.textTheme.titleSmall?.copyWith(color: status?.on(context) ?? theme.colorScheme.onSurfaceVariant),

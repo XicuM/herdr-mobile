@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:material_color_utilities/material_color_utilities.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'l10n/l10n.dart';
 import 'services/herdr_client.dart';
 import 'services/saved_chats.dart';
 import 'ui/screens/agents_home_screen.dart';
@@ -79,6 +80,9 @@ class HerdrMobileApp extends StatelessWidget {
         if (_themes?.$1 != key) _themes = (key, theme(Brightness.light), theme(Brightness.dark));
         return MaterialApp(
           title: 'Herdr Mobile',
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: client.locale,
           scaffoldMessengerKey: _messenger,
           debugShowCheckedModeBanner: false,
           theme: _themes!.$2,

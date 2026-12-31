@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import '../../l10n/l10n.dart';
 import '../../models/delivery.dart';
 import '../../models/transcript.dart';
 import '../../services/attached_image.dart';
@@ -69,7 +70,7 @@ class FileActions extends StatelessWidget {
                     ),
                   ),
                   IconButton(
-                    tooltip: 'Stop download',
+                    tooltip: context.l10n.commonStopDownload,
                     icon: const Icon(Icons.stop_rounded, size: 18),
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints.tightFor(width: 44, height: 44),
@@ -81,7 +82,7 @@ class FileActions extends StatelessWidget {
           }
           if (d.gone.value) {
             final scheme = Theme.of(context).colorScheme;
-            return Text('No longer there',
+            return Text(context.l10n.fileNoLongerThere,
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant));
           }
           final ready = (d.path != null && File(d.path!).existsSync()) || (d.machine == 'local' && !Platform.isAndroid);
@@ -91,11 +92,11 @@ class FileActions extends StatelessWidget {
               children: [
                 FilledButton.tonal(
                   onPressed: () => open(d),
-                  child: Text(d.isApk && Platform.isAndroid ? 'Install' : 'Open'),
+                  child: Text(d.isApk && Platform.isAndroid ? context.l10n.commonInstall : context.l10n.commonOpen),
                 ),
                 if (Platform.isAndroid)
                   IconButton(
-                    tooltip: 'Share',
+                    tooltip: context.l10n.commonShare,
                     icon: const Icon(Icons.share_outlined, size: 20),
                     onPressed: () => open(d, share: true),
                   ),
@@ -103,7 +104,7 @@ class FileActions extends StatelessWidget {
             );
           }
           return IconButton.filledTonal(
-            tooltip: 'Download',
+            tooltip: context.l10n.commonDownload,
             icon: const Icon(Icons.download_rounded, size: 20),
             onPressed: offline ? null : () => download(d),
           );

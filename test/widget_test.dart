@@ -1071,15 +1071,39 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
 
-      // In landscape, the top bar's Settings opens SettingsScreen on the right side.
+      // In landscape, Settings opens full-screen as a two-pane master-detail view.
       await tester.tap(find.byTooltip('Settings'));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       expect(find.byType(SettingsScreen), findsOneWidget);
       expect(find.byType(TerminalScreen), findsNothing);
+      expect(find.byType(NavigationBar), findsNothing);
 
-      // Closing Settings restores the terminal on the right.
-      await tester.tap(find.descendant(of: find.byType(SettingsScreen), matching: find.byTooltip('Close')));
+      // Left menu and default Appearance detail are both visible together.
+      for (final item in ['Appearance', 'Notifications', 'Chat', 'Terminal', 'Message bar', "What's new"]) {
+        expect(find.text(item), findsWidgets);
+      }
+      expect(find.text('System'), findsOneWidget);
+      expect(find.text('Light'), findsOneWidget);
+      expect(find.text('Dark'), findsOneWidget);
+
+      // Selecting Notifications updates the right pane while keeping the left menu visible.
+      await tester.tap(find.text('Notifications'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Agent alerts'), findsOneWidget);
+      expect(find.text('Appearance'), findsOneWidget);
+      expect(find.text('Chat'), findsOneWidget);
+
+      // Selecting What's new shows the changelog in the right pane alongside the menu.
+      await tester.tap(find.text("What's new"));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(ChangelogView), findsOneWidget);
+      expect(find.text('Appearance'), findsOneWidget);
+
+      // Back returns to the home screen with the terminal beside the agents.
+      await tester.tap(find.descendant(of: find.byType(SettingsScreen), matching: find.byType(BackButton)));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       expect(find.byType(SettingsScreen), findsNothing);

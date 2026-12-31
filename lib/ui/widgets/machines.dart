@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../l10n/l10n.dart';
 import '../../services/herdr_client.dart';
 
 /// Some machines ([only]: all on the Machines page, a search's results), each with its icon (a
@@ -50,7 +51,7 @@ class MachineList extends StatelessWidget {
           ),
           const SizedBox(width: 6),
           Expanded(
-            child: Text(machineStatus(client, m),
+            child: Text(machineStatus(client, m, context.l10n),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -159,13 +160,14 @@ class MachineList extends StatelessWidget {
 }
 
 /// How [m] is doing, in a word or two, or why it isn't showing its agents.
-String machineStatus(HerdrClientService client, String m) {
+String machineStatus(HerdrClientService client, String m, [AppLocalizations? l10n]) {
+  final t = l10n ?? client.l10n;
   final parent = HerdrClientService.parentOf(m);
-  if (client.isOff(m)) return 'Off';
+  if (client.isOff(m)) return t.machineOff;
   if (client.errorOf(m) case final error?) return error;
-  if (client.isConnected(m)) return 'Connected';
-  if (parent != null && !client.isConnected(parent)) return 'Waiting for ${client.nameOf(parent)}';
-  return 'Connecting…';
+  if (client.isConnected(m)) return t.machineConnected;
+  if (parent != null && !client.isConnected(parent)) return t.machineWaitingFor(client.nameOf(parent));
+  return t.commonConnecting;
 }
 
 /// A green dot while [m] shows its agents, a warning when it can't (the why is [machineStatus]), a hollow
@@ -249,14 +251,14 @@ class _MachineDialogState extends State<_MachineDialog> {
 
   void _copy(String text) {
     Clipboard.setData(ClipboardData(text: text));
-    if (!client.systemShowsCopies) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Copied')));
+    if (!client.systemShowsCopies) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.l10n.commonCopied)));
   }
 
   Future<void> _save() async {
     final to = target.text.trim().replaceFirst(RegExp(r'^ssh://'), '');
     // Through another machine's herdr-core: it adds it, or adds it again under its new target.
     if (reached || via != null) {
-      if (to.isEmpty) return setState(() => targetError = 'Give its SSH target');
+      if (to.isEmpty) return setState(() => targetError = context.l10n.machineGiveSshTarget);
       setState(() => busy = true);
       final done = reached
           ? await client.editSshMachine(m!, to, name.text.trim())
@@ -266,7 +268,7 @@ class _MachineDialogState extends State<_MachineDialog> {
       return setState(() => busy = false);
     }
     if (!(Platform.isLinux && to == 'local') && !RegExp(r'^[^@\s/]+@[^@\s/]+$').hasMatch(to)) {
-      return setState(() => targetError = 'Give it as user@host, or user@host:port');
+      return setState(() => targetError = context.l10n.machineGiveUserHost);
     }
     if (m == null) {
       // Stays to show how connecting goes, with the login command at hand; it closes once connected.
@@ -283,16 +285,16 @@ class _MachineDialogState extends State<_MachineDialog> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (confirmContext) => AlertDialog(
-        title: const Text('Remove machine?'),
+        title: Text(confirmContext.l10n.machineRemoveTitle),
         content: Text(parent != null
-            ? '"${client.nameOf(m!)}" will be removed from herdr-core on ${client.nameOf(parent)}. Its terminals keep running there.'
-            : '"${client.nameOf(m!)}" ($m) will be forgotten.'),
+            ? confirmContext.l10n.machineRemoveParentBody(client.nameOf(m!), client.nameOf(parent))
+            : confirmContext.l10n.machineRemoveLocalBody(client.nameOf(m!), m!)),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(confirmContext, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(confirmContext, false), child: Text(confirmContext.l10n.commonCancel)),
           TextButton(
             style: TextButton.styleFrom(foregroundColor: Theme.of(confirmContext).colorScheme.error),
             onPressed: () => Navigator.pop(confirmContext, true),
-            child: const Text('Remove'),
+            child: Text(confirmContext.l10n.commonRemove),
           ),
         ],
       ),
@@ -331,7 +333,7 @@ class _MachineDialogState extends State<_MachineDialog> {
                     const SizedBox(width: 12),
                   ],
                 Expanded(
-                    child: Text(m == null ? 'Add machine' : client.nameOf(m),
+                    child: Text(m == null ? context.l10n.homeAddMachine : client.nameOf(m),
                         maxLines: 1, overflow: TextOverflow.ellipsis)),
               ],
             ),
@@ -353,7 +355,7 @@ class _MachineDialogState extends State<_MachineDialog> {
                           ),
                         ),
                         IconButton(
-                          tooltip: 'Copy the error',
+                          tooltip: context.l10n.machineCopyError,
                           icon: const Icon(Icons.copy),
                           onPressed: () => _copy(error),
                         ),
@@ -361,27 +363,27 @@ class _MachineDialogState extends State<_MachineDialog> {
                     ),
                     if (!client.isHidden(m)) ...[
                       const SizedBox(height: 8),
-                      FilledButton.tonal(onPressed: () => client.redial(m), child: const Text('Retry')),
+                      FilledButton.tonal(onPressed: () => client.redial(m), child: Text(context.l10n.commonRetry)),
                     ],
                     const SizedBox(height: 16),
                   ] else if (added != null) ...[
-                    Text(machineStatus(client, m)),
+                    Text(machineStatus(client, m, context.l10n)),
                     const SizedBox(height: 8),
                     const LinearProgressIndicator(),
                     const SizedBox(height: 16),
                   ],
                 if (m != null)
                   if (client.approvalOf(m) case final url?) ...[
-                    FilledButton(onPressed: () => client.openUrl(url), child: const Text('Approve')),
+                    FilledButton(onPressed: () => client.openUrl(url), child: Text(context.l10n.commonApprove)),
                     const SizedBox(height: 16),
                   ],
                 if (m == null && bridges.isNotEmpty) ...[
                   DropdownButtonFormField<String?>(
                     value: via,
-                    decoration: const InputDecoration(labelText: 'Connect from', border: OutlineInputBorder()),
+                    decoration: InputDecoration(labelText: context.l10n.machineConnectFrom, border: const OutlineInputBorder()),
                     items: [
                       for (final b in [null, ...bridges])
-                        DropdownMenuItem(value: b, child: Text(b == null ? 'This phone' : client.nameOf(b))),
+                        DropdownMenuItem(value: b, child: Text(b == null ? context.l10n.machineThisPhone : client.nameOf(b))),
                     ],
                     onChanged: busy ? null : (b) => setState(() => via = b),
                   ),
@@ -395,12 +397,14 @@ class _MachineDialogState extends State<_MachineDialog> {
                   autocorrect: false,
                   onChanged: (_) => setState(() => targetError = null),
                   decoration: InputDecoration(
-                    labelText: 'SSH target',
+                    labelText: context.l10n.machineSshTarget,
                     hintText: 'user@host',
                     errorText: targetError,
                     helperText: parent != null
-                        ? 'As ${client.nameOf(parent)} reaches it, with its own keys'
-                        : 'user@host, :port if not 22${Platform.isLinux ? '; "local" is this computer' : ''}',
+                        ? context.l10n.machineHelperParent(client.nameOf(parent))
+                        : Platform.isLinux
+                            ? context.l10n.machineHelperPhoneLinux
+                            : context.l10n.machineHelperPhone,
                     helperMaxLines: 2,
                     border: const OutlineInputBorder(),
                   ),
@@ -410,7 +414,7 @@ class _MachineDialogState extends State<_MachineDialog> {
                   controller: name,
                   enabled: !busy,
                   decoration: InputDecoration(
-                    labelText: 'Name',
+                    labelText: context.l10n.commonName,
                     hintText: target.text,
                     border: const OutlineInputBorder(),
                   ),
@@ -422,21 +426,20 @@ class _MachineDialogState extends State<_MachineDialog> {
                   Wrap(children: [
                     TextButton.icon(
                       icon: const Icon(Icons.copy),
-                      label: const Text('Copy login command'),
+                      label: Text(context.l10n.machineCopyLoginCommand),
                       onPressed: () => _copy(client.loginCommand),
                     ),
                     if (Platform.isAndroid)
                       TextButton.icon(
                         icon: const Icon(Icons.share_outlined),
-                        label: const Text('Send it there'),
+                        label: Text(context.l10n.machineSendItThere),
                         onPressed: () => client.shareText(client.loginCommand),
                       ),
                   ]),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     child: Text(
-                        "Run it on that computer once so it lets this phone log in: it adds this phone's key "
-                        'to ~/.ssh/authorized_keys. Not needed with Tailscale SSH.',
+                        context.l10n.machineLoginHint,
                         style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
                   ),
                 ],
@@ -445,18 +448,17 @@ class _MachineDialogState extends State<_MachineDialog> {
                     const SizedBox(height: 8),
                     SwitchListTile(
                       contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-                      title: const Text('Agents can send files here'),
-                      subtitle: const Text('Adds a skill to its agents that tells them how. '
-                          'Those already running may need a new session.'),
+                      title: Text(context.l10n.machineFileSkillToggle),
+                      subtitle: Text(context.l10n.machineFileSkillToggleSubtitle),
                       value: on,
                       onChanged: busy ? null : _setFileSkill,
                     ),
                   ],
-                if (m != null && (client.errorOf(m)?.contains('host key') ?? false))
+                if (m != null && client.isHostKeyError(m))
                   TextButton.icon(
                     onPressed: () => client.forgetHostKey(m),
                     icon: const Icon(Icons.key_off_outlined),
-                    label: const Text('Forget its host key'),
+                    label: Text(context.l10n.machineForgetHostKey),
                   ),
                 if (busy) ...[const SizedBox(height: 16), const LinearProgressIndicator()],
               ],
@@ -468,11 +470,11 @@ class _MachineDialogState extends State<_MachineDialog> {
                     TextButton(
                       style: TextButton.styleFrom(foregroundColor: theme.colorScheme.error),
                       onPressed: busy ? null : _remove,
-                      child: const Text('Remove'),
+                      child: Text(context.l10n.commonRemove),
                     ),
                   const Spacer(),
-                  TextButton(onPressed: _close, child: Text(added == null ? 'Cancel' : 'Close')),
-                  TextButton(onPressed: busy ? null : _save, child: Text(m == null ? 'Add' : 'Save')),
+                  TextButton(onPressed: _close, child: Text(added == null ? context.l10n.commonCancel : context.l10n.commonClose)),
+                  TextButton(onPressed: busy ? null : _save, child: Text(m == null ? context.l10n.commonAdd : context.l10n.commonSave)),
                 ],
               ),
             ],

@@ -1,0 +1,1120 @@
+// ignore: unused_import
+import 'package:intl/intl.dart' as intl;
+import 'app_localizations.dart';
+
+// ignore_for_file: type=lint
+
+/// The translations for Catalan Valencian (`ca`).
+class AppLocalizationsCa extends AppLocalizations {
+  AppLocalizationsCa([String locale = 'ca']) : super(locale);
+
+  @override
+  String get appTitle => 'Herdr Mobile';
+
+  @override
+  String get commonOk => 'D\'acord';
+
+  @override
+  String get commonCancel => 'Cancel·la';
+
+  @override
+  String get commonClose => 'Tanca';
+
+  @override
+  String get commonSave => 'Desa';
+
+  @override
+  String get commonAdd => 'Afegeix';
+
+  @override
+  String get commonRetry => 'Torna-ho a provar';
+
+  @override
+  String get commonRemove => 'Elimina';
+
+  @override
+  String get commonClear => 'Esborra';
+
+  @override
+  String get commonCopy => 'Copia';
+
+  @override
+  String get commonCopied => 'Copiat';
+
+  @override
+  String get commonPaste => 'Enganxa';
+
+  @override
+  String get commonSelectAll => 'Selecciona-ho tot';
+
+  @override
+  String get commonClearSelection => 'Neteja la selecció';
+
+  @override
+  String get commonShare => 'Comparteix';
+
+  @override
+  String get commonOpen => 'Obre';
+
+  @override
+  String get commonInstall => 'Instal·la';
+
+  @override
+  String get commonDownload => 'Baixa';
+
+  @override
+  String get commonStopDownload => 'Atura la baixada';
+
+  @override
+  String get commonRename => 'Canvia el nom';
+
+  @override
+  String get commonMore => 'Més';
+
+  @override
+  String get commonUndo => 'Desfés';
+
+  @override
+  String get commonSearch => 'Cerca';
+
+  @override
+  String get commonEdit => 'Edita';
+
+  @override
+  String get commonDismiss => 'Descarta';
+
+  @override
+  String get commonCollapse => 'Replega';
+
+  @override
+  String get commonKeep => 'Conserva';
+
+  @override
+  String get commonName => 'Nom';
+
+  @override
+  String get commonIcon => 'Icona';
+
+  @override
+  String get commonTerminal => 'Terminal';
+
+  @override
+  String get commonSettings => 'Configuració';
+
+  @override
+  String get commonSubmit => 'Envia';
+
+  @override
+  String get commonSent => 'Enviat';
+
+  @override
+  String get commonSending => 'S\'està enviant…';
+
+  @override
+  String get commonSend => 'Envia';
+
+  @override
+  String get commonSendNow => 'Envia ara';
+
+  @override
+  String get commonSendAgain => 'Torna a enviar';
+
+  @override
+  String get commonEnter => 'Retorn';
+
+  @override
+  String get commonRefresh => 'Actualitza';
+
+  @override
+  String get commonFix => 'Arregla';
+
+  @override
+  String get commonNotNow => 'Ara no';
+
+  @override
+  String get commonTurnOn => 'Activa';
+
+  @override
+  String get commonAnswer => 'Respon';
+
+  @override
+  String get commonApprove => 'Aprova';
+
+  @override
+  String get commonOther => 'Altre';
+
+  @override
+  String get commonQueued => 'A la cua';
+
+  @override
+  String get commonDone => 'Fet';
+
+  @override
+  String get commonPending => 'Pendent';
+
+  @override
+  String get commonInProgress => 'En curs';
+
+  @override
+  String get commonSkipped => 'Omès';
+
+  @override
+  String get commonFailed => 'Ha fallat';
+
+  @override
+  String get commonRecommended => 'Recomanat';
+
+  @override
+  String get commonInUse => 'En ús';
+
+  @override
+  String get commonLastUsed => 'Últim usat';
+
+  @override
+  String get commonLeft => 'Esquerra';
+
+  @override
+  String get commonDown => 'Avall';
+
+  @override
+  String get commonUp => 'Amunt';
+
+  @override
+  String get commonRight => 'Dreta';
+
+  @override
+  String get commonLocked => 'bloquejat';
+
+  @override
+  String get commonLoading => 'S\'està carregant…';
+
+  @override
+  String get commonStarting => 'S\'està iniciant…';
+
+  @override
+  String get commonReconnecting => 'S\'està reconnectant…';
+
+  @override
+  String get commonConnecting => 'S\'està connectant…';
+
+  @override
+  String get commonOffline => 'Sense connexió';
+
+  @override
+  String get commonDraft => 'Esborrany';
+
+  @override
+  String get commonPinned => 'Fixats';
+
+  @override
+  String get commonIdle => 'Inactiu';
+
+  @override
+  String get statusWorking => 'Treballant…';
+
+  @override
+  String get statusBlocked => 'Et necessita';
+
+  @override
+  String get statusMonitoring => 'Supervisant…';
+
+  @override
+  String get statusDone => 'Fet';
+
+  @override
+  String get statusIdle => 'Inactiu';
+
+  @override
+  String get langSystem => 'Sistema';
+
+  @override
+  String get langEnglish => 'English';
+
+  @override
+  String get langSpanish => 'Español';
+
+  @override
+  String get langGerman => 'Deutsch';
+
+  @override
+  String get langCatalan => 'Català';
+
+  @override
+  String get settingsTitle => 'Configuració';
+
+  @override
+  String get settingsWhatsNew => 'Novetats';
+
+  @override
+  String settingsVersion(String version) {
+    return 'Versió $version';
+  }
+
+  @override
+  String get settingsAppearanceTitle => 'Aparença';
+
+  @override
+  String get settingsAppearanceAbout => 'Tema i color d\'accent';
+
+  @override
+  String get settingsLanguageTitle => 'Idioma';
+
+  @override
+  String get settingsLanguageAbout => 'Idioma de l\'aplicació';
+
+  @override
+  String get settingsNotificationsTitle => 'Notificacions';
+
+  @override
+  String get settingsNotificationsAbout =>
+      'Alertes quan un agent et necessita o acaba';
+
+  @override
+  String get settingsChatTitle => 'Xat';
+
+  @override
+  String get settingsChatAbout =>
+      'Vista per defecte, mida del text i què mostra';
+
+  @override
+  String get settingsTerminalTitle => 'Terminal';
+
+  @override
+  String get settingsTerminalAbout =>
+      'Mida de la lletra, zoom i tecles de volum';
+
+  @override
+  String get settingsMessageBarTitle => 'Barra de missatges';
+
+  @override
+  String get settingsMessageBarAbout => 'Visibilitat i tecla Retorn';
+
+  @override
+  String get settingsThemeSystem => 'Sistema';
+
+  @override
+  String get settingsThemeLight => 'Clar';
+
+  @override
+  String get settingsThemeDark => 'Fosc';
+
+  @override
+  String get settingsAgentAlerts => 'Alertes d\'agents';
+
+  @override
+  String get settingsAgentAlertsSubtitle =>
+      'Avisa quan un agent a qualsevol equip desat necessita resposta o acaba, fins i tot en segon pla.';
+
+  @override
+  String get settingsBatteryWarning =>
+      'L\'optimització de bateria pot pausar les alertes en segon pla.';
+
+  @override
+  String get settingsNeedsYou => 'Et necessita';
+
+  @override
+  String get settingsNeedsYouSubtitle =>
+      'Avisa quan un agent està bloquejat o espera entrada';
+
+  @override
+  String get settingsFinished => 'Acabat';
+
+  @override
+  String get settingsFinishedSubtitle =>
+      'Avisa quan un agent acaba la seva tasca';
+
+  @override
+  String get settingsSystemNotificationSettings =>
+      'Configuració de notificacions del sistema';
+
+  @override
+  String get settingsSystemNotificationSettingsSubtitle =>
+      'Gestiona sons, vibració i canals';
+
+  @override
+  String get settingsSound => 'So';
+
+  @override
+  String get settingsSoundSubtitle => 'Reprodueix un to d\'alerta';
+
+  @override
+  String get settingsDesktopNotifications => 'Notificacions d\'escriptori';
+
+  @override
+  String get settingsDesktopNotificationsSubtitle =>
+      'Mostra bàners de notificació a Linux';
+
+  @override
+  String get settingsDefaultView => 'Vista per defecte';
+
+  @override
+  String get settingsDefaultViewSubtitle =>
+      'En quina vista s\'obren Claude, Antigravity i OpenCode. El botó de la barra superior canvia només un. Altres agents sempre s\'obren al terminal.';
+
+  @override
+  String get settingsViewChat => 'Xat';
+
+  @override
+  String get settingsTextSize => 'Mida del text';
+
+  @override
+  String get settingsSizeSmall => 'Petit';
+
+  @override
+  String get settingsSizeDefault => 'Per defecte';
+
+  @override
+  String get settingsSizeLarge => 'Gran';
+
+  @override
+  String get settingsWhatChatShows => 'Què mostra el xat';
+
+  @override
+  String get settingsThinking => 'Raonament';
+
+  @override
+  String get settingsThinkingSubtitle =>
+      'Els pensaments de l\'agent, quan els comparteix';
+
+  @override
+  String get settingsBackgroundEvents => 'Esdeveniments en segon pla';
+
+  @override
+  String get settingsBackgroundEventsSubtitle =>
+      'Tasques en segon pla acabades i missatges d\'altres agents';
+
+  @override
+  String get settingsMessageMarks => 'Marques de missatge';
+
+  @override
+  String get settingsMessageMarksSubtitle =>
+      'Una a la dreta per a cada missatge teu: toca per anar-hi o llisca per cercar';
+
+  @override
+  String get settingsTerminalButton => 'Botó de terminal';
+
+  @override
+  String get settingsTerminalButtonSubtitle =>
+      'Mostra\'l a la barra superior. Quan l\'agent et necessita, Respon continua obrint el terminal.';
+
+  @override
+  String get settingsOnThisPhone => 'En aquest telèfon';
+
+  @override
+  String get settingsClearSavedChats => 'Esborra els xats desats';
+
+  @override
+  String get settingsClearSavedChatsSubtitle =>
+      'L\'última part de cada xat es desa aquí per llegir-la sense connexió.';
+
+  @override
+  String settingsClearSavedChatsSize(String mb) {
+    return 'Ara $mb MB.';
+  }
+
+  @override
+  String get settingsClearSavedChatsConfirmTitle =>
+      'Vols esborrar els xats desats?';
+
+  @override
+  String get settingsClearSavedChatsConfirmBody =>
+      'Sense connexió no hi haurà res per llegir fins que tornis a obrir cada xat. Les converses continuen als seus equips.';
+
+  @override
+  String get settingsSavedChatsCleared => 'Xats desats esborrats';
+
+  @override
+  String get settingsFontSize => 'Mida de la lletra';
+
+  @override
+  String settingsFontSizeOr(String methods) {
+    return 'O $methods';
+  }
+
+  @override
+  String get settingsFontSizeCtrl => 'usa Ctrl + / Ctrl -';
+
+  @override
+  String get settingsFontSizePinch => 'pessiga el terminal';
+
+  @override
+  String get settingsFontSizeVolume => 'usa les tecles de volum';
+
+  @override
+  String get settingsFontSizeJoin => ', o ';
+
+  @override
+  String get settingsPinchToZoom => 'Pessiga per fer zoom';
+
+  @override
+  String get settingsPinchToZoomSubtitle =>
+      'Pessiga el terminal amb dos dits per canviar la mida de la lletra';
+
+  @override
+  String get settingsVolumeKeys => 'Tecles de volum';
+
+  @override
+  String get settingsVolumeKeysSubtitle =>
+      'Què fan les tecles de volum mentre el terminal és a la pantalla';
+
+  @override
+  String get settingsVolumeKeysVolume => 'Volum';
+
+  @override
+  String get settingsHideMessageBar => 'Amaga la barra de missatges';
+
+  @override
+  String get settingsHideMessageBarSubtitle =>
+      'Amaga el quadre de missatge i les tecles de control sota el terminal. El xat manté el seu quadre de missatge.';
+
+  @override
+  String get settingsEnterKey => 'Tecla Retorn';
+
+  @override
+  String get settingsEnterKeySubtitle => 'Què fa Retorn al quadre de missatge';
+
+  @override
+  String get settingsEnterNewLine => 'Nova línia';
+
+  @override
+  String get homeAgents => 'Agents';
+
+  @override
+  String get homeSpaces => 'Espais';
+
+  @override
+  String get homeMachines => 'Equips';
+
+  @override
+  String get homeWelcomeTitle => 'Benvingut a Herdr Mobile';
+
+  @override
+  String get homeWelcomeBody =>
+      'Herdr Mobile és un comandament a distància per a Herdr, l\'aplicació de terminals i agents de programació amb IA.\n\n1. Instal·la Herdr (o herdr-core) a cada equip i activa SSH.\n2. Assegura\'t que aquest telèfon hi arribi, per exemple a la mateixa xarxa de Tailscale.\n3. Afegeix cada equip amb el seu destí SSH (jo@portatil), copia l\'ordre d\'inici de sessió i executa-la una vegada a aquell equip (Tailscale SSH no la necessita).\n\nTots els agents de cada equip apareixen aquí, primer els que et necessiten. Toca\'n un per obrir el terminal, mantén premut per veure el menú i toca la icona per triar-ne diversos. Llisca cap als costats per canviar entre Agents, Espais i Equips. En un terminal, les pestanyes són sota la barra superior; escriu al quadre de baix, amb autocorrecció i veu, i pessiga per canviar la mida de la lletra.';
+
+  @override
+  String get homeAddAMachine => 'Afegeix un equip';
+
+  @override
+  String get homeAddMachine => 'Afegeix equip';
+
+  @override
+  String get homeNew => 'Nou';
+
+  @override
+  String get homeNewSpace => 'Nou espai';
+
+  @override
+  String get homeOpenTerminal => 'Obre el terminal';
+
+  @override
+  String get homePin => 'Fixa';
+
+  @override
+  String get homeUnpin => 'Desfixa';
+
+  @override
+  String get homeMute => 'Silencia';
+
+  @override
+  String get homeUnmute => 'Activa el so';
+
+  @override
+  String get homeMarkRead => 'Marca com a llegit';
+
+  @override
+  String get homeMarkUnread => 'Marca com a no llegit';
+
+  @override
+  String get homeSelect => 'Selecciona';
+
+  @override
+  String get homeDeselect => 'Desselecciona';
+
+  @override
+  String get homeSortByPriority => 'Ordena per prioritat';
+
+  @override
+  String get homeGroupBySpace => 'Agrupa per espai';
+
+  @override
+  String get homeNoMachinesTitle => 'Sense equips';
+
+  @override
+  String get homeNoMachinesBody =>
+      'Afegeix un equip amb Herdr mitjançant el seu destí SSH per veure els seus agents.';
+
+  @override
+  String get homeAllMachinesOffTitle => 'Tots els equips estan apagats';
+
+  @override
+  String get homeAllMachinesOffBody =>
+      'Activa\'n un per veure els seus agents.';
+
+  @override
+  String get homeCantReachMachines => 'No es pot connectar amb els teus equips';
+
+  @override
+  String get homeNoAgentsTitle => 'Sense agents';
+
+  @override
+  String get homeNoAgentsBodyOffline =>
+      'Els agents iniciats a herdr apareixen aquí.';
+
+  @override
+  String get homeNoAgentsBodyOnline => 'Inicia\'n un amb Nou.';
+
+  @override
+  String get homeAgentClosed => 'Agent tancat';
+
+  @override
+  String get homeAgentsClosed => 'Agents tancats';
+
+  @override
+  String homeHelpersCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ajudants',
+      one: '1 ajudant',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeFileSkillTitle => 'Rep fitxers dels teus agents';
+
+  @override
+  String homeFileSkillBody(String machine) {
+    return 'Demana a un agent a $machine que t\'enviï un fitxer i apareixerà aquí. Això afegeix una petita habilitat als agents d\'allà; es desactiva des de la seva pàgina a Equips.';
+  }
+
+  @override
+  String get homeAgoNow => 'ara';
+
+  @override
+  String homeAgoMinutes(int n) {
+    return '${n}m';
+  }
+
+  @override
+  String homeAgoHours(int n) {
+    return '${n}h';
+  }
+
+  @override
+  String homeAgoDays(int n) {
+    return '${n}d';
+  }
+
+  @override
+  String get machineOff => 'Apagat';
+
+  @override
+  String get machineConnected => 'Connectat';
+
+  @override
+  String machineWaitingFor(String parent) {
+    return 'Esperant $parent';
+  }
+
+  @override
+  String get machineGiveSshTarget => 'Indica el seu destí SSH';
+
+  @override
+  String get machineGiveUserHost => 'Usa el format user@host o user@host:port';
+
+  @override
+  String get machineRemoveTitle => 'Vols eliminar l\'equip?';
+
+  @override
+  String machineRemoveParentBody(String name, String parent) {
+    return '«$name» s\'eliminarà de herdr-core a $parent. Els seus terminals continuen executant-s\'hi.';
+  }
+
+  @override
+  String machineRemoveLocalBody(String name, String target) {
+    return 'S\'oblidarà «$name» ($target).';
+  }
+
+  @override
+  String get machineCopyError => 'Copia l\'error';
+
+  @override
+  String get machineConnectFrom => 'Connecta des de';
+
+  @override
+  String get machineThisPhone => 'Aquest telèfon';
+
+  @override
+  String get machineSshTarget => 'Destí SSH';
+
+  @override
+  String machineHelperParent(String parent) {
+    return 'Tal com l\'arriba $parent, amb les seves pròpies claus';
+  }
+
+  @override
+  String get machineHelperPhone => 'user@host, :port si no és 22';
+
+  @override
+  String get machineHelperPhoneLinux =>
+      'user@host, :port si no és 22; \"local\" és aquest equip';
+
+  @override
+  String get machineCopyLoginCommand => 'Copia l\'ordre d\'accés';
+
+  @override
+  String get machineSendItThere => 'Envia-la allà';
+
+  @override
+  String get machineLoginHint =>
+      'Executa-la a aquell equip una vegada perquè deixi entrar aquest telèfon: afegeix la clau d\'aquest telèfon a ~/.ssh/authorized_keys. No cal amb Tailscale SSH.';
+
+  @override
+  String get machineFileSkillToggle => 'Els agents poden enviar fitxers aquí';
+
+  @override
+  String get machineFileSkillToggleSubtitle =>
+      'Afegeix una habilitat als seus agents que els explica com. Els que ja s\'executen poden necessitar una nova sessió.';
+
+  @override
+  String get machineForgetHostKey => 'Oblida la seva clau de host';
+
+  @override
+  String wsShow(String what) {
+    return 'Mostra $what';
+  }
+
+  @override
+  String wsHide(String what) {
+    return 'Amaga $what';
+  }
+
+  @override
+  String get wsNewWorktree => 'Nou worktree';
+
+  @override
+  String get wsOpenWorktree => 'Obre el worktree';
+
+  @override
+  String get wsRemoveWorktree => 'Elimina el worktree';
+
+  @override
+  String get wsRenameSpace => 'Canvia el nom de l\'espai';
+
+  @override
+  String get wsSpaceName => 'Nom de l\'espai';
+
+  @override
+  String get wsClosed => 'Espai tancat';
+
+  @override
+  String get wsBranch => 'Branca';
+
+  @override
+  String get wsBranchHint => 'ex. feat/la-meva-funcio';
+
+  @override
+  String wsCouldNotListWorktrees(String error) {
+    return 'No s\'han pogut llistar els worktrees: $error';
+  }
+
+  @override
+  String get wsDetached => '(desvinculat)';
+
+  @override
+  String wsRemoveWorktreeTitle(String name) {
+    return 'Vols eliminar $name?';
+  }
+
+  @override
+  String get wsRemoveWorktreeBase =>
+      'S\'elimina la seva còpia i es tanca el seu espai. La branca es conserva.';
+
+  @override
+  String get wsRemoveWorktreeDirty =>
+      'Té canvis sense confirmar, que es perdran per sempre.';
+
+  @override
+  String get wsRemoveWorktreeUnknown =>
+      'Qualsevol canvi sense confirmar es perdrà per sempre.';
+
+  @override
+  String get wsRenameAgent => 'Canvia el nom de l\'agent';
+
+  @override
+  String get newChooseMachine => 'Tria equip';
+
+  @override
+  String get newChooseSpace => 'Tria espai';
+
+  @override
+  String get newParentFolder => 'Carpeta superior';
+
+  @override
+  String get newHideHiddenFolders => 'Amaga les carpetes ocultes';
+
+  @override
+  String get newShowHiddenFolders => 'Mostra les carpetes ocultes';
+
+  @override
+  String get newFilterOrPath => 'Filtra o escriu un camí';
+
+  @override
+  String get newGoToHome => 'Ves a ~';
+
+  @override
+  String newOpenPath(String path) {
+    return 'Obre $path';
+  }
+
+  @override
+  String get newNoSubfolders => 'Sense subcarpetes';
+
+  @override
+  String get newNoMatchingFolders => 'Cap carpeta coincident';
+
+  @override
+  String newCreateIn(String folder) {
+    return 'Crea a $folder';
+  }
+
+  @override
+  String get composerMoreModels => 'Més models';
+
+  @override
+  String get composerRefreshModels => 'Actualitza els models';
+
+  @override
+  String get composerMoreInTerminal => 'Més al terminal…';
+
+  @override
+  String get composerEffort => 'Esforç';
+
+  @override
+  String get composerMaxSessionOnly => 'Max és només per a aquesta sessió';
+
+  @override
+  String get composerModelAndMaxNote =>
+      'Model també per a noves sessions. Max és només per a aquesta sessió';
+
+  @override
+  String get composerDefaultNewSessions =>
+      'També per defecte per a noves sessions';
+
+  @override
+  String composerUseModel(String model) {
+    return 'Usa $model';
+  }
+
+  @override
+  String get composerTasks => 'Tasques';
+
+  @override
+  String get terminalStopReading => 'Deixa de llegir';
+
+  @override
+  String get terminalReadAloud => 'Llegeix en veu alta';
+
+  @override
+  String get terminalStopReadingReplies =>
+      'Deixa de llegir les respostes en veu alta';
+
+  @override
+  String get terminalChanges => 'Canvis';
+
+  @override
+  String get terminalSwitchSpace => 'Canvia d\'espai';
+
+  @override
+  String get terminalNewTab => 'Nova pestanya';
+
+  @override
+  String get terminalWaitModelSwitch => 'Espera que s\'hagi canviat el model';
+
+  @override
+  String get terminalAnswerFirst => 'Respon primer a què pregunta l\'agent';
+
+  @override
+  String get terminalWaitQueuedFirst =>
+      'Envia o descarta primer els missatges en espera';
+
+  @override
+  String get terminalNothingChanged => 'Res ha canviat des de l\'últim commit';
+
+  @override
+  String get terminalCommentOnFile => 'Comenta el fitxer';
+
+  @override
+  String get terminalOpenPane => 'Obre el panell';
+
+  @override
+  String get terminalOpenTab => 'Obre la pestanya';
+
+  @override
+  String get terminalRenamePane => 'Canvia el nom del panell';
+
+  @override
+  String get terminalRenameTab => 'Canvia el nom de la pestanya';
+
+  @override
+  String get terminalTabName => 'Nom de la pestanya';
+
+  @override
+  String get terminalMoveLeft => 'Mou a l\'esquerra';
+
+  @override
+  String get terminalMoveRight => 'Mou a la dreta';
+
+  @override
+  String get terminalClosePane => 'Tanca el panell';
+
+  @override
+  String get terminalCloseTab => 'Tanca la pestanya';
+
+  @override
+  String get terminalQuestionNotSent =>
+      'No enviat: el terminal no està llest o la pregunta ja s\'ha respost';
+
+  @override
+  String get terminalShowTerminal => 'Mostra el terminal';
+
+  @override
+  String get terminalShowAsChat => 'Mostra com a xat';
+
+  @override
+  String terminalCantReach(String name) {
+    return 'No es pot connectar amb $name';
+  }
+
+  @override
+  String get terminalBackToLive => 'Torna al directe';
+
+  @override
+  String get terminalShowFewer => 'Mostra\'n menys';
+
+  @override
+  String terminalMoreCount(int count) {
+    return '$count més';
+  }
+
+  @override
+  String get terminalMessageBox => 'Quadre de missatge';
+
+  @override
+  String get terminalHideKeyboard => 'Amaga el teclat';
+
+  @override
+  String get terminalKeyboard => 'Teclat';
+
+  @override
+  String get terminalControlKeys => 'Tecles de control';
+
+  @override
+  String get terminalAttachFile => 'Adjunta fitxer';
+
+  @override
+  String terminalFirstLines(int shown, int total) {
+    return 'Les primeres $shown de $total línies';
+  }
+
+  @override
+  String get fileNoLongerThere => 'Ja no hi és';
+
+  @override
+  String attachRemove(String name) {
+    return 'Treu $name';
+  }
+
+  @override
+  String get attachCantShowImage => 'No es pot mostrar aquesta imatge';
+
+  @override
+  String get chatNewFile => 'Nou fitxer';
+
+  @override
+  String chatNewCount(int count) {
+    return '$count nous';
+  }
+
+  @override
+  String get chatToLatest => 'Al final';
+
+  @override
+  String get chatRunningInBackground => 'En segon pla';
+
+  @override
+  String chatAgentNeedsYou(String agent) {
+    return '$agent et necessita';
+  }
+
+  @override
+  String get chatAskingInTerminal =>
+      'Està preguntant alguna cosa al seu terminal.';
+
+  @override
+  String get chatYourMessages => 'Els teus missatges';
+
+  @override
+  String chatImageCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count imatges',
+      one: '1 imatge',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String chatShowAllChars(int count) {
+    return 'Mostra els $count caràcters';
+  }
+
+  @override
+  String chatWaitingToRead(String agent) {
+    return 'Esperant que $agent ho llegeixi';
+  }
+
+  @override
+  String get chatCode => 'Codi';
+
+  @override
+  String get chatNoResultYet => 'Encara sense resultat';
+
+  @override
+  String get chatNoOutput => 'Sense sortida';
+
+  @override
+  String get chatCopyCommand => 'Copia l\'ordre';
+
+  @override
+  String get chatCopyOutput => 'Copia la sortida';
+
+  @override
+  String get chatCommand => 'Ordre';
+
+  @override
+  String get chatOutput => 'Sortida';
+
+  @override
+  String get chatPlan => 'Pla';
+
+  @override
+  String get chatNotAccepted => 'No acceptat';
+
+  @override
+  String get chatCopyPlan => 'Copia el pla';
+
+  @override
+  String get chatShowWholePlan => 'Mostra el pla sencer';
+
+  @override
+  String chatReadFiles(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count fitxers llegits',
+      one: '1 fitxer llegit',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String chatCommandsCount(int count) {
+    return '$count ordres';
+  }
+
+  @override
+  String chatFailedCount(int count) {
+    return '$count han fallat';
+  }
+
+  @override
+  String get chatTypeAnswerHint => 'Escriu la teva resposta…';
+
+  @override
+  String notifAgentsNeedYou(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count agents et necessiten',
+      one: '1 agent et necessita',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String notifAgentsWorking(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count agents treballant',
+      one: '1 agent treballant',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String notifAgentsMonitoring(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count agents supervisant',
+      one: '1 agent supervisant',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get notifNoAgentsRunning => 'Cap agent en execució';
+
+  @override
+  String get notifAllAgentsIdle => 'Tots els agents inactius';
+
+  @override
+  String get notifReconnecting => 'reconnectant…';
+
+  @override
+  String get notifAnAgent => 'Un agent';
+
+  @override
+  String notifWhoNeedsYou(String who) {
+    return '$who et necessita';
+  }
+
+  @override
+  String notifWhoFinished(String who) {
+    return '$who ha acabat';
+  }
+
+  @override
+  String notifSummaryNeedsYou(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count et necessiten',
+      one: '1 et necessita',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String notifSummaryWorking(int count) {
+    return '$count treballant';
+  }
+
+  @override
+  String notifSummaryMonitoring(int count) {
+    return '$count supervisant';
+  }
+
+  @override
+  String notifSummaryIdle(int count) {
+    return '$count inactius';
+  }
+
+  @override
+  String get notifNoAgents => 'Sense agents';
+}

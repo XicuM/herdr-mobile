@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../l10n/l10n.dart';
 import '../../models/agent_status.dart';
 import '../../models/model_switch.dart';
 import '../../models/transcript.dart';
@@ -150,7 +151,7 @@ class _ModelListState extends State<ModelList> {
       if (_error != null)
         _Row(
           onTap: () => setState(() => _load(force: true)),
-          trailing: const Text('Retry'),
+          trailing: Text(context.l10n.commonRetry),
           child: Text(_error!,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
@@ -160,7 +161,7 @@ class _ModelListState extends State<ModelList> {
         _Row(
           onTap: () => setState(() => _showExtra = !_showExtra),
           trailing: Icon(_showExtra ? Icons.expand_less : Icons.expand_more, size: 18, color: scheme.onSurfaceVariant),
-          child: Text('More models',
+          child: Text(context.l10n.composerMoreModels,
               style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant)),
         ),
       if (_showExtra) ...extras.map(row),
@@ -169,13 +170,13 @@ class _ModelListState extends State<ModelList> {
           onTap: widget.onTerminal,
           trailing: _dynamic && !_loading && _error == null
               ? IconButton(
-                  tooltip: 'Refresh models',
+                  tooltip: context.l10n.composerRefreshModels,
                   visualDensity: VisualDensity.compact,
                   icon: const Icon(Icons.refresh, size: 18),
                   onPressed: () => setState(() => _load(force: true)),
                 )
               : null,
-          child: Text('More in terminal…',
+          child: Text(context.l10n.composerMoreInTerminal,
               style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant)),
         ),
     ];
@@ -208,7 +209,7 @@ class _ModelListState extends State<ModelList> {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 12, 4),
       child: Row(children: [
-        Text('Effort', style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+        Text(context.l10n.composerEffort, style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
         const SizedBox(width: 12),
         Expanded(
           child: ExcludeFocus(
@@ -247,8 +248,8 @@ class _ModelListState extends State<ModelList> {
     final note = !claude
         ? ''
         : level == 'max'
-            ? '${other ? 'Model also for new sessions. ' : ''}Max is for this session only'
-            : 'Also your default for new sessions';
+            ? (other ? context.l10n.composerModelAndMaxNote : context.l10n.composerMaxSessionOnly)
+            : context.l10n.composerDefaultNewSessions;
     final shown = level ?? (other ? null : widget.effort);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 12, 4),
@@ -268,7 +269,7 @@ class _ModelListState extends State<ModelList> {
                   ? widget.onApply(choice.at(level), null)
                   : widget.onApply(other ? choice : null, level),
               child: Text(
-                'Use ${[choice.label, if (shown != null) HarnessModels.effortLabel(shown)].join(' · ')}',
+                context.l10n.composerUseModel([choice.label, if (shown != null) HarnessModels.effortLabel(shown)].join(' · ')),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -282,7 +283,7 @@ class _ModelListState extends State<ModelList> {
   Widget _model(BuildContext context, ModelChoice choice, {required bool marked, required bool inUse}) {
     final theme = Theme.of(context), scheme = theme.colorScheme;
     final detail = [
-      if (choice.recommended) 'Recommended',
+      if (choice.recommended) context.l10n.commonRecommended,
       if (choice.detail case final d? when d.isNotEmpty && d != choice.id) d,
     ].join(' · ');
     return ColoredBox(
@@ -290,7 +291,7 @@ class _ModelListState extends State<ModelList> {
       child: _Row(
         selected: marked,
         onTap: () => setState(() => _pickedId = inUse ? null : choice.id),
-        trailing: inUse ? Icon(Icons.check, size: 18, color: scheme.primary, semanticLabel: 'In use') : null,
+        trailing: inUse ? Icon(Icons.check, size: 18, color: scheme.primary, semanticLabel: context.l10n.commonInUse) : null,
         child: Row(children: [
           Flexible(
             flex: 0,
@@ -429,7 +430,7 @@ class TaskPanel extends StatelessWidget {
                 color: taskList.allDone ? doneColor : scheme.onSurfaceVariant,
               ),
               const SizedBox(width: 8),
-              Expanded(child: Text('Tasks', style: theme.textTheme.titleSmall)),
+              Expanded(child: Text(context.l10n.composerTasks, style: theme.textTheme.titleSmall)),
               Text(
                 '${taskList.completedCount}/${tasks.length}',
                 style: theme.textTheme.labelMedium?.copyWith(color: countColor),
@@ -479,18 +480,19 @@ class TaskPanel extends StatelessWidget {
   }
 
   Widget _row(BuildContext context, ThemeData theme, ColorScheme scheme, TaskEntry task, Color doneColor) {
+    final l10n = context.l10n;
     final indicator = switch (task.status) {
-      TaskStatus.done => Icon(Icons.check_circle, size: 18, color: doneColor, semanticLabel: 'Done'),
+      TaskStatus.done => Icon(Icons.check_circle, size: 18, color: doneColor, semanticLabel: l10n.commonDone),
       TaskStatus.inProgress => active
           ? const SizedBox.square(
               dimension: 18,
               child: Center(child: StatusGlyph('working', size: 16)),
             )
-          : Icon(Icons.timelapse, size: 18, color: AgentStatus.working.on(context), semanticLabel: 'In progress'),
-      TaskStatus.pending => Icon(Icons.radio_button_unchecked, size: 18, color: scheme.outline, semanticLabel: 'Pending'),
+          : Icon(Icons.timelapse, size: 18, color: AgentStatus.working.on(context), semanticLabel: l10n.commonInProgress),
+      TaskStatus.pending => Icon(Icons.radio_button_unchecked, size: 18, color: scheme.outline, semanticLabel: l10n.commonPending),
       TaskStatus.skipped =>
-        Icon(Icons.remove_circle_outline, size: 18, color: scheme.onSurfaceVariant, semanticLabel: 'Skipped'),
-      TaskStatus.failed => Icon(Icons.error_outline, size: 18, color: scheme.error, semanticLabel: 'Failed'),
+        Icon(Icons.remove_circle_outline, size: 18, color: scheme.onSurfaceVariant, semanticLabel: l10n.commonSkipped),
+      TaskStatus.failed => Icon(Icons.error_outline, size: 18, color: scheme.error, semanticLabel: l10n.commonFailed),
     };
     final label = task.status == TaskStatus.inProgress && task.activeTitle.isNotEmpty ? task.activeTitle : task.title;
     final style = switch (task.status) {

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../l10n/l10n.dart';
 import '../../models/session.dart';
 import '../../services/herdr_client.dart';
 import 'machines.dart';
@@ -193,7 +194,7 @@ class WorkspaceList extends StatelessWidget {
     Widget fold(String key, String what, void Function(VoidCallback) setState) => Focus(
           skipTraversal: true,
           child: IconButton(
-            tooltip: '${_folded.contains(key) ? 'Show' : 'Hide'} $what',
+            tooltip: _folded.contains(key) ? context.l10n.wsShow(what) : context.l10n.wsHide(what),
             visualDensity: VisualDensity.compact,
             color: scheme.outline,
             icon: Icon(_folded.contains(key) ? Icons.chevron_right : Icons.expand_more),
@@ -383,6 +384,7 @@ Future<void> showWorkspaceContextMenu(
   Offset at, {
   VoidCallback? onShow,
 }) async {
+  final l10n = context.l10n;
   final m = client.machine;
   PopupMenuItem<String> item(String value, IconData icon, String text) =>
       PopupMenuItem(value: value, child: ListTile(leading: Icon(icon), title: Text(text)));
@@ -390,14 +392,14 @@ Future<void> showWorkspaceContextMenu(
     context: context,
     position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
     items: [
-      item('rename', Icons.edit_outlined, 'Rename'),
+      item('rename', Icons.edit_outlined, l10n.commonRename),
       if (ws.git != null) ...[
-        item('new', Icons.add, 'New worktree'),
-        item('open', Icons.call_split, 'Open worktree'),
+        item('new', Icons.add, l10n.wsNewWorktree),
+        item('open', Icons.call_split, l10n.wsOpenWorktree),
       ],
-      if (ws.git?.linked == true) item('remove', Icons.delete_outline, 'Remove worktree'),
+      if (ws.git?.linked == true) item('remove', Icons.delete_outline, l10n.wsRemoveWorktree),
       const PopupMenuDivider(),
-      item('close', Icons.close, 'Close'),
+      item('close', Icons.close, l10n.commonClose),
     ],
   );
   if (picked == null || picked.isEmpty || !context.mounted) return;
@@ -406,8 +408,8 @@ Future<void> showWorkspaceContextMenu(
       // Empty goes back to naming it after its folder.
       final res = await promptWithEmoji(
         context,
-        'Rename space',
-        'Space name',
+        l10n.wsRenameSpace,
+        l10n.wsSpaceName,
         initial: ws.name,
         hint: ws.label,
         initialEmoji: client.spaceEmoji(m, ws.id) ?? '',
@@ -418,9 +420,9 @@ Future<void> showWorkspaceContextMenu(
         if (name != ws.name) await client.renameWorkspace(ws.id, name, on: m);
       }
     case 'close':
-      closeWithUndo(context, client, 'Workspace closed', ['$m/${ws.id}'], () => client.deleteWorkspace(ws.id, on: m));
+      closeWithUndo(context, client, l10n.wsClosed, ['$m/${ws.id}'], () => client.deleteWorkspace(ws.id, on: m));
     case 'new':
-      final branch = await prompt(context, 'New worktree', 'Branch', hint: 'e.g. feat/my-feature');
+      final branch = await prompt(context, l10n.wsNewWorktree, l10n.wsBranch, hint: l10n.wsBranchHint);
       if (branch != null && branch.isNotEmpty && await client.createWorktree(ws, branch, on: m)) {
         // It can take minutes: another machine may be on screen by now.
         if (client.machine == m) onShow?.call();
@@ -431,17 +433,17 @@ Future<void> showWorkspaceContextMenu(
         builder: (dialogContext) => FutureBuilder(
           future: client.worktreesOf(ws, on: m),
           builder: (context, snap) => SimpleDialog(
-            title: const Text('Open worktree'),
+            title: Text(context.l10n.wsOpenWorktree),
             children: [
               if (snap.hasError)
-                ListTile(title: Text('Could not list worktrees: ${snap.error}'))
+                ListTile(title: Text(context.l10n.wsCouldNotListWorktrees('${snap.error}')))
               else if (!snap.hasData)
                 const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))
               else
                 for (final c in snap.data!)
                   ListTile(
                     leading: const Icon(Icons.call_split),
-                    title: Text(c.branch ?? '(detached)'),
+                    title: Text(c.branch ?? context.l10n.wsDetached),
                     subtitle: Text(c.path, maxLines: 1, overflow: TextOverflow.ellipsis),
                     onTap: () => Navigator.pop(dialogContext, c.path),
                   ),
@@ -460,20 +462,20 @@ Future<void> showWorkspaceContextMenu(
       final sure = await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
-          title: Text('Remove ${ws.displayName}?'),
+          title: Text(dialogContext.l10n.wsRemoveWorktreeTitle(ws.displayName)),
           content: Text([
-            'Its checkout is deleted and its space closed. Its branch is kept.',
+            dialogContext.l10n.wsRemoveWorktreeBase,
             if (changed != false)
               changed == true
-                  ? 'It has uncommitted changes, which are lost for good.'
-                  : 'Anything uncommitted in it is lost for good.',
+                  ? dialogContext.l10n.wsRemoveWorktreeDirty
+                  : dialogContext.l10n.wsRemoveWorktreeUnknown,
           ].join('\n\n')),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Keep')),
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: Text(dialogContext.l10n.commonKeep)),
             TextButton(
               style: TextButton.styleFrom(foregroundColor: Theme.of(dialogContext).colorScheme.error),
               onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Remove'),
+              child: Text(dialogContext.l10n.commonRemove),
             ),
           ],
         ),
@@ -551,8 +553,8 @@ Future<bool> _showUndoSnackBar(
                     visualDensity: VisualDensity.compact,
                   ),
                   onPressed: () => dismiss(true),
-                  child: const Text('Undo',
-                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  child: Text(ctx.l10n.commonUndo,
+                      style: const TextStyle(fontWeight: FontWeight.bold)),
                 ),
               ],
             ),
@@ -608,8 +610,8 @@ Future<void> renameAgentDialog(BuildContext context, HerdrClientService client, 
   final summary = client.snapshotOf(m)?.panes.where((p) => p.id == paneId).firstOrNull?.terminalTitle ?? '';
   final res = await promptWithEmoji(
     context,
-    'Rename agent',
-    'Name',
+    context.l10n.wsRenameAgent,
+    context.l10n.commonName,
     initial: client.agentLabel(m, paneId),
     hint: summary.isEmpty ? null : summary,
     initialEmoji: client.agentEmoji(m, paneId) ?? '',
@@ -725,10 +727,10 @@ Future<(String, String)?> promptWithEmoji(
               controller: emojiController,
               textAlign: TextAlign.center,
               style: const TextStyle(fontSize: 22),
-              decoration: const InputDecoration(
-                labelText: 'Icon',
+              decoration: InputDecoration(
+                labelText: dialogContext.l10n.commonIcon,
                 hintText: '✨',
-                border: OutlineInputBorder(),
+                border: const OutlineInputBorder(),
               ),
             ),
           ),
@@ -750,11 +752,11 @@ Future<(String, String)?> promptWithEmoji(
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(dialogContext),
-          child: const Text('Cancel'),
+          child: Text(dialogContext.l10n.commonCancel),
         ),
         TextButton(
           onPressed: () => Navigator.pop(dialogContext, (nameController.text, emojiController.text)),
-          child: const Text('OK'),
+          child: Text(dialogContext.l10n.commonOk),
         ),
       ],
     ),
@@ -784,10 +786,10 @@ Future<String?> prompt(BuildContext context, String title, String label,
       actions: [
         TextButton(
             onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancel')),
+            child: Text(dialogContext.l10n.commonCancel)),
         TextButton(
             onPressed: () => Navigator.pop(dialogContext, controller.text),
-            child: const Text('OK')),
+            child: Text(dialogContext.l10n.commonOk)),
       ],
     ),
   );

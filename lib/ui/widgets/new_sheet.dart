@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../l10n/l10n.dart';
 import '../../models/session.dart';
 import '../../services/herdr_client.dart';
 import 'agent_avatar.dart';
@@ -180,7 +181,7 @@ class _NewSpaceSheetState extends State<_NewSpaceSheet> {
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
-              child: Text(_pickingMachine ? 'Choose machine' : 'New space', style: theme.textTheme.titleLarge),
+              child: Text(_pickingMachine ? context.l10n.newChooseMachine : context.l10n.homeNewSpace, style: theme.textTheme.titleLarge),
             ),
             if (widget.machines.length > 1)
               if (_pickingMachine)
@@ -230,7 +231,7 @@ class _NewSpaceSheetState extends State<_NewSpaceSheet> {
                   children: [
                     IconButton(
                       icon: const Icon(Icons.arrow_upward, size: 20),
-                      tooltip: 'Parent folder',
+                      tooltip: context.l10n.newParentFolder,
                       onPressed: _loading || parent == null ? null : () => _load(parent),
                     ),
                     Expanded(
@@ -243,7 +244,7 @@ class _NewSpaceSheetState extends State<_NewSpaceSheet> {
                     ),
                     IconButton(
                       icon: Icon(_showHidden ? Icons.visibility : Icons.visibility_off_outlined, size: 20),
-                      tooltip: _showHidden ? 'Hide hidden folders' : 'Show hidden folders',
+                      tooltip: _showHidden ? context.l10n.newHideHiddenFolders : context.l10n.newShowHiddenFolders,
                       onPressed: _loading
                           ? null
                           : () {
@@ -271,7 +272,7 @@ class _NewSpaceSheetState extends State<_NewSpaceSheet> {
                   decoration: InputDecoration(
                     isDense: true,
                     prefixIcon: const Icon(Icons.search, size: 18),
-                    hintText: 'Filter or enter path',
+                    hintText: context.l10n.newFilterOrPath,
                     border: const OutlineInputBorder(),
                     suffixIcon: _filter.text.isEmpty
                         ? null
@@ -306,9 +307,9 @@ class _NewSpaceSheetState extends State<_NewSpaceSheet> {
                                 Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    TextButton(onPressed: () => _load(_path), child: const Text('Retry')),
+                                    TextButton(onPressed: () => _load(_path), child: Text(context.l10n.commonRetry)),
                                     if (_path != null && _path != _home)
-                                      TextButton(onPressed: () => _load(null), child: const Text('Go to ~')),
+                                      TextButton(onPressed: () => _load(null), child: Text(context.l10n.newGoToHome)),
                                   ],
                                 ),
                               ],
@@ -321,7 +322,7 @@ class _NewSpaceSheetState extends State<_NewSpaceSheet> {
                                 ListTile(
                                   dense: true,
                                   leading: const Icon(Icons.subdirectory_arrow_right),
-                                  title: Text('Open $q'),
+                                  title: Text(context.l10n.newOpenPath(q)),
                                   onTap: () => _load(q),
                                 ),
                               for (final d in filteredDirs)
@@ -337,7 +338,7 @@ class _NewSpaceSheetState extends State<_NewSpaceSheet> {
                                   padding: const EdgeInsets.all(24),
                                   child: Center(
                                     child: Text(
-                                      q.isEmpty ? 'No subfolders' : 'No matching folders',
+                                      q.isEmpty ? context.l10n.newNoSubfolders : context.l10n.newNoMatchingFolders,
                                       style: theme.textTheme.bodyMedium
                                           ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                                     ),
@@ -352,7 +353,7 @@ class _NewSpaceSheetState extends State<_NewSpaceSheet> {
                 child: FilledButton.icon(
                   onPressed: () => Navigator.pop(context, (machine: _machine, folder: _path)),
                   icon: const Icon(Icons.add),
-                  label: Text('Create in ${_folderLabel()}'),
+                  label: Text(context.l10n.newCreateIn(_folderLabel())),
                 ),
               ),
             ],
@@ -401,7 +402,7 @@ class _NewSheetState extends State<_NewSheet> {
           leading: AgentIcon(name: '${a['key']}', size: 24),
           title: Text('${a['name']}'),
           trailing: a == lastAgent
-              ? Text('Last used', style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant))
+              ? Text(context.l10n.commonLastUsed, style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant))
               : null,
           onTap: () => Navigator.pop(context, (m, ws.id, a)),
         );
@@ -413,7 +414,7 @@ class _NewSheetState extends State<_NewSheet> {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
-            child: Text(_pickingSpace ? 'Choose space' : 'New', style: theme.textTheme.titleLarge),
+            child: Text(_pickingSpace ? context.l10n.newChooseSpace : context.l10n.homeNew, style: theme.textTheme.titleLarge),
           ),
           if (!_pickingSpace) ...[
             space(
@@ -443,7 +444,7 @@ class _NewSheetState extends State<_NewSheet> {
                       if (lastAgent != null) agent(lastAgent),
                       ListTile(
                         leading: const SizedBox.square(dimension: 24, child: Center(child: Icon(Icons.terminal, size: 20))),
-                        title: const Text('Terminal'),
+                        title: Text(context.l10n.commonTerminal),
                         onTap: () => Navigator.pop(context, (m, ws.id, null)),
                       ),
                       for (final a in agents)

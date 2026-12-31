@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
+import '../../l10n/l10n.dart';
 import '../../models/agent_status.dart';
 import '../../models/transcript.dart';
 import '../../services/attached_image.dart';
@@ -325,9 +326,9 @@ class _ChatViewState extends State<ChatView> {
                   child: Center(
                     child: waiting > 0
                         ? FloatingActionButton.extended(
-                            onPressed: _toLatest, icon: const Icon(Icons.arrow_downward), label: Text(newFile ? 'New file' : '$waiting new'))
+                            onPressed: _toLatest, icon: const Icon(Icons.arrow_downward), label: Text(newFile ? context.l10n.chatNewFile : context.l10n.chatNewCount(waiting)))
                         : FloatingActionButton.small(
-                            tooltip: 'To the latest', onPressed: _toLatest, child: const Icon(Icons.arrow_downward)),
+                            tooltip: context.l10n.chatToLatest, onPressed: _toLatest, child: const Icon(Icons.arrow_downward)),
                   ),
                 ),
             ],
@@ -450,7 +451,7 @@ class _ChatViewState extends State<ChatView> {
               if (terminal) ...[
                 const SizedBox(height: 16),
                 FilledButton.tonalIcon(
-                    onPressed: widget.onTerminal, icon: const Icon(Icons.terminal), label: const Text('Open terminal')),
+                    onPressed: widget.onTerminal, icon: const Icon(Icons.terminal), label: Text(context.l10n.homeOpenTerminal)),
               ],
             ],
           ),
@@ -469,7 +470,7 @@ class _ChatViewState extends State<ChatView> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Running in the background', style: theme.textTheme.labelLarge?.copyWith(color: scheme.onSurfaceVariant)),
+            Text(context.l10n.chatRunningInBackground, style: theme.textTheme.labelLarge?.copyWith(color: scheme.onSurfaceVariant)),
             for (final title in widget.shells.values)
               Padding(
                 padding: const EdgeInsets.only(top: 12),
@@ -512,12 +513,12 @@ class _ChatViewState extends State<ChatView> {
               Icon(Icons.front_hand_outlined, color: scheme.onErrorContainer),
               const SizedBox(width: 16),
               Expanded(
-                child: Text('${widget.feed.format.displayName} needs you',
+                child: Text(context.l10n.chatAgentNeedsYou(widget.feed.format.displayName),
                     style: Theme.of(context).textTheme.titleMedium?.copyWith(color: scheme.onErrorContainer)),
               ),
             ]),
             const SizedBox(height: 8),
-            Text('It is asking something in its terminal.',
+            Text(context.l10n.chatAskingInTerminal,
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: scheme.onErrorContainer)),
             const SizedBox(height: 16),
             Align(
@@ -525,7 +526,7 @@ class _ChatViewState extends State<ChatView> {
               child: FilledButton(
                 style: FilledButton.styleFrom(backgroundColor: scheme.error, foregroundColor: scheme.onError),
                 onPressed: widget.onTerminal,
-                child: const Text('Answer'),
+                child: Text(context.l10n.commonAnswer),
               ),
             ),
           ],
@@ -559,10 +560,10 @@ class _ChatViewState extends State<ChatView> {
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           bubble(),
-          Text('Queued', style: Theme.of(context).textTheme.bodySmall),
+          Text(context.l10n.commonQueued, style: Theme.of(context).textTheme.bodySmall),
           Wrap(children: [
-            TextButton(onPressed: disabled ? null : () => widget.onSendNow(p), child: const Text('Send now')),
-            TextButton(onPressed: () => widget.feed.discard(p), child: const Text('Dismiss')),
+            TextButton(onPressed: disabled ? null : () => widget.onSendNow(p), child: Text(context.l10n.commonSendNow)),
+            TextButton(onPressed: () => widget.feed.discard(p), child: Text(context.l10n.commonDismiss)),
           ]),
         ],
       );
@@ -574,21 +575,21 @@ class _ChatViewState extends State<ChatView> {
       children: [
         bubble(),
         if (trouble == null)
-          Text('Sending…', style: Theme.of(context).textTheme.bodySmall)
+          Text(context.l10n.commonSending, style: Theme.of(context).textTheme.bodySmall)
         else ...[
           Text(trouble,
               textAlign: TextAlign.end, style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: scheme.error)),
           Wrap(children: [
-            TextButton(onPressed: widget.onTerminal, child: const Text('Terminal')),
+            TextButton(onPressed: widget.onTerminal, child: Text(context.l10n.commonTerminal)),
             if (p.error != null)
               TextButton(
                 onPressed: () {
                   widget.feed.discard(p);
                   widget.onRetry(p.text);
                 },
-                child: const Text('Send again'),
+                child: Text(context.l10n.commonSendAgain),
               ),
-            TextButton(onPressed: () => widget.feed.discard(p), child: const Text('Dismiss')),
+            TextButton(onPressed: () => widget.feed.discard(p), child: Text(context.l10n.commonDismiss)),
           ]),
         ],
       ],
@@ -679,7 +680,7 @@ class _RailState extends State<_Rail> {
                 builder: (context, id, _) {
                   final now = marks.indexWhere((m) => m.id == id);
                   return Semantics(
-                    label: 'Your messages',
+                    label: context.l10n.chatYourMessages,
                     value: now < 0 ? null : '${now + 1} of $n',
                     // None until the current one is known: a step needs somewhere to start.
                     increasedValue: now < 0 ? null : '${math.min(now + 2, n)} of $n',
@@ -786,7 +787,7 @@ class _Banner extends StatelessWidget {
           Icon(icon, size: 18, color: scheme.onErrorContainer),
           const SizedBox(width: 8),
           Expanded(child: Text(text, style: TextStyle(color: scheme.onErrorContainer))),
-          TextButton(onPressed: onTerminal, child: const Text('Terminal')),
+          TextButton(onPressed: onTerminal, child: Text(context.l10n.commonTerminal)),
         ]),
       ),
     );
@@ -882,7 +883,7 @@ class _Bubble extends StatelessWidget {
                               child: Wrap(spacing: 8, runSpacing: 8, children: [for (final a in others) attachment(a)]),
                             ),
                           if (extraImages > 0)
-                            Text(extraImages == 1 ? '1 image' : '$extraImages images',
+                            Text(context.l10n.chatImageCount(extraImages),
                                 style: const TextStyle(fontStyle: FontStyle.italic)),
                           if (cleanText.isNotEmpty) _Long(cleanText),
                         ],
@@ -954,9 +955,9 @@ class _BubbleMenuState extends State<_BubbleMenu> {
             menuChildren: [
               if (widget.text.isNotEmpty)
                 MenuItemButton(
-                    leadingIcon: const Icon(Icons.content_copy), onPressed: _copy, child: const Text('Copy')),
+                    leadingIcon: const Icon(Icons.content_copy), onPressed: _copy, child: Text(context.l10n.commonCopy)),
               if (widget.onEdit case final edit?)
-                MenuItemButton(leadingIcon: const Icon(Icons.edit_outlined), onPressed: edit, child: const Text('Edit')),
+                MenuItemButton(leadingIcon: const Icon(Icons.edit_outlined), onPressed: edit, child: Text(context.l10n.commonEdit)),
             ],
             child: GestureDetector(
               onLongPress: () {
@@ -1171,7 +1172,7 @@ class _LongState extends State<_Long> {
       children: [
         // By characters, so no emoji is cut in two.
         Text('${text.substring(0, _limit).characters.skipLast(1)}…', style: widget.style),
-        TextButton(onPressed: () => setState(() => _all = true), child: Text('Show all ${text.length} characters')),
+        TextButton(onPressed: () => setState(() => _all = true), child: Text(context.l10n.chatShowAllChars(text.length))),
       ],
     );
   }
@@ -1225,7 +1226,7 @@ class _Item extends StatelessWidget {
               onCopied: onCopied,
               offline: offline,
             ),
-            if (queued) Text('Waiting for $agentName to read it', style: theme.textTheme.bodySmall),
+            if (queued) Text(context.l10n.chatWaitingToRead(agentName), style: theme.textTheme.bodySmall),
           ],
         );
       case ChatMessage(:final text):
@@ -1309,7 +1310,7 @@ class _CodeBlock extends MarkdownElementBuilder {
           padding: const EdgeInsets.only(left: 16, right: 4),
           child: Row(children: [
             Expanded(
-              child: Text(language.isEmpty ? 'Code' : language,
+              child: Text(language.isEmpty ? context.l10n.chatCode : language,
                   style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
             ),
             _Copy(code),
@@ -1539,11 +1540,11 @@ class _CommandState extends State<_Command> with AutomaticKeepAliveClientMixin {
                           style: theme.textTheme.labelLarge?.copyWith(color: c.taskEnd == 'failed' ? scheme.error : null),
                         ),
                       ),
-                    if (c.images > 0) Text(c.images == 1 ? '1 image' : '${c.images} images'),
+                    if (c.images > 0) Text(context.l10n.chatImageCount(c.images)),
                     if (!c.done)
-                      const Text('No result yet')
+                      Text(context.l10n.chatNoResultYet)
                     else if (c.output!.trim().isEmpty)
-                      const Text('No output')
+                      Text(context.l10n.chatNoOutput)
                     else
                       _Long(c.output!.trimRight(), style: mono.copyWith(color: c.failed ? scheme.error : null)),
                     const SizedBox(height: 4),
@@ -1559,15 +1560,15 @@ class _CommandState extends State<_Command> with AutomaticKeepAliveClientMixin {
                               updateKeepAlive();
                             }),
                             icon: const Icon(Icons.expand_less, size: 20),
-                            label: const Text('Collapse'),
+                            label: Text(context.l10n.commonCollapse),
                           ),
                           Wrap(
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
                               _Copy(shell ? c.summary : '${c.name} ${c.summary}'.trim(),
-                                  tooltip: 'Copy command', label: 'Command'),
+                                  tooltip: context.l10n.chatCopyCommand, label: context.l10n.chatCommand),
                               if (c.done && c.output!.trim().isNotEmpty)
-                                _Copy(c.output!.trimRight(), tooltip: 'Copy output', label: 'Output'),
+                                _Copy(c.output!.trimRight(), tooltip: context.l10n.chatCopyOutput, label: context.l10n.chatOutput),
                             ],
                           ),
                         ],
@@ -1668,9 +1669,9 @@ class _PlanCardState extends State<_PlanCard> with AutomaticKeepAliveClientMixin
               Row(children: [
                 Icon(Icons.assignment_outlined, color: scheme.onSurfaceVariant),
                 const SizedBox(width: 16),
-                Expanded(child: Text('Plan', style: theme.textTheme.titleMedium)),
-                if (c.failed) Text('Not accepted', style: theme.textTheme.labelLarge?.copyWith(color: scheme.error)),
-                _Copy(plan, tooltip: 'Copy plan'),
+                Expanded(child: Text(context.l10n.chatPlan, style: theme.textTheme.titleMedium)),
+                if (c.failed) Text(context.l10n.chatNotAccepted, style: theme.textTheme.labelLarge?.copyWith(color: scheme.error)),
+                _Copy(plan, tooltip: context.l10n.chatCopyPlan),
               ]),
               if (long && !_open)
                 ShaderMask(
@@ -1697,7 +1698,7 @@ class _PlanCardState extends State<_PlanCard> with AutomaticKeepAliveClientMixin
                       updateKeepAlive();
                     }),
                     icon: Icon(_open ? Icons.expand_less : Icons.expand_more, size: 20),
-                    label: Text(_open ? 'Collapse' : 'Show whole plan'),
+                    label: Text(_open ? context.l10n.commonCollapse : context.l10n.chatShowWholePlan),
                   ),
                 ),
               if (why.isNotEmpty) ...[
@@ -1760,7 +1761,7 @@ class _GroupState extends State<_Group> with AutomaticKeepAliveClientMixin {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(reads ? 'Read ${files.length} ${files.length == 1 ? 'file' : 'files'}' : '${all.length} commands',
+                        Text(reads ? context.l10n.chatReadFiles(files.length) : context.l10n.chatCommandsCount(all.length),
                             style: theme.textTheme.bodyLarge),
                         if (reads)
                           Text(
@@ -1773,7 +1774,7 @@ class _GroupState extends State<_Group> with AutomaticKeepAliveClientMixin {
                     ),
                   ),
                   if (failed > 0)
-                    Text('$failed failed', style: theme.textTheme.labelLarge?.copyWith(color: scheme.error)),
+                    Text(context.l10n.chatFailedCount(failed), style: theme.textTheme.labelLarge?.copyWith(color: scheme.error)),
                   Icon(_open ? Icons.expand_less : Icons.expand_more, color: scheme.onSurfaceVariant),
                 ]),
               ),
@@ -2101,7 +2102,7 @@ class _QuestionCardState extends State<_QuestionCard> with AutomaticKeepAliveCli
                 _OptionRow(
                   selected: _otherSelected[qi],
                   multiSelect: q.multiSelect,
-                  label: 'Other',
+                  label: context.l10n.commonOther,
                   description: '',
                   onTap: _submitting || _sent
                       ? null
@@ -2124,7 +2125,7 @@ class _QuestionCardState extends State<_QuestionCard> with AutomaticKeepAliveCli
                       minLines: 1,
                       maxLines: 3,
                       decoration: InputDecoration(
-                        hintText: 'Type your answer…',
+                        hintText: context.l10n.chatTypeAnswerHint,
                         isDense: true,
                         filled: true,
                         fillColor: scheme.surfaceContainerLowest,
@@ -2143,12 +2144,12 @@ class _QuestionCardState extends State<_QuestionCard> with AutomaticKeepAliveCli
               children: [
                 TextButton(
                   onPressed: widget.onTerminal,
-                  child: const Text('Terminal'),
+                  child: Text(context.l10n.commonTerminal),
                 ),
                 const SizedBox(width: 8),
                 FilledButton(
                   onPressed: _canSubmit ? _submit : null,
-                  child: Text(_sent ? 'Sent' : _submitting ? 'Sending…' : 'Submit'),
+                  child: Text(_sent ? context.l10n.commonSent : _submitting ? context.l10n.commonSending : context.l10n.commonSubmit),
                 ),
               ],
             ),

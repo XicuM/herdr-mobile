@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import '../../l10n/l10n.dart';
 import '../../services/attached_image.dart';
 
 /// A file waiting in the message box to go with the message.
@@ -123,7 +124,7 @@ class AttachmentPreviews extends StatelessWidget {
               top: 0,
               right: 0,
               child: IconButton(
-                tooltip: 'Remove ${a.file.name}',
+                tooltip: context.l10n.attachRemove(a.file.name),
                 constraints: const BoxConstraints.tightFor(width: 44, height: 44),
                 padding: EdgeInsets.zero,
                 icon: CircleAvatar(
@@ -157,7 +158,7 @@ class AttachedImageView extends StatelessWidget {
             child: Image.memory(
               file.bytes,
               fit: BoxFit.contain,
-              errorBuilder: (_, __, ___) => const Center(child: Text("Can't show this image")),
+              errorBuilder: (_, __, ___) => Center(child: Text(context.l10n.attachCantShowImage)),
             ),
           ),
         ),

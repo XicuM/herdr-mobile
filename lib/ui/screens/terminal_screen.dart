@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xterm/xterm.dart';
 // ignore: implementation_imports
 import 'package:xterm/src/ui/palette_builder.dart'; // the palette xterm paints with, to resolve a cell's colour
+import '../../l10n/l10n.dart';
 import '../../models/agent_status.dart';
 import '../../models/model_switch.dart';
 import '../../models/session.dart';
@@ -428,9 +429,9 @@ class _TerminalScreenState extends State<TerminalScreen> {
     return ValueListenableBuilder(
       valueListenable: client.speaking,
       builder: (context, speaking, _) => speaking == '$m/$paneId'
-          ? IconButton.filled(tooltip: 'Stop reading', icon: const Icon(Icons.stop), onPressed: client.stopSpeaking)
+          ? IconButton.filled(tooltip: context.l10n.terminalStopReading, icon: const Icon(Icons.stop), onPressed: client.stopSpeaking)
           : IconButton.filledTonal(
-              tooltip: 'Read aloud',
+              tooltip: context.l10n.terminalReadAloud,
               icon: const Icon(Icons.volume_up_outlined),
               onPressed: () => client.speak(m, paneId, text)),
     );
@@ -696,7 +697,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                         ),
                         if (currentWs?.git != null)
                           IconButton(
-                            tooltip: 'Changes',
+                            tooltip: context.l10n.terminalChanges,
                             icon: const Icon(Icons.difference_outlined),
                             onPressed: () {
                               Navigator.pop(sheetContext);
@@ -705,7 +706,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                           ),
                         TextButton.icon(
                           icon: const Icon(Icons.swap_horiz, size: 18),
-                          label: const Text('Switch space'),
+                          label: Text(context.l10n.terminalSwitchSpace),
                           onPressed: () {
                             Navigator.pop(sheetContext);
                             _openSpaces();
@@ -881,14 +882,14 @@ class _TerminalScreenState extends State<TerminalScreen> {
         widget.client.modelSwitch(widget.client.machine, pane) != null &&
         (!_chat || typed.trim().startsWith('/'))) {
       ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Wait until the model has been switched')));
+          .showSnackBar(SnackBar(content: Text(context.l10n.terminalWaitModelSwitch)));
       return false;
     }
     // Its Enter would answer what the agent asks, such as leave to run something: only what's typed in the
     // terminal's own view, with the question in sight, may.
     if (typed.trim().startsWith('/') && (_chat || command != null) && _currentAgent()?.status == 'blocked') {
       ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Answer what the agent is asking first')));
+          .showSnackBar(SnackBar(content: Text(context.l10n.terminalAnswerFirst)));
       return false;
     }
     // Slash commands often open a menu, which only the terminal shows.
@@ -898,7 +899,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     // A new conversation would take the messages meant for this one.
     if (chat && _isNewChatCommand(text) && (_feed?.pending.any((p) => p.queued || p.error != null) ?? false)) {
       ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Send or dismiss the messages still waiting first')));
+          SnackBar(content: Text(context.l10n.terminalWaitQueuedFirst)));
       return false;
     }
     if (!chat) _toLive();
@@ -2054,29 +2055,30 @@ class _TerminalScreenState extends State<TerminalScreen> {
   Future<void> _showTabMenu(Offset at, TabModel tab, PaneModel? pane, bool split, List<TabModel> tabs, int index) async {
     final client = widget.client;
     final scheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
     final picked = await showMenu<String>(
       context: context,
       position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
       items: [
         if (pane == null ? tab.id != client.selectedPane?.tabId : pane.id != client.selectedPaneId)
           PopupMenuItem(
-              value: 'open', child: ListTile(leading: const Icon(Icons.tab), title: Text(split ? 'Open pane' : 'Open tab'))),
+              value: 'open', child: ListTile(leading: const Icon(Icons.tab), title: Text(split ? l10n.terminalOpenPane : l10n.terminalOpenTab))),
         if (split && pane != null && HerdrClientService.isAppTab(tab.id))
-          const PopupMenuItem(
-              value: 'pane', child: ListTile(leading: Icon(Icons.edit_outlined), title: Text('Rename pane'))),
-        const PopupMenuItem(
-            value: 'tab', child: ListTile(leading: Icon(Icons.edit_outlined), title: Text('Rename tab'))),
+          PopupMenuItem(
+              value: 'pane', child: ListTile(leading: const Icon(Icons.edit_outlined), title: Text(l10n.terminalRenamePane))),
+        PopupMenuItem(
+            value: 'tab', child: ListTile(leading: const Icon(Icons.edit_outlined), title: Text(l10n.terminalRenameTab))),
         if (index > 0)
-          const PopupMenuItem(
-              value: 'left', child: ListTile(leading: Icon(Icons.arrow_back), title: Text('Move left'))),
+          PopupMenuItem(
+              value: 'left', child: ListTile(leading: const Icon(Icons.arrow_back), title: Text(l10n.terminalMoveLeft))),
         if (index < tabs.length - 1)
-          const PopupMenuItem(
-              value: 'right', child: ListTile(leading: Icon(Icons.arrow_forward), title: Text('Move right'))),
+          PopupMenuItem(
+              value: 'right', child: ListTile(leading: const Icon(Icons.arrow_forward), title: Text(l10n.terminalMoveRight))),
         PopupMenuItem(
           value: 'close',
           child: ListTile(
             leading: Icon(Icons.close, color: scheme.error),
-            title: Text(split ? 'Close pane' : 'Close tab', style: TextStyle(color: scheme.error)),
+            title: Text(split ? l10n.terminalClosePane : l10n.terminalCloseTab, style: TextStyle(color: scheme.error)),
           ),
         ),
       ],
@@ -2088,10 +2090,10 @@ class _TerminalScreenState extends State<TerminalScreen> {
         pane == null ? client.selectTab(tab.id) : client.selectPane(pane.id);
       // Empty goes back to what it was called before: its number, or its terminal's title.
       case 'tab':
-        final name = await prompt(context, 'Rename tab', 'Tab name', initial: tab.label, hint: 'Tab ${tab.number}');
+        final name = await prompt(context, l10n.terminalRenameTab, l10n.terminalTabName, initial: tab.label, hint: 'Tab ${tab.number}');
         if (name != null) await client.renameTab(tab.id, name, on: m);
       case 'pane':
-        final name = await prompt(context, 'Rename pane', 'Pane name',
+        final name = await prompt(context, l10n.terminalRenamePane, 'Pane name',
             initial: pane!.name, hint: pane.terminalTitle.isEmpty ? null : pane.terminalTitle);
         if (name != null) await client.renamePane(pane.id, name, on: m);
       case 'left':
@@ -2224,20 +2226,21 @@ class _TerminalScreenState extends State<TerminalScreen> {
     final canPaste = (clipboard?.text?.isNotEmpty ?? false) && _ptyChannel != null && widget.client.connected;
     if (!mounted) return;
     final at = details.globalPosition;
+    final l10n = context.l10n;
     final picked = await showMenu<String>(
       context: context,
       position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
       items: [
         if (hasSelection)
-          const PopupMenuItem(value: 'copy', child: ListTile(leading: Icon(Icons.content_copy), title: Text('Copy'))),
+          PopupMenuItem(value: 'copy', child: ListTile(leading: const Icon(Icons.content_copy), title: Text(l10n.commonCopy))),
         if (canPaste)
-          const PopupMenuItem(
-              value: 'paste', child: ListTile(leading: Icon(Icons.content_paste), title: Text('Paste'))),
-        const PopupMenuItem(
-            value: 'selectAll', child: ListTile(leading: Icon(Icons.select_all), title: Text('Select all'))),
+          PopupMenuItem(
+              value: 'paste', child: ListTile(leading: const Icon(Icons.content_paste), title: Text(l10n.commonPaste))),
+        PopupMenuItem(
+            value: 'selectAll', child: ListTile(leading: const Icon(Icons.select_all), title: Text(l10n.commonSelectAll))),
         if (hasSelection)
-          const PopupMenuItem(
-              value: 'clear', child: ListTile(leading: Icon(Icons.clear), title: Text('Clear selection'))),
+          PopupMenuItem(
+              value: 'clear', child: ListTile(leading: const Icon(Icons.clear), title: Text(l10n.commonClearSelection))),
       ],
     );
     switch (picked) {
@@ -2923,8 +2926,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
     await feed.poll(); // it may have been answered on the computer since the last read
     if (!asking()) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text("Not sent: the terminal isn't ready, or the question was already answered")));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(context.l10n.terminalQuestionNotSent)));
       }
       return false;
     }
@@ -3154,7 +3157,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
       if (pane != null && client.canChat(client.machine, pane.id) && (!chat || client.chatTerminalButton))
         IconButton(
           icon: Icon(chat ? Icons.terminal : Icons.forum_outlined),
-          tooltip: chat ? 'Show terminal' : 'Show as chat',
+          tooltip: chat ? context.l10n.terminalShowTerminal : context.l10n.terminalShowAsChat,
           onPressed: () => _setChat(!chat, keepKeyboard: !client.hideMessageTerminal),
         ),
       if (pane != null &&
@@ -3163,7 +3166,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
           client.isReadAloud(client.machine, pane.id))
         IconButton(
           icon: const Icon(Icons.headphones),
-          tooltip: 'Stop reading replies aloud',
+          tooltip: context.l10n.terminalStopReadingReplies,
           onPressed: () => client.setReadAloud(client.machine, pane.id, false),
         ),
       if (pane != null && snapshot?.agentOf(pane.id) != null) _agentMenu(pane),
@@ -3598,7 +3601,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                   alignment: const Alignment(0, -0.8),
                                   child: Chip(
                                     avatar: Icon(_ended == null ? Icons.wifi_off : Icons.stop_circle_outlined),
-                                    label: Text(_ended ?? 'Reconnecting…'),
+                                    label: Text(_ended ?? context.l10n.commonReconnecting),
                                   ),
                                 ),
                               ),
@@ -3612,7 +3615,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                             right: 0,
                             child: Center(
                               child: FloatingActionButton.small(
-                                tooltip: 'Back to live',
+                                tooltip: context.l10n.terminalBackToLive,
                                 onPressed: _toLive,
                                 child: const Icon(Icons.arrow_downward),
                               ),
@@ -3633,7 +3636,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                 children: [
                                   const CircularProgressIndicator(),
                                   const SizedBox(height: 24),
-                                  Text('Starting…', style: Theme.of(context).textTheme.titleMedium),
+                                  Text(context.l10n.commonStarting, style: Theme.of(context).textTheme.titleMedium),
                                   const SizedBox(height: 8),
                                   Text(
                                     'If this takes long, the agent may be asking something first, such as whether to '
@@ -3644,7 +3647,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                   const SizedBox(height: 16),
                                   TextButton(
                                     onPressed: () => _setChat(false, visit: true),
-                                    child: const Text('Open terminal'),
+                                    child: Text(context.l10n.homeOpenTerminal),
                                   ),
                                 ],
                               ),
@@ -3771,7 +3774,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                         : Theme(
                             data: onBackground,
                             child: IconButton(
-                              tooltip: 'Message box',
+                              tooltip: context.l10n.terminalMessageBox,
                               icon: const Icon(Icons.chat_bubble_outline),
                               onPressed: () {
                                 // Focus moves before the swap, in one frame.
@@ -3786,12 +3789,12 @@ class _TerminalScreenState extends State<TerminalScreen> {
                       data: onBackground,
                       child: _keyboardUp
                           ? IconButton(
-                              tooltip: 'Hide keyboard',
+                              tooltip: context.l10n.terminalHideKeyboard,
                               icon: const Icon(Icons.keyboard_hide_outlined),
                               onPressed: _termFocus.unfocus,
                             )
                           : IconButton(
-                              tooltip: 'Keyboard',
+                              tooltip: context.l10n.terminalKeyboard,
                               icon: const Icon(Icons.keyboard_outlined),
                               onPressed: _openKeyboard,
                             ),
@@ -4009,7 +4012,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                                 ),
                                 iconSize: 20,
-                                tooltip: 'Attach file',
+                                tooltip: context.l10n.terminalAttachFile,
                                 icon: const Icon(Icons.attach_file),
                                 onPressed: _picking ? null : _attachFile,
                               ),
@@ -4032,7 +4035,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                       backgroundColor: scheme.primary,
                                       foregroundColor: scheme.onPrimary,
                                     ),
-                                    tooltip: empty && !chat ? 'Enter' : 'Send',
+                                    tooltip: empty && !chat ? context.l10n.commonEnter : context.l10n.commonSend,
                                     icon: Icon(empty && !chat ? Icons.keyboard_return : Icons.arrow_upward_rounded),
                                     onPressed: blocked || files.any((a) => a.path == null) ? null : _sendMessage,
                                   );
@@ -4148,7 +4151,7 @@ class _FileViewState extends State<_FileView> {
           if (widget.lines > _rows.length)
             Padding(
               padding: const EdgeInsets.all(12),
-              child: Text('The first ${_rows.length} of ${widget.lines} lines',
+              child: Text(context.l10n.terminalFirstLines(_rows.length, widget.lines),
                   style: theme.textTheme.bodySmall?.copyWith(color: scheme.outline)),
             ),
         ],

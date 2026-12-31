@@ -1,20 +1,38 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import '../../changelog.dart';
+import '../../l10n/l10n.dart';
 import '../../services/herdr_client.dart';
 
 /// Settings' menu: each opens in its place, so it works the same beside the agents on a tablet.
 enum _Page {
-  appearance('Appearance', 'Theme and accent colour', Icons.palette_outlined),
-  notifications('Notifications', 'Alerts when an agent needs you or finishes', Icons.notifications_outlined),
-  chat('Chat', 'Default view, text size and what it shows', Icons.forum_outlined),
-  terminal('Terminal', 'Font size, zoom and volume keys', Icons.terminal),
-  message('Message bar', 'Its visibility and the Enter key', Icons.keyboard_outlined);
+  appearance(Icons.palette_outlined),
+  language(Icons.language),
+  notifications(Icons.notifications_outlined),
+  chat(Icons.forum_outlined),
+  terminal(Icons.terminal),
+  message(Icons.keyboard_outlined);
 
-  const _Page(this.title, this.about, this.icon);
-  final String title, about;
-
+  const _Page(this.icon);
   final IconData icon;
+
+  String title(AppLocalizations l10n) => switch (this) {
+        appearance => l10n.settingsAppearanceTitle,
+        language => l10n.settingsLanguageTitle,
+        notifications => l10n.settingsNotificationsTitle,
+        chat => l10n.settingsChatTitle,
+        terminal => l10n.settingsTerminalTitle,
+        message => l10n.settingsMessageBarTitle,
+      };
+
+  String about(AppLocalizations l10n) => switch (this) {
+        appearance => l10n.settingsAppearanceAbout,
+        language => l10n.settingsLanguageAbout,
+        notifications => l10n.settingsNotificationsAbout,
+        chat => l10n.settingsChatAbout,
+        terminal => l10n.settingsTerminalAbout,
+        message => l10n.settingsMessageBarAbout,
+      };
 }
 
 class SettingsScreen extends StatefulWidget {
@@ -29,7 +47,8 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   bool? _batteryOptimized;
-  _Page? _page; // null: the menu
+  _Page? _page; // null: the menu (defaults to appearance in wide mode)
+  bool _showChangelog = false;
   Future<int>? _savedSize;
 
   @override
@@ -60,6 +79,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
     Color(0xFF94A3B8), // slate
   ];
 
+  static const _languageOptions = <Locale?>[
+    null,
+    Locale('en'),
+    Locale('es'),
+    Locale('de'),
+    Locale('ca'),
+  ];
+
+  String _languageName(AppLocalizations l10n, Locale? locale) => switch (locale?.languageCode) {
+        null => l10n.langSystem,
+        'en' => l10n.langEnglish,
+        'es' => l10n.langSpanish,
+        'de' => l10n.langGerman,
+        'ca' => l10n.langCatalan,
+        _ => l10n.langSystem,
+      };
+
   @override
   Widget build(BuildContext context) {
     final client = widget.client;
@@ -68,45 +104,73 @@ class _SettingsScreenState extends State<SettingsScreen> {
           padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
           child: Text(title, style: Theme.of(context).textTheme.titleSmall?.copyWith(color: scheme.primary)),
         );
-    void openChangelog() => Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (context) => Scaffold(
-              appBar: AppBar(title: const Text("What's new")),
-              body: const SingleChildScrollView(
-                padding: EdgeInsets.fromLTRB(24, 8, 24, 24),
-                child: ChangelogView(changelog),
-              ),
+    void openChangelog(bool wide) {
+      if (wide) {
+        setState(() => _showChangelog = true);
+        return;
+      }
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => Scaffold(
+            appBar: AppBar(title: Text(context.l10n.settingsWhatsNew)),
+            body: const SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(24, 8, 24, 24),
+              child: ChangelogView(changelog),
             ),
           ),
-        );
+        ),
+      );
+    }
 
-    List<Widget> page() => switch (_page) {
-      null => [
-            for (final p in _Page.values)
-              ListTile(
-                leading: Icon(p.icon),
-                title: Text(p.title),
-                subtitle: Text(p.about),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => setState(() => _page = p),
-              ),
-            const Divider(),
+    List<Widget> menuTiles(AppLocalizations l10n, {required bool wide, required _Page activePage}) => [
+          for (final p in _Page.values)
             ListTile(
-              leading: const Icon(Icons.new_releases_outlined),
-              title: const Text("What's new"),
-              subtitle: Text('Version ${changelog.first.$1}'),
-              onTap: openChangelog,
+              leading: Icon(p.icon),
+              title: Text(p.title(l10n)),
+              subtitle: Text(
+                p == _Page.language && client.locale != null
+                    ? _languageName(l10n, client.locale)
+                    : p.about(l10n),
+              ),
+              selected: wide && !_showChangelog && activePage == p,
+              trailing: wide ? null : const Icon(Icons.chevron_right),
+              onTap: () => setState(() {
+                _page = p;
+                _showChangelog = false;
+              }),
             ),
-          ],
+          const Divider(),
+          ListTile(
+            leading: const Icon(Icons.new_releases_outlined),
+            title: Text(l10n.settingsWhatsNew),
+            subtitle: Text(l10n.settingsVersion(changelog.first.$1)),
+            selected: wide && _showChangelog,
+            onTap: () => openChangelog(wide),
+          ),
+        ];
+
+    List<Widget> page(AppLocalizations l10n, _Page current) => switch (current) {
       _Page.appearance => [
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: SegmentedButton<Brightness?>(
-                segments: const [
-                  ButtonSegment(value: null, label: Text('System'), icon: Icon(Icons.brightness_auto_outlined)),
-                  ButtonSegment(value: Brightness.light, label: Text('Light'), icon: Icon(Icons.light_mode_outlined)),
-                  ButtonSegment(value: Brightness.dark, label: Text('Dark'), icon: Icon(Icons.dark_mode_outlined)),
+                segments: [
+                  ButtonSegment(
+                    value: null,
+                    label: Text(l10n.settingsThemeSystem),
+                    icon: const Icon(Icons.brightness_auto_outlined),
+                  ),
+                  ButtonSegment(
+                    value: Brightness.light,
+                    label: Text(l10n.settingsThemeLight),
+                    icon: const Icon(Icons.light_mode_outlined),
+                  ),
+                  ButtonSegment(
+                    value: Brightness.dark,
+                    label: Text(l10n.settingsThemeDark),
+                    icon: const Icon(Icons.dark_mode_outlined),
+                  ),
                 ],
                 selected: {client.brightness},
                 onSelectionChanged: (s) => client.setBrightness(s.first),
@@ -121,7 +185,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   // Material You's accent, the default where there is one.
                   if (client.systemSeed case final color?)
                     IconButton.filled(
-                      tooltip: 'System',
+                      tooltip: l10n.settingsThemeSystem,
                       style: IconButton.styleFrom(backgroundColor: color),
                       icon: Icon(
                         client.pickedSeed == null ? Icons.check : Icons.wallpaper,
@@ -148,12 +212,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
           ],
+      _Page.language => [
+            for (final option in _languageOptions)
+              ListTile(
+                title: Text(_languageName(l10n, option)),
+                trailing: client.locale?.languageCode == option?.languageCode
+                    ? Icon(Icons.check, color: scheme.primary)
+                    : null,
+                onTap: () => client.setLocale(option),
+              ),
+          ],
       _Page.notifications => [
             SwitchListTile(
               secondary: const Icon(Icons.notifications_outlined),
-              title: const Text('Agent alerts'),
-              subtitle: const Text(
-                  'Alert when an agent on any saved machine needs input or finishes, even in the background.'),
+              title: Text(l10n.settingsAgentAlerts),
+              subtitle: Text(l10n.settingsAgentAlertsSubtitle),
               value: client.alerts,
               onChanged: client.setAlerts,
             ),
@@ -171,7 +244,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           const SizedBox(width: 12),
                           Expanded(
                             child: Text(
-                              'Battery optimization may pause background alerts when asleep.',
+                              l10n.settingsBatteryWarning,
                               style: TextStyle(color: scheme.onErrorContainer, fontSize: 13),
                             ),
                           ),
@@ -180,7 +253,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               client.askBattery();
                               _checkBattery();
                             },
-                            child: const Text('Fix'),
+                            child: Text(l10n.commonFix),
                           ),
                         ],
                       ),
@@ -189,38 +262,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               SwitchListTile(
                 secondary: const Icon(Icons.error_outline),
-                title: const Text('Needs you'),
-                subtitle: const Text('Alert when an agent is blocked or waiting for input'),
+                title: Text(l10n.settingsNeedsYou),
+                subtitle: Text(l10n.settingsNeedsYouSubtitle),
                 value: client.alertBlocked,
                 onChanged: client.setAlertBlocked,
               ),
               SwitchListTile(
                 secondary: const Icon(Icons.check_circle_outline),
-                title: const Text('Finished'),
-                subtitle: const Text('Alert when an agent finishes its task'),
+                title: Text(l10n.settingsFinished),
+                subtitle: Text(l10n.settingsFinishedSubtitle),
                 value: client.alertFinished,
                 onChanged: client.setAlertFinished,
               ),
               if (Platform.isAndroid)
                 ListTile(
                   leading: const Icon(Icons.notifications_active_outlined),
-                  title: const Text('System notification settings'),
-                  subtitle: const Text('Manage alert sounds, vibration, and channels'),
+                  title: Text(l10n.settingsSystemNotificationSettings),
+                  subtitle: Text(l10n.settingsSystemNotificationSettingsSubtitle),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: client.openNotificationSettings,
                 ),
               if (Platform.isLinux) ...[
                 SwitchListTile(
                   secondary: const Icon(Icons.volume_up_outlined),
-                  title: const Text('Sound'),
-                  subtitle: const Text('Play an audio alert tone'),
+                  title: Text(l10n.settingsSound),
+                  subtitle: Text(l10n.settingsSoundSubtitle),
                   value: client.alertSound,
                   onChanged: client.setAlertSound,
                 ),
                 SwitchListTile(
                   secondary: const Icon(Icons.desktop_windows_outlined),
-                  title: const Text('Desktop notifications'),
-                  subtitle: const Text('Show desktop notification banners on Linux'),
+                  title: Text(l10n.settingsDesktopNotifications),
+                  subtitle: Text(l10n.settingsDesktopNotificationsSubtitle),
                   value: client.alertDesktop,
                   onChanged: client.setAlertDesktop,
                 ),
@@ -228,88 +301,100 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
           ],
       _Page.chat => [
-            const ListTile(
-              leading: Icon(Icons.forum_outlined),
-              title: Text('Default view'),
-              subtitle: Text('What Claude, Antigravity and OpenCode agents open in. The button in the top bar switches just one. '
-                  'Other agents always open in their terminal.'),
+            ListTile(
+              leading: const Icon(Icons.forum_outlined),
+              title: Text(l10n.settingsDefaultView),
+              subtitle: Text(l10n.settingsDefaultViewSubtitle),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
               child: SegmentedButton<bool>(
-                segments: const [
-                  ButtonSegment(value: true, label: Text('Chat'), icon: Icon(Icons.forum_outlined)),
-                  ButtonSegment(value: false, label: Text('Terminal'), icon: Icon(Icons.terminal)),
+                segments: [
+                  ButtonSegment(
+                    value: true,
+                    label: Text(l10n.settingsViewChat),
+                    icon: const Icon(Icons.forum_outlined),
+                  ),
+                  ButtonSegment(
+                    value: false,
+                    label: Text(l10n.commonTerminal),
+                    icon: const Icon(Icons.terminal),
+                  ),
                 ],
                 selected: {client.chatByDefault},
                 onSelectionChanged: (s) => client.setChatByDefault(s.first),
               ),
             ),
-            section('Text size'),
+            section(l10n.settingsTextSize),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: SegmentedButton<double>(
-                segments: const [
-                  ButtonSegment(value: 0.875, label: Text('Small')),
-                  ButtonSegment(value: 1, label: Text('Default')),
-                  ButtonSegment(value: 1.125, label: Text('Large')),
+                segments: [
+                  ButtonSegment(value: 0.875, label: Text(l10n.settingsSizeSmall)),
+                  ButtonSegment(value: 1, label: Text(l10n.settingsSizeDefault)),
+                  ButtonSegment(value: 1.125, label: Text(l10n.settingsSizeLarge)),
                 ],
                 selected: {client.chatOptions.textScale},
                 onSelectionChanged: (s) => client.setChatOptions(textScale: s.first),
               ),
             ),
-            section('What the chat shows'),
+            section(l10n.settingsWhatChatShows),
             SwitchListTile(
               secondary: const Icon(Icons.psychology_outlined),
-              title: const Text('Thinking'),
-              subtitle: const Text("The agent's thoughts, when it shares them"),
+              title: Text(l10n.settingsThinking),
+              subtitle: Text(l10n.settingsThinkingSubtitle),
               value: client.chatOptions.thinking,
               onChanged: (v) => client.setChatOptions(thinking: v),
             ),
             SwitchListTile(
               secondary: const Icon(Icons.bolt_outlined),
-              title: const Text('Background events'),
-              subtitle: const Text('Finished background tasks and messages from other agents'),
+              title: Text(l10n.settingsBackgroundEvents),
+              subtitle: Text(l10n.settingsBackgroundEventsSubtitle),
               value: client.chatOptions.events,
               onChanged: (v) => client.setChatOptions(events: v),
             ),
             SwitchListTile(
               secondary: const Icon(Icons.linear_scale),
-              title: const Text('Message marks'),
-              subtitle: const Text('One on the right for each message of yours: tap to jump to it, or slide to find one'),
+              title: Text(l10n.settingsMessageMarks),
+              subtitle: Text(l10n.settingsMessageMarksSubtitle),
               value: client.chatOptions.rail,
               onChanged: (v) => client.setChatOptions(rail: v),
             ),
             SwitchListTile(
               secondary: const Icon(Icons.terminal),
-              title: const Text('Terminal button'),
-              subtitle: const Text('Show it in the top bar. When the agent needs you, Answer still opens the terminal.'),
+              title: Text(l10n.settingsTerminalButton),
+              subtitle: Text(l10n.settingsTerminalButtonSubtitle),
               value: client.chatTerminalButton,
               onChanged: client.setChatTerminalButton,
             ),
             if (client.saved case final saved?) ...[
-              section('On this phone'),
+              section(l10n.settingsOnThisPhone),
               FutureBuilder(
                 future: _savedSize ??= saved.size(),
                 builder: (context, size) => ListTile(
                   leading: const Icon(Icons.delete_outline),
-                  title: const Text('Clear saved chats'),
-                  subtitle: Text('The latest part of each chat is kept here, to read without a connection. '
-                      '${size.hasData ? 'Now ${(size.data! / 1e6).toStringAsFixed(1)} MB.' : ''}'),
+                  title: Text(l10n.settingsClearSavedChats),
+                  subtitle: Text([
+                    l10n.settingsClearSavedChatsSubtitle,
+                    if (size.hasData) l10n.settingsClearSavedChatsSize((size.data! / 1e6).toStringAsFixed(1)),
+                  ].join(' ')),
                   onTap: () async {
                     final messenger = ScaffoldMessenger.of(context);
+                    final clearedMsg = l10n.settingsSavedChatsCleared;
                     final ok = await showDialog<bool>(
                       context: context,
                       builder: (context) => AlertDialog(
-                        title: const Text('Clear saved chats?'),
-                        content: const Text("Without a connection there'll be nothing to read until each chat is opened again. "
-                            'The conversations stay on their computers.'),
+                        title: Text(context.l10n.settingsClearSavedChatsConfirmTitle),
+                        content: Text(context.l10n.settingsClearSavedChatsConfirmBody),
                         actions: [
-                          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+                          TextButton(
+                            onPressed: () => Navigator.pop(context, false),
+                            child: Text(context.l10n.commonCancel),
+                          ),
                           TextButton(
                             style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
                             onPressed: () => Navigator.pop(context, true),
-                            child: const Text('Clear'),
+                            child: Text(context.l10n.commonClear),
                           ),
                         ],
                       ),
@@ -318,7 +403,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     await client.clearSaved();
                     if (!mounted) return;
                     setState(() => _savedSize = null);
-                    messenger.showSnackBar(const SnackBar(content: Text('Saved chats cleared')));
+                    messenger.showSnackBar(SnackBar(content: Text(clearedMsg)));
                   },
                 ),
               ),
@@ -327,13 +412,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _Page.terminal => [
             ListTile(
               leading: const Icon(Icons.format_size),
-              title: const Text('Font size'),
-              subtitle: client.pinchZoom || (Platform.isAndroid && client.volumeKeys == VolumeKeys.fontSize) || Platform.isLinux
-                  ? Text('Or ${[
-                      if (Platform.isLinux) 'use Ctrl + / Ctrl -',
-                      if (client.pinchZoom) 'pinch the terminal',
-                      if (Platform.isAndroid && client.volumeKeys == VolumeKeys.fontSize) 'use the volume keys',
-                    ].join(', or ')}')
+              title: Text(l10n.settingsFontSize),
+              subtitle: client.pinchZoom ||
+                      (Platform.isAndroid && client.volumeKeys == VolumeKeys.fontSize) ||
+                      Platform.isLinux
+                  ? Text(l10n.settingsFontSizeOr([
+                      if (Platform.isLinux) l10n.settingsFontSizeCtrl,
+                      if (client.pinchZoom) l10n.settingsFontSizePinch,
+                      if (Platform.isAndroid && client.volumeKeys == VolumeKeys.fontSize) l10n.settingsFontSizeVolume,
+                    ].join(l10n.settingsFontSizeJoin)))
                   : null,
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -356,25 +443,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             SwitchListTile(
               secondary: const Icon(Icons.pinch_outlined),
-              title: const Text('Pinch to zoom'),
-              subtitle: const Text('Pinch the terminal with two fingers to change the font size'),
+              title: Text(l10n.settingsPinchToZoom),
+              subtitle: Text(l10n.settingsPinchToZoomSubtitle),
               value: client.pinchZoom,
               onChanged: client.setPinchZoom,
             ),
             // Only on Android, where the terminal screen takes them ([VolumeKeys]).
             if (Platform.isAndroid) ...[
-              const ListTile(
-                leading: Icon(Icons.volume_up_outlined),
-                title: Text('Volume keys'),
-                subtitle: Text('What the volume keys do while the terminal is on screen'),
+              ListTile(
+                leading: const Icon(Icons.volume_up_outlined),
+                title: Text(l10n.settingsVolumeKeys),
+                subtitle: Text(l10n.settingsVolumeKeysSubtitle),
               ),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: SegmentedButton<VolumeKeys>(
-                  segments: const [
-                    ButtonSegment(value: VolumeKeys.fontSize, label: Text('Font size'), icon: Icon(Icons.text_fields)),
-                    ButtonSegment(value: VolumeKeys.arrows, label: Text('↑ / ↓'), icon: Icon(Icons.unfold_more)),
-                    ButtonSegment(value: VolumeKeys.volume, label: Text('Volume'), icon: Icon(Icons.volume_up_outlined)),
+                  segments: [
+                    ButtonSegment(
+                      value: VolumeKeys.fontSize,
+                      label: Text(l10n.settingsFontSize),
+                      icon: const Icon(Icons.text_fields),
+                    ),
+                    const ButtonSegment(value: VolumeKeys.arrows, label: Text('↑ / ↓'), icon: Icon(Icons.unfold_more)),
+                    ButtonSegment(
+                      value: VolumeKeys.volume,
+                      label: Text(l10n.settingsVolumeKeysVolume),
+                      icon: const Icon(Icons.volume_up_outlined),
+                    ),
                   ],
                   selected: {client.volumeKeys},
                   onSelectionChanged: (s) => client.setVolumeKeys(s.first),
@@ -385,22 +480,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _Page.message => [
             SwitchListTile(
               secondary: const Icon(Icons.chat_bubble_outline),
-              title: const Text('Hide message bar'),
-              subtitle: const Text('Hide the message box and control keys under the terminal. The chat keeps its message box.'),
+              title: Text(l10n.settingsHideMessageBar),
+              subtitle: Text(l10n.settingsHideMessageBarSubtitle),
               value: client.hideMessageTerminal,
               onChanged: client.setHideMessageTerminal,
             ),
-            const ListTile(
-              leading: Icon(Icons.keyboard_return_outlined),
-              title: Text('Enter key'),
-              subtitle: Text('What Enter does in the message box'),
+            ListTile(
+              leading: const Icon(Icons.keyboard_return_outlined),
+              title: Text(l10n.settingsEnterKey),
+              subtitle: Text(l10n.settingsEnterKeySubtitle),
             ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: SegmentedButton<EnterBehavior>(
-                segments: const [
-                  ButtonSegment(value: EnterBehavior.newline, label: Text('New line'), icon: Icon(Icons.wrap_text)),
-                  ButtonSegment(value: EnterBehavior.send, label: Text('Send'), icon: Icon(Icons.send_outlined)),
+                segments: [
+                  ButtonSegment(
+                    value: EnterBehavior.newline,
+                    label: Text(l10n.settingsEnterNewLine),
+                    icon: const Icon(Icons.wrap_text),
+                  ),
+                  ButtonSegment(
+                    value: EnterBehavior.send,
+                    label: Text(l10n.commonSend),
+                    icon: const Icon(Icons.send_outlined),
+                  ),
                 ],
                 selected: {client.enterBehavior},
                 onSelectionChanged: (s) => client.setEnterBehavior(s.first),
@@ -411,47 +514,90 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
     return ListenableBuilder(
       listenable: client,
-      builder: (context, _) => PopScope(
-        // Back leaves a page for the menu first.
-        canPop: _page == null,
-        onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) setState(() => _page = null);
-        },
-        child: Scaffold(
-        appBar: AppBar(
-          automaticallyImplyLeading: widget.onClose == null,
-          leading: _page != null
-              ? BackButton(onPressed: () => setState(() => _page = null))
-              : widget.onClose != null
-              ? IconButton(
-                  icon: const Icon(Icons.close),
-                  tooltip: 'Close',
-                  onPressed: widget.onClose,
-                )
-              : null,
-          title: Text(_page == null ? 'Settings' : _page!.title),
-          actions: [
-            Padding(
-              padding: const EdgeInsets.only(right: 12),
-              child: TextButton(
-                onPressed: openChangelog,
-                child: Text(
-                  'v${changelog.first.$1}',
-                  style: Theme.of(context).textTheme.labelLarge?.copyWith(color: scheme.onSurfaceVariant),
+      builder: (context, _) {
+        final l10n = context.l10n;
+        final size = MediaQuery.sizeOf(context);
+        final wide = size.width >= 840 && size.shortestSide >= 600;
+        final activePage = _page ?? _Page.appearance;
+        return PopScope(
+          // Back leaves a page for the menu first on narrow screens.
+          canPop: wide || _page == null,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) setState(() => _page = null);
+          },
+          child: Scaffold(
+            appBar: AppBar(
+              automaticallyImplyLeading: widget.onClose == null,
+              leading: wide
+                  ? widget.onClose != null
+                      ? IconButton(
+                          icon: const Icon(Icons.close),
+                          tooltip: l10n.commonClose,
+                          onPressed: widget.onClose,
+                        )
+                      : const BackButton()
+                  : _page != null
+                      ? BackButton(onPressed: () => setState(() => _page = null))
+                      : widget.onClose != null
+                          ? IconButton(
+                              icon: const Icon(Icons.close),
+                              tooltip: l10n.commonClose,
+                              onPressed: widget.onClose,
+                            )
+                          : null,
+              title: Text(wide || _page == null ? l10n.settingsTitle : _page!.title(l10n)),
+              actions: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 12),
+                  child: TextButton(
+                    onPressed: () => openChangelog(wide),
+                    child: Text(
+                      'v${changelog.first.$1}',
+                      style: Theme.of(context).textTheme.labelLarge?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                  ),
                 ),
-              ),
+              ],
             ),
-          ],
-        ),
-        body: ListView(
-          key: ValueKey(_page), // each page starts at its top
-          children: [
-            ...page(),
-            const SizedBox(height: 16),
-          ],
-        ),
-      ),
-      ),
+            body: wide
+                ? Row(
+                    children: [
+                      SizedBox(
+                        width: 320,
+                        child: ListView(
+                          children: menuTiles(l10n, wide: true, activePage: activePage),
+                        ),
+                      ),
+                      const VerticalDivider(width: 1),
+                      Expanded(
+                        child: _showChangelog
+                            ? const SingleChildScrollView(
+                                padding: EdgeInsets.fromLTRB(24, 8, 24, 24),
+                                child: ChangelogView(changelog),
+                              )
+                            : ListView(
+                                key: ValueKey(activePage),
+                                children: [
+                                  const SizedBox(height: 16),
+                                  ...page(l10n, activePage),
+                                  const SizedBox(height: 16),
+                                ],
+                              ),
+                      ),
+                    ],
+                  )
+                : ListView(
+                    key: ValueKey(_page), // each page starts at its top
+                    children: [
+                      ...(_page == null
+                          ? menuTiles(l10n, wide: false, activePage: activePage)
+                          : page(l10n, _page!)),
+                      const SizedBox(height: 16),
+                    ],
+                  ),
+          ),
+        );
+      },
     );
   }
 }

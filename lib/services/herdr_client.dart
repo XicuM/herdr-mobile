@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../l10n/l10n.dart';
 import '../models/model_switch.dart';
 import 'attached_image.dart';
 import '../models/delivery.dart';
@@ -64,6 +65,9 @@ class _Conn {
   /// Why the last attempt to connect failed, in words the user can act on, until one succeeds.
   String? failure;
 
+  /// True when [failure] is a changed SSH host key error.
+  bool hostKeyError = false;
+
   /// The link Tailscale SSH sent to approve this phone (its check mode), while it holds the login for it.
   String? approve;
 
@@ -118,6 +122,7 @@ class HerdrClientService extends ChangeNotifier {
   Color? _systemSeed;
   CorePalette? _systemPalette;
   Brightness? _brightness;
+  Locale? _locale;
   List<String> _machines = [];
   Map<String, String> _names = {};
 
@@ -604,11 +609,21 @@ class HerdrClientService extends ChangeNotifier {
   /// Light or dark; null follows the system.
   Brightness? get brightness => _brightness;
 
+  /// Selected app locale; null follows the system locale.
+  Locale? get locale => _locale;
+
+  /// Localized strings for [locale] (or the platform locale when null).
+  AppLocalizations get l10n => l10nFor(_locale);
+
   bool isConnected(String m) => _conns[m]?.connected ?? false;
 
   /// Why [m] can't be shown: why its connection failed (e.g. the key isn't authorized there), or, once
   /// connected, why its line from the machine that reaches it is down; null once it can.
   String? errorOf(String m) => isConnected(m) ? _conns[m]?.error : _conns[m]?.failure;
+
+  /// Whether [m]'s current error is a changed SSH host key.
+  bool isHostKeyError(String m) =>
+      (_conns[m]?.hostKeyError ?? false) || (errorOf(m)?.toLowerCase().contains('host key') ?? false);
 
   /// The link to approve this phone in Tailscale while [m]'s Tailscale SSH holds the login for it, else null.
   String? approvalOf(String m) => _conns[m]?.approve;
@@ -708,6 +723,7 @@ class HerdrClientService extends ChangeNotifier {
 
   /// What [m]'s agents are doing, e.g. "1 needs you · 2 working", in the alerts' words.
   String summaryOf(String m) {
+    final t = l10n;
     final counts = <String, int>{};
     for (final a in _agentsShown(m)) {
       // `done` lasts only until the pane is viewed: it is idle all the same.
@@ -715,12 +731,12 @@ class HerdrClientService extends ChangeNotifier {
       counts[status] = (counts[status] ?? 0) + 1;
     }
     final text = [
-      if (counts['blocked'] case final n?) '$n ${n == 1 ? 'needs' : 'need'} you',
-      if (counts['working'] case final n?) '$n working',
-      if (counts['monitoring'] case final n?) '$n monitoring',
-      if (counts['idle'] case final n?) '$n idle',
+      if (counts['blocked'] case final n?) t.notifSummaryNeedsYou(n),
+      if (counts['working'] case final n?) t.notifSummaryWorking(n),
+      if (counts['monitoring'] case final n?) t.notifSummaryMonitoring(n),
+      if (counts['idle'] case final n?) t.notifSummaryIdle(n),
     ].join(' · ');
-    return text.isEmpty ? 'No agents' : text;
+    return text.isEmpty ? t.notifNoAgents : text;
   }
 
   /// Background alerts: a foreground service keeps the connections open, with an ongoing notification
@@ -1737,6 +1753,11 @@ class HerdrClientService extends ChangeNotifier {
     final seed = p.getInt('theme_seed');
     if (seed != null) _seed = Color(seed);
     _brightness = Brightness.values.asNameMap()[p.getString('theme_mode')];
+    final savedLocale = p.getString('app_locale');
+    _locale = savedLocale != null &&
+            AppLocalizations.supportedLocales.any((l) => l.languageCode == savedLocale)
+        ? Locale(savedLocale)
+        : null;
     _keyBar = p.getBool('show_keys') ?? false;
     _volumeKeys = VolumeKeys.values.asNameMap()[p.getString('volume_keys')] ?? VolumeKeys.fontSize;
     _pinchZoom = p.getBool('pinch_zoom') ?? true;
@@ -1833,19 +1854,20 @@ class HerdrClientService extends ChangeNotifier {
     final blocked = agents.where((a) => a.status == 'blocked').length;
     final working = agents.where((a) => a.status == 'working').length;
     final monitoring = agents.where((a) => a.status == 'monitoring').length;
+    final t = l10n;
     final title = !on.any(isConnected)
-        ? 'Reconnecting…'
+        ? t.commonReconnecting
         : blocked > 0
-            ? '$blocked ${blocked == 1 ? 'agent needs' : 'agents need'} you'
+            ? t.notifAgentsNeedYou(blocked)
             : working > 0
-                ? '$working ${working == 1 ? 'agent' : 'agents'} working'
+                ? t.notifAgentsWorking(working)
                 : monitoring > 0
-                    ? '$monitoring ${monitoring == 1 ? 'agent' : 'agents'} monitoring'
+                    ? t.notifAgentsMonitoring(monitoring)
                     : agents.isEmpty
-                        ? 'No agents running'
-                        : 'All agents idle';
+                        ? t.notifNoAgentsRunning
+                        : t.notifAllAgentsIdle;
     final text = [
-      for (final m in on) '${nameOf(m)}: ${isConnected(m) ? summaryOf(m) : errorOf(m) ?? 'reconnecting…'}'
+      for (final m in on) '${nameOf(m)}: ${isConnected(m) ? summaryOf(m) : errorOf(m) ?? t.notifReconnecting}'
     ].join('\n');
     final next = (title, text);
     if (!_statusSent || _lastStatus != next) {
@@ -1917,6 +1939,7 @@ class HerdrClientService extends ChangeNotifier {
         ..dialing = false
         ..connected = true
         ..failure = null
+        ..hostKeyError = false
         ..fails = 0);
       if (!listening) return; // closed meanwhile: _close disposed it
       final dropped = link;
@@ -1931,6 +1954,8 @@ class HerdrClientService extends ChangeNotifier {
       if (c.attempt != attempt) return;
       final held = c.approve != null;
       c.approve = null;
+      final text = '$e'.toLowerCase();
+      c.hostKeyError = !held && m != 'local' && (text.contains('hostkey') || text.contains('host key'));
       c.failure = held && e is TimeoutException ? "This phone wasn't approved in Tailscale in time" : _words(m, e);
       debugPrint('Could not connect to $m: $e');
       _dropped(m, c, link, null);
@@ -2919,6 +2944,13 @@ fi
         .then((p) => brightness == null ? p.remove('theme_mode') : p.setString('theme_mode', brightness.name));
   }
 
+  void setLocale(Locale? locale) {
+    _locale = locale;
+    notifyListeners();
+    SharedPreferences.getInstance()
+        .then((p) => locale == null ? p.remove('app_locale') : p.setString('app_locale', locale.languageCode));
+  }
+
   void _setActive(String m) {
     _machine = m;
     SharedPreferences.getInstance().then((p) => p.setString('hc_active', m));
@@ -3594,8 +3626,8 @@ fi
       if (finished && !_alertFinished) continue;
       final agentName = (agent?.name.isNotEmpty == true ? agent?.name : wasAgent?.name) ?? '';
       // "Claude needs you", what it's on, and where it runs.
-      final who = agentName.isEmpty ? 'An agent' : agentName[0].toUpperCase() + agentName.substring(1);
-      final title = '$who ${blocked ? 'needs you' : 'finished'}';
+      final who = agentName.isEmpty ? l10n.notifAnAgent : agentName[0].toUpperCase() + agentName.substring(1);
+      final title = blocked ? l10n.notifWhoNeedsYou(who) : l10n.notifWhoFinished(who);
       final place = [now.placeOf(pane), nameOf(m)].where((s) => s.isNotEmpty).join(' · ');
       final iconName = agentName.isNotEmpty ? agentName : pane.terminalTitle;
       final iconBytes = agentIconBytes(iconName);

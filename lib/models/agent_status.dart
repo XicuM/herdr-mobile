@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:material_color_utilities/material_color_utilities.dart';
+import '../l10n/l10n.dart';
 
 /// Each status's dot colour, and how it reads in text.
 enum AgentStatus {
@@ -13,6 +14,16 @@ enum AgentStatus {
   const AgentStatus(this.color, this.label);
   final Color color;
   final String label;
+
+  /// Localized display label for this status.
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+        working => l10n.statusWorking,
+        blocked => l10n.statusBlocked,
+        monitoring => l10n.statusMonitoring,
+        done => l10n.statusDone,
+        idle => l10n.statusIdle,
+        unknown => '',
+      };
 
   static const draftColor = Color(0xFFFAB387); // peach
 
