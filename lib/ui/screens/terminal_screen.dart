@@ -3080,7 +3080,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     final wsPanes = snapshot == null || workspace == null
         ? const <PaneModel>[]
         : snapshot.panes.where((p) => p.workspaceId == workspace.id).toList();
-    final showTabStrip = wsTabs.length > 1 || wsPanes.length > 1;
+    final showTabStrip = wsTabs.isNotEmpty || wsPanes.isNotEmpty;
     final appBarActions = <Widget>[
       // Switches the pane between its chat and its terminal, in one place both ways.
       if (pane != null && client.canChat(client.machine, pane.id) && (!chat || client.chatTerminalButton))
@@ -3184,8 +3184,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
         ),
         actions: appBarActions,
         // The workspace's tabs: top-rounded tabs, the current one filled with the terminal's background so it
-        // joins the terminal below, with its ×, and a + after the last. In Chat as in the terminal; hidden
-        // only while there's one, when the header's sheet has New tab.
+        // joins the terminal below, with its ×, and a + after the last. Always shown in Chat as in the terminal
+        // while the workspace has tabs.
         bottom: !showTabStrip
             ? connecting
                 ? const PreferredSize(

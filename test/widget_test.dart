@@ -4296,7 +4296,7 @@ void main() {
   });
 
   group('Phase 2 TerminalScreen De-clutter', () {
-    testWidgets('Single-tab workspace hides tab strip and header opens tabs sheet with New tab and Switch space',
+    testWidgets('Single-tab workspace shows tab strip and header opens tabs sheet with New tab and Switch space',
         (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
       final client = HerdrClientService()
@@ -4318,7 +4318,7 @@ void main() {
       await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
       await tester.pump();
 
-      expect(find.byTooltip('New tab'), findsNothing);
+      expect(find.byTooltip('New tab'), findsOneWidget);
       await tester.tap(find.byTooltip('Workspace & tabs'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
