@@ -159,7 +159,7 @@
   "homeWelcomeBody": "Herdr Mobile es un control remoto para Herdr, la aplicación de terminales y agentes de programación con IA.\n\n1. Instala Herdr (o herdr-core) en cada equipo y activa SSH.\n2. Asegúrate de que este teléfono pueda alcanzarlo, por ejemplo en la misma red de Tailscale.\n3. Añade cada equipo con su destino SSH (yo@portatil), copia el comando de inicio de sesión y ejecútalo una vez en ese equipo (Tailscale SSH no lo necesita).\n\nTodos los agentes de cada equipo aparecen aquí, primero los que te necesitan. Toca uno para abrir su terminal, mantén pulsado para ver su menú y toca su icono para elegir varios. Desliza a los lados para cambiar entre Agentes, Espacios y Equipos. En una terminal, sus pestañas están bajo la barra superior; escribe en el cuadro de abajo, con autocorrección y voz, y pellizca para cambiar el tamaño de fuente.",
   "homeAddAMachine": "Añadir un equipo",
   "homeAddMachine": "Añadir equipo",
-  "homeNew": "Nuevo",
+  "homeNew": "Nuevo agente",
   "homeNewSpace": "Nuevo espacio",
   "homeOpenTerminal": "Abrir terminal",
   "homePin": "Fijar",
@@ -340,5 +340,7 @@
   "hibernateJustNow": "ahora mismo",
   "hibernateAgo": "Hibernado {when}",
   "hibernateWhenIdleFor": "Hibernar tras inactividad",
-  "hibernateOff": "No"
+  "hibernateOff": "No",
+  "terminalReadRepliesAloud": "Leer respuestas en voz alta",
+  "terminalCloseSpace": "Cerrar espacio"
 }

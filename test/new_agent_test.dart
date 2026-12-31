@@ -152,7 +152,7 @@ void main() {
     final (client, calls) = await phone();
     client.setLastNew(m, code, installed.last);
     await show(tester, client);
-    await tester.tap(find.byTooltip('New'));
+    await tester.tap(find.byTooltip('New Agent'));
     await settle(tester);
     final sheet = find.byType(BottomSheet);
     expect(find.descendant(of: sheet, matching: find.text('app')), findsOneWidget); // the last space
@@ -179,7 +179,7 @@ void main() {
   testWidgets('An agent starting is waited for, and nothing can be typed at it meanwhile', (tester) async {
     final (client, _) = await phone();
     await show(tester, client);
-    await tester.tap(find.byTooltip('New'));
+    await tester.tap(find.byTooltip('New Agent'));
     await settle(tester);
     await tester.tap(find.text('Claude Code'));
     await settle(tester);
@@ -213,7 +213,7 @@ void main() {
     }
   });
 
-  testWidgets("An agent's ⋮ renames, pins, mutes and closes it, back to the list, with Undo", (tester) async {
+  testWidgets("The top bar's ⋮ shows terminal/chat toggle, read aloud and close space, back to the list with Undo", (tester) async {
     final (client, calls) = await phone();
     await show(tester, client);
     await tester.tap(find.text('Trip to Rome'));
@@ -221,10 +221,13 @@ void main() {
     expect(find.byType(ChatView), findsOneWidget);
     await tester.tap(find.byTooltip('More'));
     await settle(tester);
-    for (final item in ['Rename', 'Pin', 'Mute', 'Close agent']) {
+    for (final item in ['Show terminal', 'Close space']) {
       expect(find.text(item), findsOneWidget, reason: item);
     }
-    await tester.tap(find.text('Close agent'));
+    for (final removed in ['Rename', 'Pin', 'Mute', 'Close agent']) {
+      expect(find.text(removed), findsNothing, reason: removed);
+    }
+    await tester.tap(find.text('Close space'));
     await settle(tester);
     expect(find.byType(TerminalScreen), findsNothing);
     expect(find.text('Trip to Rome'), findsNothing);

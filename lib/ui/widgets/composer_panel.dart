@@ -398,10 +398,11 @@ class ModelPromptCard extends StatelessWidget {
 
 /// The agent's current task checklist, shown above the message box when toggled.
 class TaskPanel extends StatelessWidget {
-  const TaskPanel({super.key, required this.taskList, required this.active});
+  const TaskPanel({super.key, required this.taskList, required this.active, this.showHeader = true});
 
   final TaskList taskList;
   final bool active;
+  final bool showHeader;
 
   @override
   Widget build(BuildContext context) {
@@ -420,24 +421,25 @@ class TaskPanel extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
-          child: Row(
-            children: [
-              Icon(
-                taskList.allDone ? Icons.task_alt : Icons.checklist,
-                size: 18,
-                color: taskList.allDone ? doneColor : scheme.onSurfaceVariant,
-              ),
-              const SizedBox(width: 8),
-              Expanded(child: Text(context.l10n.composerTasks, style: theme.textTheme.titleSmall)),
-              Text(
-                '${taskList.completedCount}/${tasks.length}',
-                style: theme.textTheme.labelMedium?.copyWith(color: countColor),
-              ),
-            ],
+        if (showHeader)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+            child: Row(
+              children: [
+                Icon(
+                  taskList.allDone ? Icons.task_alt : Icons.checklist,
+                  size: 18,
+                  color: taskList.allDone ? doneColor : scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 8),
+                Expanded(child: Text(context.l10n.composerTasks, style: theme.textTheme.titleSmall)),
+                Text(
+                  '${taskList.completedCount}/${tasks.length}',
+                  style: theme.textTheme.labelMedium?.copyWith(color: countColor),
+                ),
+              ],
+            ),
           ),
-        ),
         LinearProgressIndicator(
           value: taskList.completedCount / tasks.length,
           minHeight: 2,

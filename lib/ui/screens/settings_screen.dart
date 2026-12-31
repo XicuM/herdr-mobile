@@ -360,13 +360,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
               value: client.chatOptions.rail,
               onChanged: (v) => client.setChatOptions(rail: v),
             ),
-            SwitchListTile(
-              secondary: const Icon(Icons.terminal),
-              title: Text(l10n.settingsTerminalButton),
-              subtitle: Text(l10n.settingsTerminalButtonSubtitle),
-              value: client.chatTerminalButton,
-              onChanged: client.setChatTerminalButton,
-            ),
             if (client.saved case final saved?) ...[
               section(l10n.settingsOnThisPhone),
               FutureBuilder(

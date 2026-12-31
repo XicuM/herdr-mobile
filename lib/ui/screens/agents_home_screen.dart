@@ -913,7 +913,9 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
           },
           child: Scaffold(
               floatingActionButton: wide ? null : fab,
-              bottomNavigationBar: wide ? null : navBar,
+              bottomNavigationBar: wide || navBar == null
+                  ? null
+                  : CompositedTransformTarget(link: homeBottomBarLink, child: navBar),
               appBar: wide ? null : bar,
               body: wide
                   ? Row(

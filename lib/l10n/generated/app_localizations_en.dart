@@ -496,7 +496,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get homeAddMachine => 'Add machine';
 
   @override
-  String get homeNew => 'New';
+  String get homeNew => 'New Agent';
 
   @override
   String get homeNewSpace => 'New space';
@@ -1147,4 +1147,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get hibernateOff => 'Off';
 
   @override
+  String get terminalReadRepliesAloud => 'Read replies aloud';
+
+  @override
+  String get terminalCloseSpace => 'Close space';
 }

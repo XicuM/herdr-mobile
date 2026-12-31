@@ -159,7 +159,7 @@
   "homeWelcomeBody": "Herdr Mobile és un comandament a distància per a Herdr, l'aplicació de terminals i agents de programació amb IA.\n\n1. Instal·la Herdr (o herdr-core) a cada equip i activa SSH.\n2. Assegura't que aquest telèfon hi arribi, per exemple a la mateixa xarxa de Tailscale.\n3. Afegeix cada equip amb el seu destí SSH (jo@portatil), copia l'ordre d'inici de sessió i executa-la una vegada a aquell equip (Tailscale SSH no la necessita).\n\nTots els agents de cada equip apareixen aquí, primer els que et necessiten. Toca'n un per obrir el terminal, mantén premut per veure el menú i toca la icona per triar-ne diversos. Llisca cap als costats per canviar entre Agents, Espais i Equips. En un terminal, les pestanyes són sota la barra superior; escriu al quadre de baix, amb autocorrecció i veu, i pessiga per canviar la mida de la lletra.",
   "homeAddAMachine": "Afegeix un equip",
   "homeAddMachine": "Afegeix equip",
-  "homeNew": "Nou",
+  "homeNew": "Nou agent",
   "homeNewSpace": "Nou espai",
   "homeOpenTerminal": "Obre el terminal",
   "homePin": "Fixa",
@@ -340,5 +340,7 @@
   "hibernateJustNow": "ara mateix",
   "hibernateAgo": "Hibernat {when}",
   "hibernateWhenIdleFor": "Hibernar després d'inactivitat",
-  "hibernateOff": "No"
+  "hibernateOff": "No",
+  "terminalReadRepliesAloud": "Llegir respostes en veu alta",
+  "terminalCloseSpace": "Tancar espai"
 }

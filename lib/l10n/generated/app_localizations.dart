@@ -1029,7 +1029,7 @@ abstract class AppLocalizations {
   /// No description provided for @homeNew.
   ///
   /// In en, this message translates to:
-  /// **'New'**
+  /// **'New Agent'**
   String get homeNew;
 
   /// No description provided for @homeNewSpace.
@@ -2069,6 +2069,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Off'**
   String get hibernateOff;
+
+  /// No description provided for @terminalReadRepliesAloud.
+  ///
+  /// In en, this message translates to:
+  /// **'Read replies aloud'**
+  String get terminalReadRepliesAloud;
+
+  /// No description provided for @terminalCloseSpace.
+  ///
+  /// In en, this message translates to:
+  /// **'Close space'**
+  String get terminalCloseSpace;
 }
 
 class _AppLocalizationsDelegate

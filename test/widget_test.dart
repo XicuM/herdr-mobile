@@ -623,7 +623,7 @@ void main() {
       }
 
       expect(find.byType(NavigationBar), findsOneWidget);
-      expect(find.descendant(of: find.byType(FloatingActionButton), matching: find.byTooltip('New')), findsOneWidget);
+      expect(find.descendant(of: find.byType(FloatingActionButton), matching: find.byTooltip('New Agent')), findsOneWidget);
       await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Spaces')));
       await settle();
       expect(find.descendant(of: find.byType(WorkspaceList), matching: find.text('backend')), findsOneWidget);
@@ -674,9 +674,10 @@ void main() {
         ], agents: []))
         ..selectPane('w1:p0');
       await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
-      // Its changed file count inside the context pill in the message box.
+      // Its changed file count in the top bar.
       final chip = find.byTooltip('Changes');
-      expect(find.descendant(of: chip, matching: find.text('±3')), findsOneWidget);
+      expect(find.descendant(of: find.byType(AppBar), matching: chip), findsOneWidget);
+      expect(find.descendant(of: chip, matching: find.text('3')), findsOneWidget);
       await tester.tap(chip);
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
@@ -3899,6 +3900,143 @@ void main() {
       expect(find.text('Tab closed'), findsNothing);
       expect(closed, isFalse);
     });
+
+    testWidgets('closeWithUndo with above: null sits above homeBottomBarLink', (tester) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final navKey = GlobalKey();
+      final client = HerdrClientService();
+      var closed = false;
+      late BuildContext scaffoldContext;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) {
+                scaffoldContext = ctx;
+                return const SizedBox.expand();
+              },
+            ),
+            bottomNavigationBar: CompositedTransformTarget(
+              link: homeBottomBarLink,
+              child: NavigationBar(
+                key: navKey,
+                destinations: const [
+                  NavigationDestination(icon: Icon(Icons.smart_toy), label: 'Agents'),
+                  NavigationDestination(icon: Icon(Icons.workspaces), label: 'Spaces'),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      closeWithUndo(scaffoldContext, client, 'Tab closed', ['m/t1'], () async {
+        closed = true;
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      final navTop = tester.getTopLeft(find.byKey(navKey)).dy;
+      final snackMaterial = find.ancestor(
+        of: find.text('Tab closed'),
+        matching: find.byType(Material),
+      ).first;
+      expect(tester.getBottomLeft(snackMaterial).dy, closeTo(navTop - 8, 0.5));
+
+      await tester.tap(find.text('Undo'));
+      await tester.pump();
+      expect(find.text('Tab closed'), findsNothing);
+      expect(closed, isFalse);
+    });
+
+    testWidgets('closeWithUndo moves above homeBottomBarLink after pushed route pops', (tester) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final navKey = GlobalKey();
+      final termBarLink = LayerLink();
+      final termBarKey = GlobalKey();
+      final client = HerdrClientService();
+      var closed = false;
+      late BuildContext homeContext;
+      late BuildContext termContext;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) {
+                homeContext = ctx;
+                return const SizedBox.expand();
+              },
+            ),
+            bottomNavigationBar: CompositedTransformTarget(
+              link: homeBottomBarLink,
+              child: NavigationBar(
+                key: navKey,
+                destinations: const [
+                  NavigationDestination(icon: Icon(Icons.smart_toy), label: 'Agents'),
+                  NavigationDestination(icon: Icon(Icons.workspaces), label: 'Spaces'),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      Navigator.of(homeContext).push(
+        MaterialPageRoute<void>(
+          builder: (_) => Scaffold(
+            body: Builder(
+              builder: (ctx) {
+                termContext = ctx;
+                return Column(
+                  children: [
+                    const Expanded(child: SizedBox()),
+                    CompositedTransformTarget(
+                      link: termBarLink,
+                      child: SizedBox(key: termBarKey, width: 400, height: 120),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      closeWithUndo(termContext, client, 'Tab closed', ['m/t1'], () async {
+        closed = true;
+      }, above: termBarLink);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      final termBarTop = tester.getTopLeft(find.byKey(termBarKey)).dy;
+      final snackMaterial = find.ancestor(
+        of: find.text('Tab closed'),
+        matching: find.byType(Material),
+      ).first;
+      expect(tester.getBottomLeft(snackMaterial).dy, closeTo(termBarTop - 8, 0.5));
+
+      Navigator.of(termContext).pop();
+      await tester.pumpAndSettle();
+
+      final navTop = tester.getTopLeft(find.byKey(navKey)).dy;
+      expect(tester.getBottomLeft(snackMaterial).dy, closeTo(navTop - 8, 0.5));
+
+      await tester.tap(find.text('Undo'));
+      await tester.pump();
+      expect(find.text('Tab closed'), findsNothing);
+      expect(closed, isFalse);
+    });
   });
 
   group('Consistency fixes', () {
@@ -4166,7 +4304,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       // Open + New sheet on Agents and pick Terminal.
-      await tester.tap(find.byTooltip('New'));
+      await tester.tap(find.byTooltip('New Agent'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('Terminal'), findsOneWidget);
@@ -4641,13 +4779,21 @@ void main() {
       await tester.pump();
 
       expect(find.byType(ChatView), findsOneWidget);
-      await tester.tap(find.byTooltip('Show terminal'));
+      await tester.tap(find.byTooltip('More'));
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('Show terminal'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
       expect(find.byType(ChatView), findsNothing);
       expect(find.text('Terminal view'), findsNothing);
 
-      await tester.tap(find.byTooltip('Show as chat'));
+      await tester.tap(find.byTooltip('More'));
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('Show as chat'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
       expect(find.byType(ChatView), findsOneWidget);
     });
   });
@@ -4950,6 +5096,103 @@ void main() {
 
       expect(find.text('💰'), findsOneWidget);
       expect(find.text('🧠'), findsOneWidget);
+    });
+
+    testWidgets('Tab chips show hibernated over muted icon, and tab menu includes agent actions', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = HerdrClientService()
+        ..setMachines(['m1'], ['m1=box'])
+        ..switchMachine('m1')
+        ..setMuted('p1', true, 'm1')
+        ..setMuted('p2', true, 'm1')
+        ..setSnapshotForTesting(SessionSnapshot(
+          workspaces: [
+            WorkspaceModel(id: 'w1', number: 1, label: 'app', agentStatus: 'idle'),
+          ],
+          tabs: [
+            TabModel(id: 't1', workspaceId: 'w1', number: 1, label: 'Both', agentStatus: 'idle'),
+            TabModel(id: 't2', workspaceId: 'w1', number: 2, label: 'Muted', agentStatus: 'idle'),
+            TabModel(id: 't3', workspaceId: 'w1', number: 3, label: 'Plain', agentStatus: 'idle'),
+          ],
+          panes: [
+            PaneModel(id: 'p1', workspaceId: 'w1', tabId: 't1', focused: true, terminalTitle: '', agentStatus: 'idle'),
+            PaneModel(id: 'p2', workspaceId: 'w1', tabId: 't2', focused: false, terminalTitle: '', agentStatus: 'idle'),
+            PaneModel(id: 'p3', workspaceId: 'w1', tabId: 't3', focused: false, terminalTitle: '', agentStatus: 'idle'),
+          ],
+          agents: [
+            AgentModel(name: 'claude', paneId: 'p1', status: 'idle'),
+            AgentModel(name: 'claude', paneId: 'p2', status: 'idle'),
+            AgentModel(name: 'claude', paneId: 'p3', status: 'idle'),
+          ],
+          hibernated: const [
+            HibernatedAgent(
+              paneId: 'p1',
+              agentKey: 'claude',
+              agentName: 'Claude Code',
+              command: 'claude --resume abc',
+              title: 'Sleeping',
+              sleepAt: 1000,
+            ),
+          ],
+        ))
+        ..selectPane('p1');
+      await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
+      await tester.pump();
+
+      final appBar = find.byType(AppBar);
+      // p1 is both hibernated and muted: only bedtime icon shows (not muted icon).
+      expect(find.descendant(of: appBar, matching: find.byIcon(Icons.bedtime_outlined)), findsOneWidget);
+      // p2 is only muted: muted icon shows.
+      expect(find.descendant(of: appBar, matching: find.byIcon(Icons.notifications_off_outlined)), findsOneWidget);
+
+      // Long-press on p2's tab shows agent actions (Pin, Unmute, Close tab).
+      await tester.longPress(find.descendant(of: appBar, matching: find.text('Muted')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Pin'), findsOneWidget);
+      expect(find.text('Unmute'), findsOneWidget);
+      expect(find.text('Close tab'), findsOneWidget);
+    });
+
+    testWidgets('Usage button sits to the left of the model selector', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = HerdrClientService()
+        ..setMachines(['m1'], ['m1=box'])
+        ..switchMachine('m1')
+        ..setSnapshotForTesting(SessionSnapshot(
+          workspaces: [
+            WorkspaceModel(id: 'w1', number: 1, label: 'app', agentStatus: 'idle'),
+          ],
+          tabs: [
+            TabModel(id: 't1', workspaceId: 'w1', number: 1, label: 'One', agentStatus: 'idle'),
+          ],
+          panes: [
+            PaneModel(id: 'p1', workspaceId: 'w1', tabId: 't1', focused: true, terminalTitle: '', agentStatus: 'idle'),
+          ],
+          agents: [
+            AgentModel(
+              name: 'claude',
+              paneId: 'p1',
+              status: 'idle',
+              usage: AgentUsage.fromJson({
+                'at': DateTime.now().millisecondsSinceEpoch,
+                'usage': {
+                  'limits': [
+                    {'label': '5h', 'percent': 0.25},
+                  ],
+                },
+              }),
+            ),
+          ],
+        ))
+        ..selectPane('p1');
+      await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
+      await tester.pump();
+
+      final usageBox = tester.getCenter(find.byTooltip('Usage and quotas'));
+      final modelBox = tester.getCenter(find.byTooltip('Model'));
+      expect((usageBox.dy - modelBox.dy).abs(), lessThan(4));
+      expect(usageBox.dx, lessThan(modelBox.dx));
     });
   });
 }

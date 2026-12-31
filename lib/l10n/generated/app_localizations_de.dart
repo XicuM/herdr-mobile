@@ -498,7 +498,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get homeAddMachine => 'Gerät hinzufügen';
 
   @override
-  String get homeNew => 'Neu';
+  String get homeNew => 'Neuer Agent';
 
   @override
   String get homeNewSpace => 'Neuer Bereich';
@@ -1152,4 +1152,8 @@ class AppLocalizationsDe extends AppLocalizations {
   String get hibernateOff => 'Aus';
 
   @override
+  String get terminalReadRepliesAloud => 'Antworten vorlesen';
+
+  @override
+  String get terminalCloseSpace => 'Space schließen';
 }

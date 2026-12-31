@@ -148,6 +148,16 @@ void main() {
         for (final s in tester.widget<SegmentedButton<String>>(find.byType(SegmentedButton<String>)).segments) s.value,
       ];
 
+  /// Opens the top bar's ⋮ menu and taps [label].
+  Future<void> tapMoreItem(WidgetTester tester, String label) async {
+    await tester.tap(find.byTooltip('More'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text(label));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+  }
+
   /// Ends the feed's and the terminal's timers.
   Future<void> close(WidgetTester tester) async {
     await tester.pumpWidget(const SizedBox());
@@ -160,15 +170,13 @@ void main() {
   testWidgets('With the terminal as the default, the button switches both ways', (tester) async {
     await open(tester, chat: false);
     expect(find.byType(ChatView), findsNothing);
-    await tester.tap(find.byTooltip('Show as chat'));
-    await tester.pump();
+    await tapMoreItem(tester, 'Show as chat');
     await tester.pump();
     expect(find.byType(ChatView), findsOneWidget);
     expect(find.byTooltip('Control keys'), findsNothing); // they type into the terminal
     expect(find.byType(TerminalView), findsOneWidget); // under it, though not attached
     expect(find.text('Run the tests'), findsOneWidget);
-    await tester.tap(find.byTooltip('Show terminal'));
-    await tester.pump();
+    await tapMoreItem(tester, 'Show terminal');
     expect(find.byType(ChatView), findsNothing);
     await close(tester);
   });
@@ -213,7 +221,13 @@ void main() {
   testWidgets('Unsupported agents have no chat', (tester) async {
     await open(tester, agent: 'aider');
     expect(find.byType(ChatView), findsNothing);
-    expect(find.byTooltip('Show as chat'), findsNothing);
+    await tester.tap(find.byTooltip('More'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Show as chat'), findsNothing);
+    await tester.tapAt(Offset.zero);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     await close(tester);
   });
 
@@ -254,10 +268,8 @@ void main() {
             truncated: false,
           );
       // Recreate the feed with the Antigravity exec mock by toggling view.
-      await tester.tap(find.byTooltip('Show terminal'));
-      await tester.pump();
-      await tester.tap(find.byTooltip('Show as chat'));
-      await tester.pump();
+      await tapMoreItem(tester, 'Show terminal');
+      await tapMoreItem(tester, 'Show as chat');
       await tester.pump();
 
       expect(find.byType(ChatView), findsOneWidget);
@@ -346,10 +358,8 @@ void main() {
           err: '',
           truncated: false,
         );
-    await tester.tap(find.byTooltip('Show terminal'));
-    await tester.pump();
-    await tester.tap(find.byTooltip('Show as chat'));
-    await tester.pump();
+    await tapMoreItem(tester, 'Show terminal');
+    await tapMoreItem(tester, 'Show as chat');
     await tester.pump();
 
     expect(find.text('Thought'), findsOneWidget);
@@ -584,10 +594,10 @@ void main() {
     expect(on.attaches, 0);
     expect(find.text('Reconnecting…'), findsNothing);
 
-    await tester.tap(find.byTooltip('Show terminal'));
+    await tapMoreItem(tester, 'Show terminal');
     await tester.pump(const Duration(milliseconds: 100));
     expect(on.attaches, greaterThan(0));
-    await tester.tap(find.byTooltip('Show as chat'));
+    await tapMoreItem(tester, 'Show as chat');
     await tester.pump(const Duration(seconds: 2));
     final before = on.attaches;
     await tester.pump(const Duration(seconds: 20));
@@ -621,8 +631,7 @@ void main() {
   testWidgets('Without a transcript it says why and offers the terminal', (tester) async {
     await open(tester, chat: false);
     client.chatExec = (_) async => (code: 0, out: 'none session\n', err: '', truncated: false);
-    await tester.tap(find.byTooltip('Show as chat'));
-    await tester.pump();
+    await tapMoreItem(tester, 'Show as chat');
     await tester.pump();
     expect(find.text("Can't show this chat"), findsOneWidget);
     await tester.tap(find.text('Open terminal'));
@@ -634,8 +643,7 @@ void main() {
   testWidgets('An empty transcript shows New conversation', (tester) async {
     await open(tester, chat: false);
     client.chatExec = (_) async => (code: 0, out: 'none transcript\n', err: '', truncated: false);
-    await tester.tap(find.byTooltip('Show as chat'));
-    await tester.pump();
+    await tapMoreItem(tester, 'Show as chat');
     await tester.pump();
     expect(find.text('New conversation'), findsOneWidget);
     final agentIconFinder = find.descendant(of: find.byType(ChatView), matching: find.byType(AgentIcon));
@@ -685,11 +693,9 @@ void main() {
     await tester.pump();
     await tester.tap(find.byTooltip('Send'));
     await tester.pump();
-    await tester.tap(find.byTooltip('Show terminal'));
-    await tester.pump();
+    await tapMoreItem(tester, 'Show terminal');
     expect(find.text('keep me'), findsNothing);
-    await tester.tap(find.byTooltip('Show as chat'));
-    await tester.pump();
+    await tapMoreItem(tester, 'Show as chat');
     await tester.pump();
     expect(find.text('keep me'), findsOneWidget);
     expect(find.text('Send again'), findsOneWidget);
@@ -714,8 +720,7 @@ void main() {
     await tester.pump();
     expect(find.byType(ChatView), findsNothing);
     expect(client.isChat(m, 'p1'), isTrue); // still its view
-    await tester.tap(find.byTooltip('Show as chat'));
-    await tester.pump();
+    await tapMoreItem(tester, 'Show as chat');
     expect(find.byType(ChatView), findsOneWidget);
     await close(tester);
   });
@@ -780,10 +785,11 @@ void main() {
     }
     client.setChatTerminalButton(false);
     await tester.pump();
-    expect(find.byTooltip('Show terminal'), findsNothing);
-    client.setChat(m, 'p1', false);
-    await tester.pump();
-    expect(find.byTooltip('Show as chat'), findsOneWidget); // the way back stays
+    // Show terminal is now always available inside the ⋮ menu.
+    await tapMoreItem(tester, 'Show terminal');
+    expect(find.byType(ChatView), findsNothing);
+    await tapMoreItem(tester, 'Show as chat');
+    expect(find.byType(ChatView), findsOneWidget);
     await close(tester);
   });
 
@@ -907,10 +913,8 @@ void main() {
   testWidgets('A chat that opens on several of my messages has its marks read out properly', (tester) async {
     await open(tester);
     log.add(user('u2', 'And again'));
-    await tester.tap(find.byTooltip('Show terminal'));
-    await tester.pump();
-    await tester.tap(find.byTooltip('Show as chat'));
-    await tester.pump(); // the first frame, before which one is on screen is known
+    await tapMoreItem(tester, 'Show terminal');
+    await tapMoreItem(tester, 'Show as chat'); // the first frame, before which one is on screen is known
     await tester.pump();
     await tester.pump();
     expect(rail, findsOneWidget);
@@ -973,11 +977,9 @@ void main() {
     await tester.tap(find.byTooltip('Send'));
     await tester.pump();
     expect(sent, ['Still here']);
-    await tester.tap(find.byTooltip('Show terminal'));
-    await tester.pump();
+    await tapMoreItem(tester, 'Show terminal');
     expect(find.byType(TextField), findsNothing);
-    await tester.tap(find.byTooltip('Show as chat'));
-    await tester.pump();
+    await tapMoreItem(tester, 'Show as chat');
     expect(find.byType(TextField), findsOneWidget);
     await close(tester);
   });
@@ -1019,22 +1021,15 @@ void main() {
   testWidgets('With chat as the default, the top bar toggles chat and control keys', (tester) async {
     await open(tester);
     expect(find.byType(ChatView), findsOneWidget);
-    expect(find.descendant(of: find.byType(AppBar), matching: find.byTooltip('Show terminal')), findsOneWidget);
-    expect(find.byTooltip('Show terminal'), findsOneWidget);
     expect(find.byTooltip('Control keys'), findsNothing);
-    await tester.tap(find.byTooltip('Show terminal'));
-    await tester.pump();
+    await tapMoreItem(tester, 'Show terminal');
     expect(find.byType(ChatView), findsNothing);
     expect(find.byType(KeyboardAccessoryBar), findsOneWidget);
-    expect(find.descendant(of: find.byType(AppBar), matching: find.byTooltip('Show as chat')), findsOneWidget);
-    expect(find.byTooltip('Show as chat'), findsOneWidget);
     expect(find.byTooltip('Message box'), findsNothing);
-    await tester.tap(find.byTooltip('Show as chat'));
-    await tester.pump();
+    await tapMoreItem(tester, 'Show as chat');
     await tester.pump();
     expect(find.byType(ChatView), findsOneWidget);
     expect(find.byType(KeyboardAccessoryBar), findsNothing);
-    expect(find.byTooltip('Show terminal'), findsOneWidget);
     await close(tester);
   });
 
@@ -1047,8 +1042,7 @@ void main() {
     await tester.pump();
     expect(field.focusNode!.hasFocus, isTrue);
 
-    await tester.tap(find.byTooltip('Show terminal'));
-    await tester.pump();
+    await tapMoreItem(tester, 'Show terminal');
     expect(find.byType(ChatView), findsNothing);
     expect(find.byType(KeyboardAccessoryBar), findsOneWidget);
     expect(find.byTooltip('Hide keyboard'), findsOneWidget);
@@ -1056,8 +1050,7 @@ void main() {
     expect(termFocus, isNotNull);
     expect(termFocus, isNot(equals(field.focusNode)));
 
-    await tester.tap(find.byTooltip('Show as chat'));
-    await tester.pump();
+    await tapMoreItem(tester, 'Show as chat');
     await tester.pump();
     expect(find.byType(ChatView), findsOneWidget);
     expect(tester.widget<TextField>(find.byType(TextField)).focusNode!.hasFocus, isTrue);
@@ -1068,11 +1061,10 @@ void main() {
     await open(tester);
     client.setHideMessageTerminal(true);
     await tester.pump();
-    expect(find.descendant(of: find.byType(AppBar), matching: find.byTooltip('Show terminal')), findsOneWidget);
-    await tester.tap(find.byTooltip('Show terminal'));
-    await tester.pump();
+    await tapMoreItem(tester, 'Show terminal');
     expect(find.byType(ChatView), findsNothing);
-    expect(find.descendant(of: find.byType(AppBar), matching: find.byTooltip('Show as chat')), findsOneWidget);
+    await tapMoreItem(tester, 'Show as chat');
+    expect(find.byType(ChatView), findsOneWidget);
     await close(tester);
   });
 
@@ -1261,8 +1253,7 @@ void main() {
       client.chatExec = (argv) async => empty
           ? (code: 0, out: 'none transcript\n', err: '', truncated: false)
           : (code: 0, out: 'chat s1 1 ${log.length} x reset\n${log.map((l) => '$l\n').join()}', err: '', truncated: false);
-      await tester.tap(find.byTooltip('Show as chat'));
-      await tester.pump();
+      await tapMoreItem(tester, 'Show as chat');
       await tester.pump();
       final hold = Completer<void>();
       client.chatSend = (text) async {
@@ -1302,8 +1293,7 @@ void main() {
       }
       return (code: 0, out: 'chat s2 1 ${newLog.length} y reset\n${newLog.map((l) => '$l\n').join()}', err: '', truncated: false);
     };
-    await tester.tap(find.byTooltip('Show as chat'));
-    await tester.pump();
+    await tapMoreItem(tester, 'Show as chat');
     await tester.pump();
     await tester.enterText(find.byType(TextField), '/new fix tests');
     await tester.pump();
@@ -1395,8 +1385,7 @@ void main() {
         truncated: false
       );
     };
-    await tester.tap(find.byTooltip('Show as chat'));
-    await tester.pump();
+    await tapMoreItem(tester, 'Show as chat');
     await tester.pump();
     log.addAll([for (var i = 0; i < 40; i++) said('b$i', 'Line $i')]);
     await tester.pump(const Duration(seconds: 3));
@@ -1447,10 +1436,8 @@ void main() {
       );
     };
     expect(client.canChat(m, 'p1'), isTrue);
-    await tester.tap(find.byTooltip('Show terminal'));
-    await tester.pump();
-    await tester.tap(find.byTooltip('Show as chat'));
-    await tester.pump();
+    await tapMoreItem(tester, 'Show terminal');
+    await tapMoreItem(tester, 'Show as chat');
     await tester.pump();
     expect(find.byType(ChatView), findsOneWidget);
     expect(shown(tester), contains('Hello Codex'));
@@ -1962,8 +1949,7 @@ void main() {
         ..screenText = (() async => screen)
         ..chatExec = (argv) async =>
             started || argv.length < 7 ? read(argv) : (code: 0, out: 'none transcript\n', err: '', truncated: false);
-      await tester.tap(find.byTooltip('Show as chat'));
-      await tester.pump();
+      await tapMoreItem(tester, 'Show as chat');
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('Opus 5.6'), findsOneWidget);
       // Switched on the computer, before any message.
@@ -2175,8 +2161,7 @@ void main() {
           truncated: false,
         );
       };
-      await tester.tap(find.byTooltip('Show as chat'));
-      await tester.pump();
+      await tapMoreItem(tester, 'Show as chat');
       await tester.pump(const Duration(seconds: 3));
       await tester.pump();
 
@@ -2619,36 +2604,33 @@ void main() {
             err: '',
             truncated: false,
           );
-      await tester.tap(find.byTooltip('Show terminal'));
-      await tester.pump();
-      await tester.tap(find.byTooltip('Show as chat'));
-      await tester.pump();
+      await tapMoreItem(tester, 'Show terminal');
+      await tapMoreItem(tester, 'Show as chat');
       await tester.pump();
 
-      // Anchored chip shows count, not inline card or raw JSON.
+      // Anchored collapsible tray sits directly above the message box and shows Tasks + count.
       expect(find.byTooltip('Tasks'), findsOneWidget);
       expect(find.text('2/2'), findsOneWidget);
-      expect(find.text('Tasks'), findsNothing);
+      expect(find.text('Tasks'), findsOneWidget);
       expect(find.text('Add attachment model'), findsNothing);
       expect(find.textContaining('{"steps"'), findsNothing);
 
-      // Chip sits beside the model selector on the same row.
+      // Tray sits above the model selector.
       final modelBox = tester.getCenter(find.byTooltip('Model'));
       final taskBox = tester.getCenter(find.byTooltip('Tasks'));
-      expect((modelBox.dy - taskBox.dy).abs(), lessThan(4));
-      expect(taskBox.dx, greaterThan(modelBox.dx));
+      expect(taskBox.dy, lessThan(modelBox.dy));
 
-      // Tapping opens the panel above the message box.
+      // Tapping expands the checklist in place above the message box.
       await tester.tap(find.byTooltip('Tasks'));
       await tester.pump();
       expect(find.text('Tasks'), findsOneWidget);
       expect(find.text('Add attachment model'), findsOneWidget);
       expect(find.text('Add tests and verify'), findsOneWidget);
 
-      // Tapping again closes it.
+      // Tapping again collapses it.
       await tester.tap(find.byTooltip('Tasks'));
       await tester.pump();
-      expect(find.text('Tasks'), findsNothing);
+      await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('Add attachment model'), findsNothing);
       await close(tester);
     });
@@ -2703,10 +2685,8 @@ void main() {
             err: '',
             truncated: false,
           );
-      await tester.tap(find.byTooltip('Show terminal'));
-      await tester.pump();
-      await tester.tap(find.byTooltip('Show as chat'));
-      await tester.pump();
+      await tapMoreItem(tester, 'Show terminal');
+      await tapMoreItem(tester, 'Show as chat');
       await tester.pump();
 
       expect(find.byTooltip('Tasks'), findsOneWidget);
@@ -2761,10 +2741,8 @@ void main() {
             err: '',
             truncated: false,
           );
-      await tester.tap(find.byTooltip('Show terminal'));
-      await tester.pump();
-      await tester.tap(find.byTooltip('Show as chat'));
-      await tester.pump();
+      await tapMoreItem(tester, 'Show terminal');
+      await tapMoreItem(tester, 'Show as chat');
       await tester.pump();
 
       await tester.tap(find.byTooltip('Tasks'));
@@ -2823,10 +2801,8 @@ void main() {
             err: '',
             truncated: false,
           );
-      await tester.tap(find.byTooltip('Show terminal'));
-      await tester.pump();
-      await tester.tap(find.byTooltip('Show as chat'));
-      await tester.pump();
+      await tapMoreItem(tester, 'Show terminal');
+      await tapMoreItem(tester, 'Show as chat');
       await tester.pump();
 
       await tester.tap(find.byTooltip('Tasks'));
@@ -2879,24 +2855,24 @@ void main() {
             err: '',
             truncated: false,
           );
-      await tester.tap(find.byTooltip('Show terminal'));
-      await tester.pump();
-      await tester.tap(find.byTooltip('Show as chat'));
-      await tester.pump();
+      await tapMoreItem(tester, 'Show terminal');
+      await tapMoreItem(tester, 'Show as chat');
       await tester.pump();
 
       await tester.tap(find.byTooltip('Tasks'));
       await tester.pump();
+      expect(find.text('Inspect'), findsOneWidget);
       expect(find.text('Building feature'), findsOneWidget);
 
       await tester.tap(find.byTooltip('Model'));
       await tester.pump();
-      expect(find.text('Building feature'), findsNothing);
+      expect(find.text('Inspect'), findsNothing);
       expect(find.byType(ModelList), findsOneWidget);
 
       await tester.tap(find.byTooltip('Tasks'));
       await tester.pump();
       expect(find.byType(ModelList), findsNothing);
+      expect(find.text('Inspect'), findsOneWidget);
       expect(find.text('Building feature'), findsOneWidget);
       await close(tester);
     });

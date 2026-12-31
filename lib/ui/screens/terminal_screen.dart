@@ -1227,112 +1227,31 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
     return [...wsItems, ...global.where((item) => !wsItems.contains(item))];
   }
 
-  /// A compact pill in the message box bottom row showing the agent's quota left, checkout's changed file
-  /// count, and task tracker progress; each segment opens its own view when tapped.
-  Widget _contextPill({
-    required AgentModel? agent,
-    required AgentUsage? usage,
-    required WorkspaceModel? workspace,
-    required TaskList? taskList,
-  }) {
+  /// The quota [agent] has left, to the left of its model selector; a tap opens its usage sheet.
+  Widget _usageButton(AgentModel agent, AgentUsage usage) {
     final scheme = Theme.of(context).colorScheme;
-    final labelStyle = Theme.of(context).textTheme.labelMedium;
-    final segments = <Widget>[];
-    if (agent != null && usage != null) {
-      final used = usage.highestPercent;
-      // Grey while the reading is old or failed, as the mod dims it.
-      final color = _quotaColor(context, usage.stale ? null : used);
-      segments.add(Tooltip(
-        message: 'Usage and quotas',
+    final used = usage.highestPercent;
+    // Grey while the reading is old or failed, as the mod dims it.
+    final color = _quotaColor(context, usage.stale ? null : used);
+    return Tooltip(
+      message: 'Usage and quotas',
+      child: Material(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.7),
+        shape: StadiumBorder(side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.5))),
+        clipBehavior: Clip.antiAlias,
         child: InkWell(
           canRequestFocus: false,
           onTap: () => _showUsage(agent, usage),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
             // With no quota there's still a balance or the day's spend to open.
             child: used == null
-                ? Icon(Icons.data_usage, size: 14, color: color)
+                ? Icon(Icons.data_usage, size: 16, color: color)
                 : Text(
                     '${((1.0 - used).clamp(0.0, 1.0) * 100).round()}%',
-                    style: labelStyle?.copyWith(color: color),
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(color: color),
                   ),
           ),
-        ),
-      ));
-    }
-    if (workspace?.git case final git? when git.changed > 0) {
-      segments.add(Tooltip(
-        message: 'Changes',
-        child: InkWell(
-          canRequestFocus: false,
-          onTap: () => _showChanges(workspace!),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
-            child: Text(
-              '±${git.changed}',
-              style: labelStyle?.copyWith(color: scheme.onSurfaceVariant),
-            ),
-          ),
-        ),
-      ));
-    }
-    if (taskList != null) {
-      final hasFailed = taskList.tasks.any((t) => t.status == TaskStatus.failed);
-      final color = taskList.allDone
-          ? AgentStatus.done.on(context)
-          : hasFailed
-              ? scheme.error
-              : scheme.onSurfaceVariant;
-      segments.add(TapRegion(
-        groupId: 'tasks:$_draftKey',
-        child: Tooltip(
-          message: 'Tasks',
-          child: InkWell(
-            canRequestFocus: false,
-            onTap: _toggleTasks,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    taskList.allDone ? Icons.task_alt : Icons.checklist,
-                    size: 13,
-                    color: color,
-                  ),
-                  const SizedBox(width: 3),
-                  Text(
-                    '${taskList.completedCount}/${taskList.tasks.length}',
-                    style: labelStyle?.copyWith(color: color),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ));
-    }
-    if (segments.isEmpty) return const SizedBox.shrink();
-    return Material(
-      color: scheme.surfaceContainerHighest.withValues(alpha: 0.7),
-      shape: StadiumBorder(side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.5))),
-      clipBehavior: Clip.antiAlias,
-      child: IntrinsicHeight(
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (var i = 0; i < segments.length; i++) ...[
-              if (i > 0)
-                VerticalDivider(
-                  width: 1,
-                  thickness: 1,
-                  indent: 6,
-                  endIndent: 6,
-                  color: scheme.outlineVariant.withValues(alpha: 0.7),
-                ),
-              segments[i],
-            ],
-          ],
         ),
       ),
     );
@@ -2057,11 +1976,16 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
   }
 
   /// A chip's menu, from a hold or a right-click ([HoldMenu]): open its pane, rename its tab (and, in an
-  /// app tab's split, its pane), move its tab, or close it as its × does.
+  /// app tab's split, its pane), move its tab, pin/mute/hibernate/wake its agent, or close it as its × does.
   Future<void> _showTabMenu(Offset at, TabModel tab, PaneModel? pane, bool split, List<TabModel> tabs, int index) async {
     final client = widget.client;
     final scheme = Theme.of(context).colorScheme;
     final l10n = context.l10n;
+    final m = client.machine;
+    final isAgent = pane != null && client.snapshot?.agentOf(pane.id) != null;
+    final hibernated = pane != null && client.hibernatedOf(pane.id, m) != null;
+    final pinned = pane != null && client.isPinned(pane.id, m);
+    final muted = pane != null && client.isMuted(pane.id, m);
     final picked = await showMenu<String>(
       context: context,
       position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
@@ -2080,6 +2004,38 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
         if (index < tabs.length - 1)
           PopupMenuItem(
               value: 'right', child: ListTile(leading: const Icon(Icons.arrow_forward), title: Text(l10n.terminalMoveRight))),
+        if (isAgent) ...[
+          PopupMenuItem(
+            value: 'pin',
+            child: ListTile(
+              leading: Icon(pinned ? Icons.push_pin : Icons.push_pin_outlined),
+              title: Text(pinned ? l10n.homeUnpin : l10n.homePin),
+            ),
+          ),
+          PopupMenuItem(
+            value: 'mute',
+            child: ListTile(
+              leading: Icon(muted ? Icons.notifications_outlined : Icons.notifications_off_outlined),
+              title: Text(muted ? l10n.homeUnmute : l10n.homeMute),
+            ),
+          ),
+        ],
+        if (hibernated)
+          PopupMenuItem(
+            value: 'wake',
+            child: ListTile(
+              leading: const Icon(Icons.wb_sunny_outlined),
+              title: Text(l10n.hibernateWake),
+            ),
+          )
+        else if (isAgent && client.canHibernate(pane.id, m))
+          PopupMenuItem(
+            value: 'hibernate',
+            child: ListTile(
+              leading: const Icon(Icons.bedtime_outlined),
+              title: Text(l10n.hibernateAction),
+            ),
+          ),
         PopupMenuItem(
           value: 'close',
           child: ListTile(
@@ -2090,7 +2046,6 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
       ],
     );
     if (!mounted) return;
-    final m = client.machine;
     switch (picked) {
       case 'open':
         pane == null ? client.selectTab(tab.id) : client.selectPane(pane.id);
@@ -2106,6 +2061,14 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
         if (index > 0) client.moveTab(tab.id, tabs[index - 1].id);
       case 'right':
         if (index < tabs.length - 1) client.moveTab(tab.id, tabs[index + 1].id);
+      case 'pin':
+        if (pane != null) client.setPinned(pane.id, !pinned, m);
+      case 'mute':
+        if (pane != null) client.setMuted(pane.id, !muted, m);
+      case 'wake':
+        if (pane != null) client.wakeAgent(pane.id, m);
+      case 'hibernate':
+        if (pane != null) client.hibernateAgent(pane.id, machine: m);
       case 'close':
         _closeChip(tab, pane, split);
     }
@@ -2837,18 +2800,6 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
         ),
       );
     }
-    final taskList = _chat ? _feed?.latestTaskList : null;
-    if (_tasksFor != null && _tasksFor == _draftKey && taskList != null) {
-      final active = (agent.status == 'working' || agent.status == 'monitoring') && client.connected;
-      return TapRegion(
-        groupId: 'tasks:$_draftKey',
-        onTapOutside: (_) => setState(() => _tasksFor = null),
-        child: ComposerPanel(
-          maxHeight: maxHeight,
-          child: TaskPanel(taskList: taskList, active: active),
-        ),
-      );
-    }
     return ValueListenableBuilder<TextEditingValue>(
       valueListenable: _message,
       builder: (context, value, _) {
@@ -3099,12 +3050,126 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
     super.dispose();
   }
 
-  /// An agent's ⋮: what the list does to it, from its own screen.
-  Widget _agentMenu(PaneModel pane) {
-    final client = widget.client, m = client.machine, id = pane.id;
+  /// The collapsible task tracker card directly above the message box.
+  Widget _taskTray(AgentModel agent) {
+    final taskList = _feed?.latestTaskList;
+    if (taskList == null || taskList.tasks.isEmpty) {
+      if (_tasksFor == _draftKey) _tasksFor = null;
+      return const SizedBox.shrink();
+    }
+    final client = widget.client;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final l10n = context.l10n;
+    final expanded = _tasksFor != null && _tasksFor == _draftKey;
+    final active = (agent.status == 'working' || agent.status == 'monitoring') && client.connected;
+    final current = taskList.tasks.where((t) => t.status == TaskStatus.inProgress).firstOrNull;
+    final headerLabel = !expanded && current != null
+        ? (current.activeTitle.isNotEmpty ? current.activeTitle : current.title)
+        : l10n.composerTasks;
+    final doneColor = AgentStatus.done.on(context);
+    final hasFailed = taskList.tasks.any((t) => t.status == TaskStatus.failed);
+    final countColor = taskList.allDone
+        ? doneColor
+        : hasFailed
+            ? scheme.error
+            : scheme.onSurfaceVariant;
+    final height = MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom;
+    final maxHeight = (height * 0.4).clamp(96.0, 280.0);
+
+    return TapRegion(
+      groupId: 'tasks:$_draftKey',
+      onTapOutside: expanded ? (_) => setState(() => _tasksFor = null) : null,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 4, 8, 2),
+        child: Material(
+          color: scheme.surfaceContainer,
+          borderRadius: BorderRadius.circular(16),
+          clipBehavior: Clip.antiAlias,
+          child: AnimatedSize(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.bottomCenter,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Tooltip(
+                  message: l10n.composerTasks,
+                  child: InkWell(
+                    canRequestFocus: false,
+                    onTap: _toggleTasks,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 10, 12, 10),
+                      child: Row(
+                        children: [
+                          if (!expanded && current != null && active)
+                            const SizedBox.square(
+                              dimension: 18,
+                              child: Center(child: StatusGlyph('working', size: 15)),
+                            )
+                          else
+                            Icon(
+                              taskList.allDone ? Icons.task_alt : Icons.checklist,
+                              size: 18,
+                              color: taskList.allDone
+                                  ? doneColor
+                                  : hasFailed
+                                      ? scheme.error
+                                      : scheme.onSurfaceVariant,
+                            ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              headerLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: expanded
+                                  ? theme.textTheme.titleSmall
+                                  : theme.textTheme.labelMedium?.copyWith(color: scheme.onSurface),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '${taskList.completedCount}/${taskList.tasks.length}',
+                            style: theme.textTheme.labelMedium?.copyWith(color: countColor),
+                          ),
+                          const SizedBox(width: 4),
+                          AnimatedRotation(
+                            turns: expanded ? 0.5 : 0,
+                            duration: const Duration(milliseconds: 200),
+                            curve: Curves.easeOutCubic,
+                            child: Icon(
+                              Icons.keyboard_arrow_up_rounded,
+                              size: 20,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                if (expanded)
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: maxHeight),
+                    child: TaskPanel(taskList: taskList, active: active, showHeader: false),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The top bar's ⋮: view mode (chat/terminal), read replies aloud, and close space.
+  Widget _moreMenu({required PaneModel? pane, required WorkspaceModel? workspace, required bool chat}) {
+    final client = widget.client, m = client.machine;
+    final l10n = context.l10n;
     final error = Theme.of(context).colorScheme.error;
-    final pinned = client.isPinned(id, m), muted = client.isMuted(id, m);
-    final aloud = client.isReadAloud(m, id);
+    final canChat = pane != null && client.canChat(m, pane.id);
+    final aloud = canChat && client.isReadAloud(m, pane.id);
     PopupMenuItem<VoidCallback> item(IconData icon, String text, VoidCallback run, [Color? color]) => PopupMenuItem(
         value: run,
         child: ListTile(leading: Icon(icon, color: color), title: Text(text, style: TextStyle(color: color))));
@@ -3112,23 +3177,25 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
       tooltip: 'More',
       onSelected: (run) => run(),
       itemBuilder: (_) => [
-        item(Icons.edit_outlined, 'Rename', () => renameAgentDialog(context, client, m, id)),
-        item(pinned ? Icons.push_pin : Icons.push_pin_outlined, pinned ? 'Unpin' : 'Pin',
-            () => client.setPinned(id, !pinned, m)),
-        item(muted ? Icons.notifications_outlined : Icons.notifications_off_outlined, muted ? 'Unmute' : 'Mute',
-            () => client.setMuted(id, !muted, m)),
-        if (client.canSpeak && client.canChat(m, id))
+        if (canChat)
+          item(
+            chat ? Icons.terminal : Icons.forum_outlined,
+            chat ? l10n.terminalShowTerminal : l10n.terminalShowAsChat,
+            () => _setChat(!chat, keepKeyboard: !client.hideMessageTerminal),
+          ),
+        if (client.canSpeak && canChat)
           item(
             aloud ? Icons.headphones : Icons.headphones_outlined,
-            aloud ? 'Stop reading replies aloud' : 'Read replies aloud',
-            () => client.setReadAloud(m, id, !aloud),
+            aloud ? l10n.terminalStopReadingReplies : l10n.terminalReadRepliesAloud,
+            () => client.setReadAloud(m, pane.id, !aloud),
           ),
-        // Back to the list it goes from, as with Alt+W.
-        item(Icons.close, 'Close agent', () {
-          closeWithUndo(context, client, 'Agent closed', ['$m/$id'], () => client.closePane(id, m),
-              above: widget.embedded ? _messageBar : null);
-          if (!widget.embedded && Navigator.canPop(context)) Navigator.pop(context);
-        }, error),
+        if (workspace != null)
+          item(Icons.close, l10n.terminalCloseSpace, () {
+            closeWithUndo(context, client, l10n.wsClosed, ['$m/${workspace.id}'],
+                () => client.deleteWorkspace(workspace.id, on: m),
+                above: widget.embedded ? _messageBar : null);
+            if (!widget.embedded && Navigator.canPop(context)) Navigator.pop(context);
+          }, error),
       ],
     );
   }
@@ -3260,12 +3327,36 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
         : snapshot.panes.where((p) => p.workspaceId == workspace.id).toList();
     final showTabStrip = wsTabs.isNotEmpty || wsPanes.isNotEmpty;
     final appBarActions = <Widget>[
-      // Switches the pane between its chat and its terminal, in one place both ways.
-      if (pane != null && client.canChat(client.machine, pane.id) && (!chat || client.chatTerminalButton))
-        IconButton(
-          icon: Icon(chat ? Icons.terminal : Icons.forum_outlined),
-          tooltip: chat ? context.l10n.terminalShowTerminal : context.l10n.terminalShowAsChat,
-          onPressed: () => _setChat(!chat, keepKeyboard: !client.hideMessageTerminal),
+      if (workspace?.git case final git? when git.changed > 0)
+        Padding(
+          padding: const EdgeInsets.only(right: 4),
+          child: Tooltip(
+            message: context.l10n.terminalChanges,
+            child: Material(
+              color: scheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(16),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () => _showChanges(workspace!),
+                child: Container(
+                  height: 32,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  alignment: Alignment.center,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.difference_outlined, size: 16, color: scheme.onSurfaceVariant),
+                      const SizedBox(width: 4),
+                      Text(
+                        '${git.changed}',
+                        style: Theme.of(context).textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
       if (pane != null &&
           client.canSpeak &&
@@ -3276,7 +3367,8 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
           tooltip: context.l10n.terminalStopReadingReplies,
           onPressed: () => client.setReadAloud(client.machine, pane.id, false),
         ),
-      if (pane != null && snapshot?.agentOf(pane.id) != null) _agentMenu(pane),
+      if (workspace != null || (pane != null && client.canChat(client.machine, pane.id)))
+        _moreMenu(pane: pane, workspace: workspace, chat: chat),
     ];
 
     return PopScope(
@@ -3520,6 +3612,21 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                                                           ?.copyWith(color: tabFg),
                                                     ),
                                                   ),
+                                                  if (p != null) ...() {
+                                                    final hibernated = client.hibernatedOf(p.id, client.machine) != null;
+                                                    final muted = client.isMuted(p.id, client.machine);
+                                                    if (!hibernated && !muted) return const <Widget>[];
+                                                    return <Widget>[
+                                                      const SizedBox(width: 4),
+                                                      Icon(
+                                                        hibernated
+                                                            ? Icons.bedtime_outlined
+                                                            : Icons.notifications_off_outlined,
+                                                        size: 14,
+                                                        color: tabFg.withValues(alpha: 0.75),
+                                                      ),
+                                                    ];
+                                                  }(),
                                                   if (current)
                                                     Tooltip(
                                                       message: split ? 'Close pane' : 'Close tab',
@@ -3924,6 +4031,14 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
               )
             else
               const SizedBox.shrink(),
+            if (chat && _feed != null && currentAgent != null && pane != null)
+              ColoredBox(
+                color: background,
+                child: ListenableBuilder(
+                  listenable: _feed!,
+                  builder: (_, __) => _taskTray(currentAgent),
+                ),
+              ),
             if (currentAgent != null && pane != null && (chat || (!client.hideMessageTerminal && !keyBar)))
               ColoredBox(
                 color: background,
@@ -4010,6 +4125,10 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                                           client.setKeyBar(true);
                                         },
                                       ),
+                                    if (currentAgent != null && currentUsage != null) ...[
+                                      _usageButton(currentAgent, currentUsage),
+                                      const SizedBox(width: 4),
+                                    ],
                                     if (currentAgent != null && pane != null)
                                       Flexible(
                                         child: () {
@@ -4093,24 +4212,6 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                                               ? ListenableBuilder(listenable: _feed!, builder: (_, __) => chip())
                                               : chip();
                                         }(),
-                                      ),
-                                    // Compact context pill: quota left, git changes, and task progress.
-                                    if (chat && currentAgent != null && pane != null && _feed != null)
-                                      ListenableBuilder(
-                                        listenable: _feed!,
-                                        builder: (_, __) => _contextPill(
-                                          agent: currentAgent,
-                                          usage: currentUsage,
-                                          workspace: workspace,
-                                          taskList: _feed!.latestTaskList,
-                                        ),
-                                      )
-                                    else
-                                      _contextPill(
-                                        agent: currentAgent,
-                                        usage: currentUsage,
-                                        workspace: workspace,
-                                        taskList: null,
                                       ),
                                   ],
                                 ),

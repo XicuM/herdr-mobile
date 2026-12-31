@@ -484,6 +484,10 @@ Future<void> showWorkspaceContextMenu(
   }
 }
 
+/// Linked to the narrow home screen's bottom [NavigationBar] so undo banners sit above it whenever no
+/// closer bar (`above`) is on screen.
+final homeBottomBarLink = LayerLink();
+
 OverlayEntry? _activeUndoEntry;
 Completer<bool>? _activeUndoCompleter;
 
@@ -561,36 +565,35 @@ Future<bool> _showUndoSnackBar(
           ),
         ),
       );
-      if (above == null) {
-        return Align(
-          alignment: Alignment.bottomCenter,
-          child: Padding(
-            padding: EdgeInsets.only(left: 12, right: 12, bottom: bottom),
-            // M3's widest snackbar, centred on a tablet.
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 640),
-              child: card,
-            ),
-          ),
+      final screenWidth = MediaQuery.sizeOf(ctx).width;
+      final maxBarWidth = above?.leaderSize?.width ?? homeBottomBarLink.leaderSize?.width ?? screenWidth;
+      final width = (maxBarWidth - 24).clamp(0.0, 640.0);
+      Widget follower = card;
+      if (above != null) {
+        follower = CompositedTransformFollower(
+          link: above,
+          targetAnchor: Alignment.topCenter,
+          followerAnchor: Alignment.bottomCenter,
+          offset: const Offset(0, -8),
+          showWhenUnlinked: true,
+          child: follower,
         );
       }
-      final screenWidth = MediaQuery.sizeOf(ctx).width;
-      final maxBarWidth = above.leaderSize?.width ?? screenWidth;
-      final width = (maxBarWidth - 24).clamp(0.0, 640.0);
+      follower = CompositedTransformFollower(
+        link: homeBottomBarLink,
+        targetAnchor: Alignment.topCenter,
+        followerAnchor: Alignment.bottomCenter,
+        offset: const Offset(0, -8),
+        showWhenUnlinked: true,
+        child: follower,
+      );
       return Stack(
         children: [
           Positioned(
             left: (screenWidth - width) / 2,
             bottom: bottom,
             width: width,
-            child: CompositedTransformFollower(
-              link: above,
-              targetAnchor: Alignment.topCenter,
-              followerAnchor: Alignment.bottomCenter,
-              offset: const Offset(0, -8),
-              showWhenUnlinked: true,
-              child: card,
-            ),
+            child: follower,
           ),
         ],
       );
