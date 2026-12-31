@@ -267,6 +267,125 @@ void main() {
       await written(tester);
     });
 
+    testWidgets('A finished alert carries speak text when canSpeak is on, unless only code', (tester) async {
+      native = [];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(android, (call) async {
+        if (call.method == 'alert' || call.method == 'cancel') native.add(call);
+        return null;
+      });
+      final c = (await client())
+        ..setAlerts(true)
+        ..canSpeak = true;
+      var line = said('a1', '**Done**, all `green`');
+      c.chatExec = (_) async => (code: 0, out: 'chat s1 1 1 x reset\n$line\n', err: '', truncated: false);
+      c.setConnectedForTesting(m, true);
+      c.resetForTesting(m, [terminal('t1', state: 'working')], {'spaces': []});
+      c.handleNotificationForTesting(m, status('idle'));
+      c.handleNotificationForTesting(m, event('turn', {'turn': 2}));
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(native.last.arguments['update'], isTrue);
+      expect(native.last.arguments['speak'], 'Done, all green');
+
+      native.clear();
+      line = said('a2', '```\nrm -rf\n```');
+      c.handleNotificationForTesting(m, status('working'));
+      c.handleNotificationForTesting(m, status('idle'));
+      c.handleNotificationForTesting(m, event('turn', {'turn': 3}));
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(native.last.arguments['speak'], isNull);
+      await written(tester);
+    });
+
+    testWidgets('A blocked alert updates with speak text for an AskUserQuestion when canSpeak is on', (tester) async {
+      native = [];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(android, (call) async {
+        if (call.method == 'alert' || call.method == 'cancel') native.add(call);
+        return null;
+      });
+      final c = (await client())
+        ..setAlerts(true)
+        ..canSpeak = true;
+      final q = jsonEncode({
+        'type': 'assistant',
+        'uuid': 'q1',
+        'message': {
+          'id': 'q1',
+          'content': [
+            {
+              'type': 'tool_use',
+              'id': 'c1',
+              'name': 'AskUserQuestion',
+              'input': {
+                'questions': [
+                  {
+                    'question': 'Which one?',
+                    'header': 'Pick',
+                    'multiSelect': false,
+                    'options': [
+                      {'label': 'Red', 'description': ''},
+                      {'label': 'Blue', 'description': ''},
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      });
+      c.chatExec = (_) async => (code: 0, out: 'chat s1 1 1 x reset\n$q\n', err: '', truncated: false);
+      c.setConnectedForTesting(m, true);
+      c.resetForTesting(m, [terminal('t1', state: 'working')], {'spaces': []});
+      c.handleNotificationForTesting(m, status('blocked'));
+      expect(native, hasLength(1));
+      expect(native.single.arguments['title'], 'Claude needs you');
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(native, hasLength(2));
+      expect(native.last.arguments['update'], isTrue);
+      expect(native.last.arguments['speak'], 'Which one?\n1. Red\n2. Blue');
+      await written(tester);
+    });
+
+    testWidgets('Receiving speaking sets speaking.value and clears queued speech until spoken', (tester) async {
+      final spoke = <MethodCall>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(android, (call) async {
+        if (call.method == 'speak' || call.method == 'stopSpeaking') spoke.add(call);
+        return null;
+      });
+      final c = (await client())
+        ..setAlerts(true)
+        ..canSpeak = true;
+      c.chatExec = (_) async =>
+          (code: 0, out: 'chat s1 1 1 x reset\n${said('a1', 'Queued reply')}\n', err: '', truncated: false);
+      c.setConnectedForTesting(m, true);
+      c.resetForTesting(m, [terminal('t1', state: 'working')], {'spaces': []});
+      c.setReadAloud(m, 't1', true);
+      c.speak(m, 't2', 'First');
+      c.handleNotificationForTesting(m, status('idle'));
+      c.handleNotificationForTesting(m, event('turn', {'turn': 2}));
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(spoke, hasLength(1));
+
+      tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          'herdr/android',
+          const StandardMethodCodec().encodeMethodCall(MethodCall('speaking', {'key': '$m/t1'})),
+          (_) {});
+      await tester.pump();
+      expect(c.speaking.value, '$m/t1');
+
+      tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          'herdr/android',
+          const StandardMethodCodec().encodeMethodCall(MethodCall('spoken', {'key': '$m/t1', 'error': null})),
+          (_) {});
+      await tester.pump();
+      expect(c.speaking.value, isNull);
+      expect(spoke, hasLength(1));
+      await written(tester);
+    });
+
     group('read aloud', () {
       late List<MethodCall> spoke;
       late String text;

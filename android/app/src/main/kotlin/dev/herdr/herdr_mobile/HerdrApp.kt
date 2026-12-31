@@ -109,6 +109,7 @@ class HerdrApp : Application() {
                     call.argument<Boolean>("urgent")!!, call.argument<ByteArray>("icon"),
                     call.argument<String>("delivery"), call.argument<String>("action"),
                     call.argument<Boolean>("reply") == true, call.argument<Boolean>("update") == true,
+                    call.argument<String>("speak"),
                 )
                 "deliveriesDir" -> return@setMethodCallHandler result.success(
                     File(cacheDir, "deliveries").apply { mkdirs() }.path)
@@ -121,7 +122,10 @@ class HerdrApp : Application() {
                 "shareText" -> return@setMethodCallHandler shareText(call.argument<String>("text")!!, result)
                 "openUrl" -> return@setMethodCallHandler openUrl(
                     call.argument<String>("url")!!, result)
-                "cancel" -> call.argument<String>("key")?.let { nm.cancel(it.hashCode()) }
+                "cancel" -> call.argument<String>("key")?.let {
+                    alerts.remove(it)
+                    nm.cancel(it.hashCode())
+                }
                 "awake" -> awake.acquire(30_000)
                 "speak" -> speak(call.argument<String>("key")!!, call.argument<String>("text")!!)
                 "stopSpeaking" -> stopSpeaking()
@@ -189,6 +193,13 @@ class HerdrApp : Application() {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var defaultVoice: Voice? = null
+    private data class AlertRecord(
+        val key: String, val title: String, val text: String, val place: String,
+        val machine: String, val pane: String, val urgent: Boolean, val iconBytes: ByteArray?,
+        val delivery: String?, val action: String?, val reply: Boolean, val speak: String,
+    )
+    private val alerts = mutableMapOf<String, AlertRecord>()
+
     private var speech: Pair<String, String>? = null // whose is read, and what
     private var speechId = 0
     private val speechWorker = Executors.newSingleThreadExecutor {
@@ -197,8 +208,11 @@ class HerdrApp : Application() {
 
     /** Reads [text] aloud with the phone's own engine, instead of what it was reading; `spoken` tells Dart it ended. */
     private fun speak(key: String, text: String) {
+        val prev = speech?.first
         speech = key to text
         speechId++
+        if (prev != null && prev != key) refreshAlert(prev)
+        refreshAlert(key)
         awake.acquire(600_000)
         if (ttsReady) return say()
         if (tts != null) return // starting: it says the latest
@@ -300,8 +314,10 @@ class HerdrApp : Application() {
     }
 
     private fun stopSpeaking() {
+        val prev = speech?.first
         speech = null
         speechId++
+        if (prev != null) refreshAlert(prev)
         if (ttsReady) tts?.stop()
         if (Build.VERSION.SDK_INT >= 26) {
             focus?.let { audio.abandonAudioFocusRequest(it) }
@@ -310,6 +326,26 @@ class HerdrApp : Application() {
             audio.abandonAudioFocus(onFocus)
         }
         if (awake.isHeld) awake.release()
+    }
+
+    /** Reads the reply held by the alert for [key], updating its button to Stop reading. */
+    fun speakAlert(key: String) {
+        val text = alerts[key]?.speak ?: return
+        if (dartReady) channel.invokeMethod("speaking", mapOf("key" to key))
+        speak(key, text)
+    }
+
+    /** Stops speech from an alert's Stop reading button. */
+    fun stopAlertSpeech() {
+        spoken()
+    }
+
+    private fun refreshAlert(key: String) {
+        val r = alerts[key] ?: return
+        alert(
+            r.key, r.title, r.text, r.place, r.machine, r.pane,
+            r.urgent, r.iconBytes, r.delivery, r.action, r.reply, update = true, speak = r.speak,
+        )
     }
 
     /** The reading ended, by itself or for [error]. */
@@ -463,9 +499,12 @@ class HerdrApp : Application() {
     @Suppress("DEPRECATION")
     private fun alert(key: String, title: String, text: String, place: String, machine: String, pane: String,
                       urgent: Boolean, iconBytes: ByteArray?, delivery: String?, action: String?,
-                      reply: Boolean, update: Boolean) {
+                      reply: Boolean, update: Boolean, speak: String? = null) {
         val id = key.hashCode()
-        if (update && nm.activeNotifications.none { it.id == id }) return
+        if (update && nm.activeNotifications.none { it.id == id }) {
+            alerts.remove(key)
+            return
+        }
         val channel = if (delivery != null) FILES else if (urgent) BLOCKED else FINISHED
         val b = builder(channel)
             .setContentTitle(title)
@@ -492,6 +531,17 @@ class HerdrApp : Application() {
                 // An agent runs commands: not from a locked phone.
                 .apply { if (Build.VERSION.SDK_INT >= 31) setAuthenticationRequired(true) }
                 .build())
+        }
+        if (speak != null) {
+            alerts[key] = AlertRecord(key, title, text, place, machine, pane, urgent, iconBytes, delivery, action, reply, speak)
+            val reading = speech?.first == key
+            val intent = Intent(this, StatusService::class.java).setAction(if (reading) STOP_SPEAKING else SPEAK)
+            if (!reading) intent.putExtra("key", key)
+            val immutable = if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0
+            val speakIntent = PendingIntent.getService(this, id + 2, intent, PendingIntent.FLAG_UPDATE_CURRENT or immutable)
+            b.addAction(Notification.Action.Builder(0, if (reading) "Stop reading" else "Read aloud", speakIntent).build())
+        } else {
+            alerts.remove(key)
         }
         nm.notify(id, b.build())
     }
@@ -611,6 +661,8 @@ class HerdrApp : Application() {
         const val FILES = "files"
         const val DISCONNECT = "disconnect"
         const val REPLY = "reply"
+        const val SPEAK = "speak"
+        const val STOP_SPEAKING = "stop_speaking"
     }
 
     @android.annotation.SuppressLint("NewApi")
@@ -697,6 +749,14 @@ class StatusService : Service() {
         }
         if (intent?.action == HerdrApp.REPLY) {
             app.reply(intent)
+            return START_STICKY
+        }
+        if (intent?.action == HerdrApp.SPEAK) {
+            intent.getStringExtra("key")?.let { app.speakAlert(it) }
+            return START_STICKY
+        }
+        if (intent?.action == HerdrApp.STOP_SPEAKING) {
+            app.stopAlertSpeech()
             return START_STICKY
         }
         try {

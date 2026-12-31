@@ -261,6 +261,11 @@ class HerdrClientService extends ChangeNotifier {
         _saveMachines();
         return notifyListeners();
       }
+      if (call.method == 'speaking') {
+        _toSay.clear();
+        speaking.value = call.arguments['key'] as String?;
+        return;
+      }
       if (call.method == 'spoken') {
         // One already replaced or stopped says nothing here.
         if (call.arguments['key'] != speaking.value) return;
@@ -3612,9 +3617,22 @@ fi
         if (finished) {
           said.then((items) {
             final text = lastSaid(items ?? const []);
+            final speech = canSpeak ? toSpeak(items ?? const []) : null;
             final agent = snapshotOf(m)?.agentOf(pane.id);
-            if (text == null || _disposed || agent?.completionSeq != seq || agent?.status == 'blocked') return;
-            _native('alert', {...alert, 'text': text, 'update': true});
+            if ((text == null && speech == null) || _disposed || agent?.completionSeq != seq || agent?.status == 'blocked') return;
+            _native('alert', {
+              ...alert,
+              if (text != null) 'text': text,
+              if (speech != null) 'speak': speech,
+              'update': true,
+            });
+          }).ignore();
+        } else if (blocked && canSpeak) {
+          said.then((items) {
+            final speech = toSpeak(items ?? const [], asking: true);
+            final agent = snapshotOf(m)?.agentOf(pane.id);
+            if (speech == null || _disposed || agent?.status != 'blocked') return;
+            _native('alert', {...alert, 'speak': speech, 'update': true});
           }).ignore();
         }
       }
