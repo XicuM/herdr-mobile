@@ -19,6 +19,7 @@ import android.graphics.BitmapFactory
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.RingtoneManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -126,6 +127,7 @@ class HerdrApp : Application() {
                     alerts.remove(it)
                     nm.cancel(it.hashCode())
                 }
+                "sound" -> playSound(call.argument<Boolean>("urgent") == true)
                 "awake" -> awake.acquire(30_000)
                 "speak" -> speak(call.argument<String>("key")!!, call.argument<String>("text")!!)
                 "stopSpeaking" -> stopSpeaking()
@@ -544,6 +546,19 @@ class HerdrApp : Application() {
             alerts.remove(key)
         }
         nm.notify(id, b.build())
+    }
+
+    /** Plays the alert sound without posting a notification banner, respecting ringer mode. */
+    private fun playSound(urgent: Boolean) {
+        if (audio?.ringerMode != AudioManager.RINGER_MODE_NORMAL) return
+        val res = if (urgent) R.raw.herdr_blocked else R.raw.herdr_done
+        val uri = Uri.parse("${ContentResolver.SCHEME_ANDROID_RESOURCE}://$packageName/$res")
+        val ringtone = RingtoneManager.getRingtone(this, uri) ?: return
+        ringtone.audioAttributes = AudioAttributes.Builder()
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+            .build()
+        ringtone.play()
     }
 
     @Suppress("DEPRECATION")

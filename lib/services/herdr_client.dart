@@ -3667,9 +3667,11 @@ fi
             _native('alert', {...alert, 'speak': speech, 'update': true});
           }).ignore();
         }
+      } else if (Platform.isAndroid) {
+        _native('sound', {'urgent': blocked});
       }
       if (Platform.isLinux) {
-        if (_alertDesktop) {
+        if (_alertDesktop && (!watching || pane.id != selectedPaneId)) {
           final iconPath = agentIconPath(iconName) ?? 'utilities-terminal';
           Process.run('notify-send', [
             '-a',
