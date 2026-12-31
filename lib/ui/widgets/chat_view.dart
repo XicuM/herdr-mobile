@@ -16,6 +16,13 @@ import 'file_card.dart';
 
 const _mono = 'MesloLGS Nerd Font Mono';
 
+/// The pictures on the agent's computer that its chat shows: by path, and by the item (`of`) showing them.
+class ChatPictures {
+  const ChatPictures({required this.cached, required this.load});
+  final Uint8List? Function(String path, String of) cached;
+  final Future<Uint8List?> Function(String path, String of) load;
+}
+
 /// An agent's conversation, as chat apps for models lay it out: what the person said in bubbles on the right,
 /// and the agent's replies and commands straight on the terminal's own [background].
 class ChatView extends StatefulWidget {
@@ -44,6 +51,9 @@ class ChatView extends StatefulWidget {
   final Future<Uint8List?> Function(String path)? loadAttachment;
   final void Function(ChatAttachment attachment, Uint8List? bytes)? onOpenAttachment;
 
+  /// How to get the pictures in its replies and the ones it looked at.
+  final ChatPictures? pictures;
+
   /// What the agent sent, shown where it did.
   final ChatFiles? files;
 
@@ -68,6 +78,7 @@ class ChatView extends StatefulWidget {
     this.cachedAttachment,
     this.loadAttachment,
     this.onOpenAttachment,
+    this.pictures,
     this.files,
     this.readAloud,
   });
@@ -359,17 +370,23 @@ class _ChatViewState extends State<ChatView> {
         key: ValueKey(item.id),
         id: item.id,
         built: _built,
-        child: _Item(
-          item,
-          agentName: feed.format.displayName,
-          onOpenUrl: widget.onOpenUrl,
-          cachedAttachment: widget.cachedAttachment,
-          loadAttachment: widget.loadAttachment,
-          onOpenAttachment: widget.onOpenAttachment,
-          onEdit: widget.onEdit,
-          onCopied: widget.onCopied,
+        child: _PictureScope(
+          pictures: widget.pictures,
+          of: item.id,
           offline: widget.offline != null,
-          files: widget.files,
+          onOpen: widget.onOpenAttachment,
+          child: _Item(
+            item,
+            agentName: feed.format.displayName,
+            onOpenUrl: widget.onOpenUrl,
+            cachedAttachment: widget.cachedAttachment,
+            loadAttachment: widget.loadAttachment,
+            onOpenAttachment: widget.onOpenAttachment,
+            onEdit: widget.onEdit,
+            onCopied: widget.onCopied,
+            offline: widget.offline != null,
+            files: widget.files,
+          ),
         ),
       );
     }
@@ -983,9 +1000,13 @@ class _BubbleAttachment extends StatefulWidget {
     required this.loadAttachment,
     required this.onOpen,
     required this.offline,
+    this.agents = false,
   });
 
   final ChatAttachment attachment;
+
+  /// The agent's picture, not in a bubble: without a [height] it's shown whole, no wider than [width].
+  final bool agents;
 
   /// Its tile's, for a picture. Without a [height] it takes the picture's shape, neither too tall nor too flat.
   final double? width, height;
@@ -1013,7 +1034,7 @@ class _BubbleAttachmentState extends State<_BubbleAttachment> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.attachment != widget.attachment ||
         (oldWidget.offline && !widget.offline && _bytes == null) ||
-        oldWidget.loadAttachment != widget.loadAttachment) {
+        (!widget.agents && oldWidget.loadAttachment != widget.loadAttachment)) {
       _resolve();
     }
   }
@@ -1058,7 +1079,9 @@ class _BubbleAttachmentState extends State<_BubbleAttachment> {
     if (width == null) return _chip(theme, scheme, canTap);
     final height = widget.height;
     return Material(
-      color: scheme.surface.withValues(alpha: 0.35),
+      color: widget.agents ? scheme.surfaceContainerHigh : scheme.surface.withValues(alpha: 0.35),
+      borderRadius: widget.agents ? BorderRadius.circular(12) : null,
+      clipBehavior: widget.agents ? Clip.antiAlias : Clip.none,
       child: InkWell(
         onTap: canTap ? () => widget.onOpen!(a, bytes) : null,
         child: Semantics(
@@ -1069,16 +1092,18 @@ class _BubbleAttachmentState extends State<_BubbleAttachment> {
           child: bytes == null
               ? _blank(theme, scheme)
               : ConstrainedBox(
-                  constraints: BoxConstraints(
-                    minWidth: width,
-                    maxWidth: width,
-                    minHeight: height ?? width * 0.5,
-                    maxHeight: height ?? width * 1.25,
-                  ),
+                  constraints: widget.agents && height == null
+                      ? BoxConstraints(minWidth: 48, maxWidth: width, minHeight: 48, maxHeight: width * 1.25) // a small one can still be tapped
+                      : BoxConstraints(
+                          minWidth: width,
+                          maxWidth: width,
+                          minHeight: height ?? width * 0.5,
+                          maxHeight: height ?? width * 1.25,
+                        ),
                   child: Image(
                     // As wide as the whole bubble even in half of it, so a wide one cropped there stays sharp.
                     image: ResizeImage(MemoryImage(bytes), width: (320 * MediaQuery.devicePixelRatioOf(context)).round()),
-                    fit: BoxFit.cover,
+                    fit: widget.agents && height == null ? BoxFit.contain : BoxFit.cover,
                     gaplessPlayback: true,
                     errorBuilder: (_, __, ___) => _blank(theme, scheme),
                   ),
@@ -1100,14 +1125,14 @@ class _BubbleAttachmentState extends State<_BubbleAttachment> {
               if (_loading)
                 const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2))
               else
-                Icon(Icons.image_outlined, size: 20, color: scheme.onPrimaryContainer),
+                Icon(Icons.image_outlined, size: 20, color: widget.agents ? scheme.onSurfaceVariant : scheme.onPrimaryContainer),
               const SizedBox(height: 4),
               Flexible(
                 child: Text(
                   widget.attachment.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(color: scheme.onPrimaryContainer),
+                  style: theme.textTheme.bodySmall?.copyWith(color: widget.agents ? scheme.onSurfaceVariant : scheme.onPrimaryContainer),
                 ),
               ),
             ],
@@ -1247,7 +1272,66 @@ class _Item extends StatelessWidget {
   }
 }
 
-/// A reply's Markdown. Pictures show as their link: loading one would tell its server that this was read.
+/// What the pictures of a chat's item ([of]) are shown with, for its Markdown and commands to find.
+class _PictureScope extends InheritedWidget {
+  const _PictureScope({required this.pictures, required this.of, required this.offline, this.onOpen, required super.child});
+  final ChatPictures? pictures;
+  final String of;
+  final bool offline;
+  final void Function(ChatAttachment attachment, Uint8List? bytes)? onOpen;
+
+  /// The picture at [path] on the agent's computer: whole, or cropped to a square of [side]. Null where
+  /// pictures can't be had.
+  static Widget? picture(BuildContext context, String path, {double? side}) {
+    final scope = context.dependOnInheritedWidgetOfExactType<_PictureScope>();
+    final pictures = scope?.pictures;
+    if (pictures == null) return null;
+    final of = scope!.of;
+    return _BubbleAttachment(
+      // A reply may show the same one twice; thumbnails are each once.
+      key: side == null ? null : ValueKey(path),
+      attachment: ChatAttachment(name: path.split('/').last, path: path),
+      agents: true,
+      width: side ?? 320,
+      height: side,
+      cachedAttachment: (p) => pictures.cached(p, of),
+      loadAttachment: (p) => pictures.load(p, of),
+      onOpen: scope.onOpen,
+      offline: scope.offline,
+    );
+  }
+
+  /// The ones [commands] looked at, as a row of thumbnails, each once. Null when there are none.
+  static Widget? thumbnails(BuildContext context, Iterable<ChatCommand> commands) {
+    final shown = [
+      for (final path in {for (final c in commands) c.picture}.nonNulls)
+        if (picture(context, path, side: 96) case final shown?) shown,
+    ];
+    if (shown.isEmpty) return null;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      child: Wrap(spacing: 8, runSpacing: 8, children: shown),
+    );
+  }
+
+  @override
+  bool updateShouldNotify(_PictureScope old) =>
+      old.of != of || old.offline != offline || (old.pictures == null) != (pictures == null);
+}
+
+/// The file on the agent's computer that a picture's address in its Markdown names; null for one on the web.
+String? _pictureFile(Uri uri) {
+  if (uri.hasScheme && !uri.isScheme('file') || uri.host.isNotEmpty) return null;
+  try {
+    final path = Uri.decodeComponent(uri.path);
+    return isImageName(path) ? path : null;
+  } on ArgumentError {
+    return null;
+  }
+}
+
+/// A reply's Markdown. Pictures on the agent's computer show in it; one on the web shows as its link, since
+/// loading it would tell its server that this was read.
 class ChatMarkdown extends StatelessWidget {
   const ChatMarkdown(this.text, {super.key, required this.onOpenUrl});
   final String text;
@@ -1268,7 +1352,11 @@ class ChatMarkdown extends StatelessWidget {
       onTapLink: (_, href, __) {
         if (href != null && RegExp(r'^https?://', caseSensitive: false).hasMatch(href)) onOpenUrl(href);
       },
-      imageBuilder: (uri, _, alt) => Text('[${alt == null || alt.isEmpty ? 'image' : alt}: $uri]'),
+      imageBuilder: (uri, _, alt) {
+        final file = _pictureFile(uri);
+        return (file == null ? null : _PictureScope.picture(context, file)) ??
+            Text('[${alt == null || alt.isEmpty ? 'image' : alt}: $uri]');
+      },
       styleSheet: MarkdownStyleSheet.fromTheme(theme).copyWith(
         p: theme.textTheme.bodyLarge,
         listBullet: theme.textTheme.bodyLarge,
@@ -1524,6 +1612,7 @@ class _CommandState extends State<_Command> with AutomaticKeepAliveClientMixin {
                 ]),
               ),
             ),
+            if (_PictureScope.thumbnails(context, [c]) case final pictures?) pictures,
             if (_open)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -1540,7 +1629,7 @@ class _CommandState extends State<_Command> with AutomaticKeepAliveClientMixin {
                           style: theme.textTheme.labelLarge?.copyWith(color: c.taskEnd == 'failed' ? scheme.error : null),
                         ),
                       ),
-                    if (c.images > 0) Text(context.l10n.chatImageCount(c.images)),
+                    if (c.images > 0 && c.picture == null) Text(context.l10n.chatImageCount(c.images)),
                     if (!c.done)
                       Text(context.l10n.chatNoResultYet)
                     else if (c.output!.trim().isEmpty)
@@ -1747,38 +1836,43 @@ class _GroupState extends State<_Group> with AutomaticKeepAliveClientMixin {
             color: scheme.surfaceContainer,
             borderRadius: BorderRadius.vertical(top: const Radius.circular(16), bottom: Radius.circular(_open ? 4 : 16)),
             clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              onTap: () => setState(() {
-                _open = !_open;
-                updateKeepAlive();
-              }),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
-                child: Row(children: [
-                  Icon(reads ? Icons.description_outlined : Icons.terminal, color: scheme.onSurfaceVariant),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(reads ? context.l10n.chatReadFiles(files.length) : context.l10n.chatCommandsCount(all.length),
-                            style: theme.textTheme.bodyLarge),
-                        if (reads)
-                          Text(
-                            [for (final f in files) f.split('/').last].join(', '),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontFamily: _mono, fontSize: 13, color: scheme.onSurfaceVariant),
-                          ),
-                      ],
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              InkWell(
+                onTap: () => setState(() {
+                  _open = !_open;
+                  updateKeepAlive();
+                }),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+                  child: Row(children: [
+                    Icon(reads ? Icons.description_outlined : Icons.terminal, color: scheme.onSurfaceVariant),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(reads ? context.l10n.chatReadFiles(files.length) : context.l10n.chatCommandsCount(all.length),
+                              style: theme.textTheme.bodyLarge),
+                          if (reads)
+                            Text(
+                              [for (final f in files) f.split('/').last].join(', '),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontFamily: _mono, fontSize: 13, color: scheme.onSurfaceVariant),
+                            ),
+                        ],
+                      ),
                     ),
-                  ),
-                  if (failed > 0)
-                    Text(context.l10n.chatFailedCount(failed), style: theme.textTheme.labelLarge?.copyWith(color: scheme.error)),
-                  Icon(_open ? Icons.expand_less : Icons.expand_more, color: scheme.onSurfaceVariant),
-                ]),
+                    if (failed > 0)
+                      Text(context.l10n.chatFailedCount(failed), style: theme.textTheme.labelLarge?.copyWith(color: scheme.error)),
+                    Icon(_open ? Icons.expand_less : Icons.expand_more, color: scheme.onSurfaceVariant),
+                  ]),
+                ),
               ),
-            ),
+              // Unfolded, each is under its own command.
+              if (!_open)
+                if (_PictureScope.thumbnails(context, all) case final pictures?) pictures,
+            ]),
           ),
           if (_open)
             for (final (i, c) in all.indexed)

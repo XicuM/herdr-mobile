@@ -4,7 +4,7 @@
 /// It lives in each agent's own skills folder, so whether it's on is what the computer says, not a pref.
 abstract final class FileSkill {
   /// Raise it with every change to [text] or [sendScript]: connecting then updates the older copies out there.
-  static const version = 3;
+  static const version = 4;
 
   static const _mark = '<!-- herdr-mobile skill v';
   static const _binMark = '# herdr-mobile skill v';
@@ -12,9 +12,23 @@ abstract final class FileSkill {
   static const text = '''
 ---
 name: herdr-mobile
-description: Send a file from this computer to the user's phone through the Herdr Mobile app. Use it when the user asks to send, share or get a file (an APK, PDF, image, document, build...) on their phone. Works only in a Herdr terminal, where HC_TERMINAL_ID is set.
+description: Send a file from this computer to the user's phone through the Herdr Mobile app. Use it when the user asks to send, share or get a file (an APK, PDF, image, document, build...) on their phone, or to show them a picture (a plot, screenshot, render...) in your reply: they see it there when you write it as Markdown, ![title](/absolute/path.png). Works only in a Herdr terminal, where HC_TERMINAL_ID is set.
 ---
 $_mark$version -->
+
+# Show a picture in your reply
+
+When a picture says it better, or the user asks to see one, write it in your reply as Markdown with its absolute path:
+
+```md
+![Latency by day](/home/me/project/latency.png)
+```
+
+- The app shows it there, in the chat, and larger when tapped. PNG, JPEG, GIF or WebP, up to 8 MB, on this computer;
+  one on the web shows only as its address.
+- Put `<` and `>` around a path with spaces: `![Plot](</home/me/my plots/a.png>)`.
+- It is loaded when they see the chat, so leave the file where it is, and give a new version a new name.
+- Nothing else to run: don't send the same picture with `herdr-send` too.
 
 # Send a file to the user's phone
 

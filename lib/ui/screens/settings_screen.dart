@@ -476,6 +476,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ),
             ],
+            section(l10n.hibernateSection),
+            ListTile(
+              leading: const Icon(Icons.bedtime_outlined),
+              title: Text(l10n.hibernateWhenIdleFor),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: SegmentedButton<int>(
+                segments: [
+                  for (final h in HerdrClientService.hibernateHourSteps)
+                    ButtonSegment<int>(
+                      value: h,
+                      label: Text(h == 0 ? l10n.hibernateOff : '${h}h'),
+                    ),
+                ],
+                selected: {client.hibernateHours},
+                onSelectionChanged: (s) => client.setHibernateHours(s.first),
+              ),
+            ),
           ],
       _Page.message => [
             SwitchListTile(

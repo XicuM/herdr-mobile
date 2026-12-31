@@ -277,6 +277,17 @@ class ChatCommand extends ChatItem {
   String? task;
   String? taskEnd;
 
+  /// The picture it read, by its path, when that's what its result was. Not one the person sent (herdr-core keeps
+  /// those in its own folder), which their message shows already.
+  String? get picture {
+    if (images == 0 || !done || failed) return null;
+    if (const ['command', 'cmd', 'CommandLine'].any(input.containsKey)) return null;
+    final path = summary;
+    return isImageName(path) && !_sentFile.hasMatch(path) ? path : null;
+  }
+
+  static final _sentFile = RegExp(r'/herdr-core/.+/files/');
+
   /// What it does, in a line: the command, the file, the query…
   String get summary {
     for (final key in const [

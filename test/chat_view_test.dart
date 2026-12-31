@@ -1732,6 +1732,80 @@ void main() {
       feed.dispose();
     });
 
+    testWidgets("pictures on the agent's computer show in its replies and under the commands that read them", (tester) async {
+      Map<String, Object?> said(String id, List<Object?> content) =>
+          {'type': 'assistant', 'uuid': id, 'message': {'id': id, 'content': content}};
+      Map<String, Object?> read(String id, String path) =>
+          said('m$id', [{'type': 'tool_use', 'id': id, 'name': 'Read', 'input': {'file_path': path}}]);
+      Map<String, Object?> result(String id) => {
+            'type': 'user',
+            'uuid': 'r$id',
+            'message': {
+              'content': [
+                {'type': 'tool_result', 'tool_use_id': id, 'content': [{'type': 'image', 'source': {'type': 'base64', 'data': ''}}]}
+              ]
+            }
+          };
+      final lines = [
+        read('c1', '/p/seen.png'), result('c1'),
+        read('c2', '/h/herdr-core/default/files/t1/mine.png'), result('c2'),
+        said('a1', [
+          {'type': 'text', 'text': 'Here:\n\n![Plot](out/my%20plot.png)\n\n![Web](https://example.com/web.png)\n\n![Gone](/p/gone.png) ![Gone again](/p/gone.png)'}
+        ]),
+      ].map(jsonEncode).toList();
+      final feed = ChatFeed(
+        pid: () => 1,
+        exec: (_) async => (code: 0, out: 'chat s1 1 ${lines.length} sum reset\n${lines.join('\n')}\n', err: '', truncated: false),
+      );
+      await feed.poll();
+      final asked = <String>[];
+      ChatAttachment? opened;
+      Uint8List? openedBytes;
+      Widget chat() => MaterialApp(
+            home: Scaffold(
+              body: ChatView(
+                feed: feed,
+                status: 'idle',
+                background: const Color(0xFF1E1E2E),
+                onOpenUrl: (_) {},
+                onTerminal: () {},
+                onRetry: (_) {},
+                onSendNow: (_) {},
+                onOpenAttachment: (a, b) {
+                  opened = a;
+                  openedBytes = b;
+                },
+                pictures: ChatPictures(
+                  cached: (_, __) => null,
+                  load: (path, of) async {
+                    asked.add(path);
+                    expect(of, isNotEmpty);
+                    return path.contains('gone') ? null : png;
+                  },
+                ),
+              ),
+            ),
+          );
+      await tester.pumpWidget(chat());
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(asked, unorderedEquals(['/p/seen.png', 'out/my plot.png', '/p/gone.png', '/p/gone.png']));
+      expect(find.bySemanticsLabel('seen.png'), findsOneWidget);
+      expect(find.bySemanticsLabel('mine.png'), findsNothing);
+      expect(find.text('[Web: https://example.com/web.png]'), findsOneWidget);
+      expect(find.text('gone.png'), findsNWidgets(2));
+
+      // Rebuilding asks for none again, the missing one included.
+      await tester.pumpWidget(chat());
+      await tester.pumpAndSettle();
+      expect(asked, hasLength(4));
+
+      await tester.tap(find.bySemanticsLabel('my plot.png'));
+      expect(opened?.path, 'out/my plot.png');
+      expect(openedBytes, png);
+      feed.dispose();
+    });
+
     testWidgets('pictures tile the bubble edge to edge, and tell when one is missing', (tester) async {
       var text = '';
       Future<List<Rect>> tiles(int n, {bool missing = false}) async {

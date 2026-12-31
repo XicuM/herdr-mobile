@@ -27,9 +27,9 @@ String hibernateAgoText(AppLocalizations l10n, int sleepAt) {
 /// The home screen, like a chat list: every agent on every connected machine, most urgent first and
 /// within that most recently changed first. Each row shows, as its terminal's top bar does, the summary
 /// the agent's terminal title gives, and under it its workspace, tab and status.
-/// Tap one for its terminal; long-press (or right-click) one for its menu (rename, pin, mute, mark read/unread,
-/// select, close). Tap its avatar to select it: then taps select more and the top bar pins, mutes or closes them
-/// all, and under ⋮ marks them read or unread. Pinned agents (`herdr.pinned`, shared with Herdr) come first, under
+/// Tap one for its terminal; right-click one for its menu (rename, pin, mute, mark read/unread,
+/// select, close). Long-press one (or tap its avatar) to select it: then taps select more and the top bar pins, mutes,
+/// hibernates, wakes or closes them all, and under ⋮ marks them read or unread. Pinned agents (`herdr.pinned`, shared with Herdr) come first, under
 /// Pinned. The top bar shows the current tab's title with group, search and settings on the right; the search finds
 /// agents, workspaces, tabs and machines, a section each. Swipe sideways or use the bottom bar to switch between
 /// Agents (grouped by priority or by space), Spaces ([WorkspaceList], without nested agents, showing each space's
@@ -402,6 +402,33 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     setState(_selected.clear);
   }
 
+  /// Hibernates those of them that can be hibernated.
+  void _hibernateSelected() {
+    final targets = _selected.where((a) => client.canHibernate(a.$2, a.$1)).toList();
+    setState(_selected.clear);
+    for (final (m, id) in targets) {
+      client.hibernateAgent(id, machine: m);
+    }
+  }
+
+  /// Wakes those of them that are hibernated.
+  void _wakeSelected() {
+    final targets = _selected.where((a) => client.hibernatedOf(a.$2, a.$1) != null).toList();
+    setState(_selected.clear);
+    for (final (m, id) in targets) {
+      client.wakeAgent(id, m);
+    }
+  }
+
+  /// Forgets those of them that are hibernated.
+  void _forgetSelected() {
+    final targets = _selected.where((a) => client.hibernatedOf(a.$2, a.$1) != null).toList();
+    setState(_selected.clear);
+    for (final (m, id) in targets) {
+      client.forgetHibernated(id, m);
+    }
+  }
+
   /// Closes [agents] once a SnackBar ("Agent closed") ends without Undo, or another replaces it. One at a
   /// time, so each close sees the snapshot after the last and keeps their workspace alive.
   void _close(List<(String, String)> agents) {
@@ -515,9 +542,15 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
           hideBelow = _folded.contains('${n.row.$1}/${n.row.$3.paneId}') ? n.depth : null;
           visible.add(i);
         }
+        final hibernatedRows = client.allHibernated;
         // Agents that have gone drop out of the selection.
-        _selected.retainWhere((a) => rows.any((r) => r.$1 == a.$1 && r.$3.paneId == a.$2));
+        _selected.retainWhere((a) =>
+            rows.any((r) => r.$1 == a.$1 && r.$3.paneId == a.$2) ||
+            hibernatedRows.any((h) => h.$1 == a.$1 && h.$3.paneId == a.$2));
         final selecting = _selected.isNotEmpty;
+        final anyLiveSelected = _selected.any((a) => rows.any((r) => r.$1 == a.$1 && r.$3.paneId == a.$2));
+        final anyCanHibernate = _selected.any((a) => client.canHibernate(a.$2, a.$1));
+        final anyHibernatedSelected = _selected.any((a) => client.hibernatedOf(a.$2, a.$1) != null);
         final allMuted = _selected.every((a) => client.isMuted(a.$2, a.$1));
         final allPinned = _selected.every((a) => client.isPinned(a.$2, a.$1));
         final anyUnread = _selected.any((a) => client.isRead(a.$2, a.$1) == false);
@@ -611,16 +644,30 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                         renameAgentDialog(context, client, m, id);
                       },
                     ),
-                  IconButton(
-                    tooltip: allPinned ? context.l10n.homeUnpin : context.l10n.homePin,
-                    icon: Icon(allPinned ? Icons.push_pin : Icons.push_pin_outlined),
-                    onPressed: _pinSelected,
-                  ),
-                  IconButton(
-                    tooltip: allMuted ? context.l10n.homeUnmute : context.l10n.homeMute,
-                    icon: Icon(allMuted ? Icons.notifications_outlined : Icons.notifications_off_outlined),
-                    onPressed: _muteSelected,
-                  ),
+                  if (anyLiveSelected) ...[
+                    IconButton(
+                      tooltip: allPinned ? context.l10n.homeUnpin : context.l10n.homePin,
+                      icon: Icon(allPinned ? Icons.push_pin : Icons.push_pin_outlined),
+                      onPressed: _pinSelected,
+                    ),
+                    IconButton(
+                      tooltip: allMuted ? context.l10n.homeUnmute : context.l10n.homeMute,
+                      icon: Icon(allMuted ? Icons.notifications_outlined : Icons.notifications_off_outlined),
+                      onPressed: _muteSelected,
+                    ),
+                  ],
+                  if (anyHibernatedSelected)
+                    IconButton(
+                      tooltip: context.l10n.hibernateWake,
+                      icon: const Icon(Icons.wb_sunny_outlined),
+                      onPressed: _wakeSelected,
+                    ),
+                  if (anyCanHibernate)
+                    IconButton(
+                      tooltip: context.l10n.hibernateAction,
+                      icon: const Icon(Icons.bedtime_outlined),
+                      onPressed: _hibernateSelected,
+                    ),
                   IconButton(
                     tooltip: context.l10n.commonClose,
                     icon: const Icon(Icons.close),
@@ -632,6 +679,8 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                     itemBuilder: (_) => [
                       if (anyUnread) PopupMenuItem(value: () => _readSelected(true), child: Text(context.l10n.homeMarkRead)),
                       if (anyRead) PopupMenuItem(value: () => _readSelected(false), child: Text(context.l10n.homeMarkUnread)),
+                      if (anyHibernatedSelected)
+                        PopupMenuItem(value: _forgetSelected, child: Text(context.l10n.hibernateForget)),
                       PopupMenuItem(
                         value: () => setState(() => _selected.addAll([for (final r in shown) (r.$1, r.$3.paneId)])),
                         child: Text(context.l10n.commonSelectAll),
@@ -737,7 +786,6 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
             };
         final Widget searchResults =
             _results(context, words.isEmpty, agentHits, workspaceHits, tabHits, machineHits, showMachine);
-        final hibernatedRows = client.allHibernated;
         final Widget agentsView = machines.isEmpty
             ? noMachines
             : on.isEmpty
@@ -1142,6 +1190,9 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
       ),
       for (final (m, _, h) in rows)
         Builder(builder: (context) {
+          final key = (m, h.paneId);
+          final selected = _selected.contains(key);
+          final selecting = _selected.isNotEmpty;
           final waking = client.isWaking(h.paneId, m);
           final title = h.title?.isNotEmpty == true ? h.title! : h.agentName;
           final parts = [
@@ -1151,15 +1202,28 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
           ];
           return GestureDetector(
             onSecondaryTapDown: (d) => _hibernatedMenu(d.globalPosition, m, h),
-            onLongPressStart: (d) => _hibernatedMenu(d.globalPosition, m, h),
+            onLongPressStart: (_) {
+              HapticFeedback.selectionClick();
+              _toggle(key);
+            },
             child: ListTile(
-              leading: SizedBox(
-                width: 24,
-                height: 24,
-                child: Center(
-                  child: waking
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                      : Opacity(opacity: 0.55, child: AgentIcon(name: h.agentKey, size: 20)),
+              tileColor: selected ? scheme.primaryContainer : null,
+              leading: GestureDetector(
+                onTap: () => _toggle(key),
+                child: SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: Center(
+                    child: selected
+                        ? CircleAvatar(
+                            radius: 12,
+                            backgroundColor: scheme.primary,
+                            child: Icon(Icons.check, size: 16, color: scheme.onPrimary),
+                          )
+                        : waking
+                            ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                            : Opacity(opacity: 0.55, child: AgentIcon(name: h.agentKey, size: 20)),
+                  ),
                 ),
               ),
               title: Text(
@@ -1174,14 +1238,16 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(color: scheme.outline),
               ),
-              trailing: waking
+              trailing: waking || selecting
                   ? null
                   : IconButton(
                       icon: const Icon(Icons.wb_sunny_outlined, size: 18),
                       tooltip: l10n.hibernateWake,
                       onPressed: () => client.wakeAgent(h.paneId, m),
                     ),
-              onTap: waking ? null : () => client.wakeAgent(h.paneId, m),
+              onTap: selecting
+                  ? () => _toggle(key)
+                  : (waking ? null : () => client.wakeAgent(h.paneId, m)),
             ),
           );
         }),
@@ -1302,9 +1368,9 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     return GestureDetector(
       key: ValueKey('$machine/${agent.paneId}'),
       onSecondaryTapUp: (d) => _agentMenu(d.globalPosition, machine, agent),
-      onLongPressStart: (d) {
+      onLongPressStart: (_) {
         HapticFeedback.selectionClick();
-        _agentMenu(d.globalPosition, machine, agent);
+        _toggle(key);
       },
       child: Opacity(
         opacity: offline ? 0.6 : 1,

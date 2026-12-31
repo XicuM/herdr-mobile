@@ -3793,6 +3793,10 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                           cachedAttachment: (path) => client.cachedAttachment(client.machine, path),
                           loadAttachment: (path) => client.loadAttachment(client.machine, pane.id, path),
                           onOpenAttachment: _openChatAttachment,
+                          pictures: ChatPictures(
+                            cached: (path, of) => client.cachedPicture(client.machine, path, of),
+                            load: (path, of) => client.loadAttachment(client.machine, pane.id, path, of: of),
+                          ),
                           readAloud: client.canSpeak
                               ? (text) => _readAloudButtons(client.machine, pane.id, text)
                               : null,

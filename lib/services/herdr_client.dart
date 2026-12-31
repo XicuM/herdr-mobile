@@ -1150,6 +1150,10 @@ class HerdrClientService extends ChangeNotifier {
   /// as an agent may write its next plot over the last.
   Uint8List? cachedPicture(String m, String path, String of) => cachedAttachment(m, '$path#$of');
 
+  /// The picture [path] that the chat item [of] shows, if it's here already. Kept by item and not only by path,
+  /// as an agent may write its next plot over the last.
+  Uint8List? cachedPicture(String m, String path, String of) => cachedAttachment(m, '$path#$of');
+
   /// Loads [remotePath] on [m] (from cache, local disk, SFTP, or `machine.exec` fallback) and caches it, for
   /// the chat item [of] alone when given ([cachedPicture]).
   Future<Uint8List?> loadAttachment(String m, String paneId, String remotePath, {String? of}) {
