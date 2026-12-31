@@ -6,6 +6,7 @@ class SessionSnapshot {
   final List<TabModel> tabs;
   final List<PaneModel> panes;
   final List<AgentModel> agents;
+  final List<HibernatedAgent> hibernated;
 
   SessionSnapshot({
     this.focusedPaneId,
@@ -13,6 +14,7 @@ class SessionSnapshot {
     required this.tabs,
     required this.panes,
     required this.agents,
+    this.hibernated = const [],
   });
 
   factory SessionSnapshot.fromJson(Map<String, dynamic> json) {
@@ -38,6 +40,8 @@ class SessionSnapshot {
   }
 
   AgentModel? agentOf(String paneId) => agents.where((a) => a.paneId == paneId).firstOrNull;
+
+  HibernatedAgent? hibernatedOf(String paneId) => hibernated.where((h) => h.paneId == paneId).firstOrNull;
 
   /// Where a pane is: its workspace's name.
   String placeOf(PaneModel pane) => workspaces.where((w) => w.id == pane.workspaceId).firstOrNull?.displayName ?? '';
@@ -218,6 +222,34 @@ class AgentModel {
       parent: json['parent'] as String?,
     );
   }
+}
+
+/// An agent hibernated (or ended by a restart with its session recorded) in a live terminal, matching
+/// herdr-agents-plus's `hibernate.*` and `resume.*` labels.
+class HibernatedAgent {
+  final String paneId;
+  final String agentKey;
+  final String agentName;
+  final String command;
+  final String? title;
+
+  /// Epoch milliseconds when hibernated; 0 when ended by a restart.
+  final int sleepAt;
+  final String workspaceId;
+  final String tabId;
+  final String placeName;
+
+  const HibernatedAgent({
+    required this.paneId,
+    required this.agentKey,
+    required this.agentName,
+    required this.command,
+    this.title,
+    this.sleepAt = 0,
+    this.workspaceId = '',
+    this.tabId = '',
+    this.placeName = '',
+  });
 }
 
 /// An account's usage as herdr-usage gives it (its mod keeps the same in `shared.json`, `herdr-usage.v1`).

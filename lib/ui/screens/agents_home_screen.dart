@@ -13,6 +13,17 @@ import '../widgets/workspaces.dart';
 import 'settings_screen.dart';
 import 'terminal_screen.dart';
 
+/// Formats a hibernated agent's sleep time (`before restart`, `just now`, `5m ago`, `3h ago`, `2d ago`).
+String hibernateAgoText(AppLocalizations l10n, int sleepAt) {
+  if (sleepAt <= 0) return l10n.hibernateBeforeRestart;
+  final mins = ((DateTime.now().millisecondsSinceEpoch - sleepAt) / 60000).floor();
+  if (mins < 1) return l10n.hibernateJustNow;
+  if (mins < 60) return '${mins}m ago';
+  final hours = (mins / 60).floor();
+  if (hours < 24) return '${hours}h ago';
+  return '${(hours / 24).floor()}d ago';
+}
+
 /// The home screen, like a chat list: every agent on every connected machine, most urgent first and
 /// within that most recently changed first. Each row shows, as its terminal's top bar does, the summary
 /// the agent's terminal title gives, and under it its workspace, tab and status.
@@ -317,6 +328,14 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
               title: Text(read ? l10n.homeMarkUnread : l10n.homeMarkRead),
             ),
           ),
+        if (client.canHibernate(id, machine))
+          PopupMenuItem(
+            value: 'hibernate',
+            child: ListTile(
+              leading: const Icon(Icons.bedtime_outlined),
+              title: Text(l10n.hibernateAction),
+            ),
+          ),
         PopupMenuItem(
             value: 'select',
             child: ListTile(
@@ -346,6 +365,8 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
         client.setMuted(id, !muted, machine);
       case 'read':
         if (read != null) client.setRead(id, !read, machine);
+      case 'hibernate':
+        client.hibernateAgent(id, machine: machine);
       case 'select':
         _toggle(key);
       case 'rename':
@@ -648,15 +669,19 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                     // The same, so the bar keeps the agents' background however far the list is scrolled.
                     notificationPredicate: (_) => false,
                     automaticallyImplyLeading: false,
-                    title: Text(
-                      connected.isEmpty && on.isNotEmpty
-                          ? context.l10n.commonConnecting
-                          : switch (_tab) {
-                              _HomeTab.agents => context.l10n.homeAgents,
-                              _HomeTab.spaces => context.l10n.homeSpaces,
-                              _HomeTab.machines => context.l10n.homeMachines,
-                            },
-                      style: const TextStyle(fontWeight: FontWeight.w900),
+                    title: GestureDetector(
+                      onLongPressStart: _tab == _HomeTab.agents ? (d) => _autoHibernateMenu(d.globalPosition) : null,
+                      onSecondaryTapDown: _tab == _HomeTab.agents ? (d) => _autoHibernateMenu(d.globalPosition) : null,
+                      child: Text(
+                        connected.isEmpty && on.isNotEmpty
+                            ? context.l10n.commonConnecting
+                            : switch (_tab) {
+                                _HomeTab.agents => context.l10n.homeAgents,
+                                _HomeTab.spaces => context.l10n.homeSpaces,
+                                _HomeTab.machines => context.l10n.homeMachines,
+                              },
+                        style: const TextStyle(fontWeight: FontWeight.w900),
+                      ),
                     ),
                     actions: [
                       if (_tab == _HomeTab.agents)
@@ -712,13 +737,14 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
             };
         final Widget searchResults =
             _results(context, words.isEmpty, agentHits, workspaceHits, tabHits, machineHits, showMachine);
+        final hibernatedRows = client.allHibernated;
         final Widget agentsView = machines.isEmpty
             ? noMachines
             : on.isEmpty
                 ? allOff()
-                : rows.isEmpty && connected.isEmpty
+                : rows.isEmpty && hibernatedRows.isEmpty && connected.isEmpty
                     ? unreached()
-                    : rows.isEmpty
+                    : rows.isEmpty && hibernatedRows.isEmpty
                         ? _empty(
                             context,
                             Icons.smart_toy_outlined,
@@ -726,7 +752,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                             connected.isEmpty ? context.l10n.homeNoAgentsBodyOffline : context.l10n.homeNoAgentsBodyOnline,
                             null)
                         : client.groupBySpace
-                            ? _agentsBySpaceList(context, tree, visible, on, showMachine, selecting)
+                            ? _agentsBySpaceList(context, tree, visible, on, showMachine, selecting, hibernatedRows)
                             // Herdr's sections: each status a title in its colour with its count, no lines.
                             : ListView(
                                 // Clear of the bottom-right button, over its foot.
@@ -740,6 +766,8 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                                           tree.where((x) => x.section == tree[i].section).length),
                                     ..._treeRow(context, tree, i, showMachine),
                                   ],
+                                  if (hibernatedRows.isNotEmpty)
+                                    ..._hibernatedSection(context, hibernatedRows, showMachine),
                                 ],
                               );
 
@@ -980,6 +1008,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     List<String> on,
     bool showMachine,
     bool selecting,
+    List<(String, SessionSnapshot, HibernatedAgent)> hibernatedRows,
   ) {
     final groups = <(String, String), List<int>>{};
     (String, String)? currentKey;
@@ -1015,8 +1044,148 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
           }),
           for (final i in groups[key]!) ..._treeRow(context, tree, i, showMachine, bySpace: true),
         ],
+        if (hibernatedRows.isNotEmpty) ..._hibernatedSection(context, hibernatedRows, showMachine),
       ],
     );
+  }
+
+  Future<void> _autoHibernateMenu(Offset at) async {
+    final l10n = context.l10n;
+    final current = client.hibernateHours;
+    final picked = await showMenu<int>(
+      context: context,
+      position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
+      items: [
+        PopupMenuItem<int>(
+          enabled: false,
+          height: 32,
+          child: Text(
+            l10n.hibernateWhenIdleFor,
+            style: Theme.of(context).textTheme.labelMedium?.copyWith(color: Theme.of(context).colorScheme.outline),
+          ),
+        ),
+        for (final h in HerdrClientService.hibernateHourSteps)
+          CheckedPopupMenuItem<int>(
+            value: h,
+            checked: current == h,
+            child: Text(h == 0 ? l10n.hibernateOff : '${h}h'),
+          ),
+      ],
+    );
+    if (picked != null) client.setHibernateHours(picked);
+  }
+
+  Future<void> _hibernatedMenu(Offset at, String machine, HibernatedAgent h) async {
+    final l10n = context.l10n;
+    final picked = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
+      items: [
+        PopupMenuItem(
+          value: 'wake',
+          child: ListTile(leading: const Icon(Icons.wb_sunny_outlined), title: Text(l10n.hibernateWake)),
+        ),
+        PopupMenuItem(
+          value: 'open',
+          child: ListTile(leading: const Icon(Icons.terminal), title: Text(l10n.hibernateOpenWithoutWaking)),
+        ),
+        PopupMenuItem(
+          value: 'rename',
+          child: ListTile(leading: const Icon(Icons.edit_outlined), title: Text(l10n.commonRename)),
+        ),
+        PopupMenuItem(
+          value: 'forget',
+          child: ListTile(leading: const Icon(Icons.remove_circle_outline), title: Text(l10n.hibernateForget)),
+        ),
+        PopupMenuItem(
+          value: 'close',
+          child: ListTile(
+            leading: Icon(Icons.close, color: Theme.of(context).colorScheme.error),
+            title: Text(l10n.commonClose, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          ),
+        ),
+      ],
+    );
+    if (!mounted) return;
+    switch (picked) {
+      case 'wake':
+        client.wakeAgent(h.paneId, machine);
+      case 'open':
+        _openAgent(context, machine, h.paneId);
+      case 'rename':
+        renameAgentDialog(context, client, machine, h.paneId);
+      case 'forget':
+        client.forgetHibernated(h.paneId, machine);
+      case 'close':
+        _close([(machine, h.paneId)]);
+    }
+  }
+
+  List<Widget> _hibernatedSection(
+    BuildContext context,
+    List<(String, SessionSnapshot, HibernatedAgent)> rows,
+    bool showMachine,
+  ) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final l10n = context.l10n;
+    return [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+        child: Text.rich(
+          TextSpan(children: [
+            TextSpan(text: l10n.hibernateSection),
+            TextSpan(text: '  ${rows.length}', style: TextStyle(color: scheme.outline)),
+          ]),
+          style: theme.textTheme.titleSmall?.copyWith(color: scheme.onSurfaceVariant),
+        ),
+      ),
+      for (final (m, _, h) in rows)
+        Builder(builder: (context) {
+          final waking = client.isWaking(h.paneId, m);
+          final title = h.title?.isNotEmpty == true ? h.title! : h.agentName;
+          final parts = [
+            if (h.placeName.isNotEmpty) h.placeName,
+            if (showMachine) client.nameOf(m),
+            if (waking) l10n.hibernateWaking else hibernateAgoText(l10n, h.sleepAt),
+          ];
+          return GestureDetector(
+            onSecondaryTapDown: (d) => _hibernatedMenu(d.globalPosition, m, h),
+            onLongPressStart: (d) => _hibernatedMenu(d.globalPosition, m, h),
+            child: ListTile(
+              leading: SizedBox(
+                width: 24,
+                height: 24,
+                child: Center(
+                  child: waking
+                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : Opacity(opacity: 0.55, child: AgentIcon(name: h.agentKey, size: 20)),
+                ),
+              ),
+              title: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: scheme.onSurfaceVariant),
+              ),
+              subtitle: Text(
+                parts.join(' · '),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: scheme.outline),
+              ),
+              trailing: waking
+                  ? null
+                  : IconButton(
+                      icon: const Icon(Icons.wb_sunny_outlined, size: 18),
+                      tooltip: l10n.hibernateWake,
+                      onPressed: () => client.wakeAgent(h.paneId, m),
+                    ),
+              onTap: waking ? null : () => client.wakeAgent(h.paneId, m),
+            ),
+          );
+        }),
+    ];
   }
 
   /// A space group header for the Agents tab: its icon, name, optional machine name, and agent count.

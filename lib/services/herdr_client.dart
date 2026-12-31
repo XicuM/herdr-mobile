@@ -88,6 +88,12 @@ class _Conn {
   /// else its mod's entries in the Herdr app's `shared.json`); roots only, the same account everywhere.
   Map usage = const {};
 
+  /// Cached Claude JSONL titles for hibernated sessions missing `hibernate.title`.
+  final hibernateTitles = <String, String?>{};
+
+  /// Addresses whose stale `hibernate.*` labels are currently being cleared.
+  final clearingHibernate = <String>{};
+
   /// The accounts whose usage is being read now: `agy` can take two minutes.
   final reading = <String>{};
 
@@ -1140,17 +1146,23 @@ class HerdrClientService extends ChangeNotifier {
     return null;
   }
 
-  /// Loads [remotePath] on [m] (from cache, local disk, SFTP, or `machine.exec` fallback) and caches it.
-  Future<Uint8List?> loadAttachment(String m, String paneId, String remotePath) {
-    final hit = cachedAttachment(m, remotePath);
+  /// The picture [path] that the chat item [of] shows, if it's here already. Kept by item and not only by path,
+  /// as an agent may write its next plot over the last.
+  Uint8List? cachedPicture(String m, String path, String of) => cachedAttachment(m, '$path#$of');
+
+  /// Loads [remotePath] on [m] (from cache, local disk, SFTP, or `machine.exec` fallback) and caches it, for
+  /// the chat item [of] alone when given ([cachedPicture]).
+  Future<Uint8List?> loadAttachment(String m, String paneId, String remotePath, {String? of}) {
+    final kept = of == null ? remotePath : '$remotePath#$of';
+    final hit = cachedAttachment(m, kept);
     if (hit != null) return Future.value(hit);
-    final key = _attachmentKey(m, remotePath);
+    final key = _attachmentKey(m, kept);
     if (_attachmentMissing.contains(key) || !isConnected(m)) return Future.value(null);
     return _attachmentLoading.putIfAbsent(key, () async {
       try {
         final bytes = await _fetchAttachmentBytes(m, paneId, remotePath);
         if (bytes != null) {
-          cacheAttachment(m, remotePath, bytes);
+          cacheAttachment(m, kept, bytes);
           return bytes;
         }
         _attachmentMissing.add(key);
@@ -1822,6 +1834,369 @@ exec opencode api "$1" "$2"
     notifyListeners();
   }
 
+  // --- Hibernation (compatible with herdr-agents-plus's `hibernate.*` / `resume.*` labels) ---
+
+  static const hibernateCmdLabel = 'hibernate.cmd';
+  static const hibernateTitleLabel = 'hibernate.title';
+  static const hibernateAtLabel = 'hibernate.at';
+  static const resumeAgentLabel = 'resume.agent';
+  static const resumeSessionLabel = 'resume.session';
+  static const resumePidLabel = 'resume.pid';
+  static const resumeArgsLabel = 'resume.args';
+  static const hibernateHourSteps = [0, 1, 4, 12];
+
+  static const hibernateAgents = <String, ({String name, String app, String resume})>{
+    'claude': (name: 'Claude Code', app: 'claude-code', resume: 'claude {args} --resume {id}'),
+    'codex': (name: 'Codex', app: 'codex', resume: 'codex resume {args} {id}'),
+    'agy': (name: 'Antigravity', app: 'antigravity', resume: 'agy {args} --conversation {id}'),
+    'opencode': (name: 'OpenCode', app: 'opencode', resume: 'opencode {args} --session {id}'),
+  };
+
+  /// Reconstructs the resume command from a terminal's labels, or null if it isn't hibernated.
+  static String? hibernatedCommand(Map? labels) {
+    if (labels == null) return null;
+    final explicit = '${labels[hibernateCmdLabel] ?? ''}'.trim();
+    if (explicit.isNotEmpty) return explicit;
+    final agent = hibernateAgents['${labels[resumeAgentLabel] ?? ''}'];
+    if (agent == null) return null;
+    final id = '${labels[resumeSessionLabel] ?? ''}';
+    final args = '${labels[resumeArgsLabel] ?? ''}';
+    if (!RegExp(r'^[\w-]+$').hasMatch(id) || !RegExp(r'^[\w.:/= -]*$').hasMatch(args)) return null;
+    return agent.resume
+        .replaceAll('{args}', args)
+        .replaceAll('{id}', id)
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
+  static const _claudeSessionTitlesCmd =
+      r'for k in customTitle aiTitle; do grep -ohE "\"$k\":\"([^\"\\]|\\.)*\"" "$HOME"/.claude/projects/*/"$1".jsonl 2>/dev/null | tail -n 1; done';
+
+  static const _claudeProbeCmd =
+      r'ps -o stat=,comm= --ppid "$1" 2>/dev/null | sed "s/^/child /"'
+      '\n'
+      r'for f in "$HOME"/.claude/projects/*/"$2".jsonl; do'
+      '\n'
+      r'  [ -s "$f" ] && echo saved && grep -qE "\"type\":\"tool_use\",\"id\":\"[^\"]*\",\"name\":\"(ScheduleWakeup|CronCreate)\"" "$f" 2>/dev/null && echo timer'
+      '\n'
+      r'done; true';
+
+  int _hibernateHours = 0;
+  int get hibernateHours => _hibernateHours;
+  Timer? _hibernateTimer;
+  bool _hibernateBusy = false;
+  final _waking = <String, DateTime>{};
+
+  void setHibernateHours(int hours) {
+    if (!hibernateHourSteps.contains(hours) || _hibernateHours == hours) return;
+    _hibernateHours = hours;
+    SharedPreferences.getInstance().then((p) => p.setInt('hibernate_hours', hours));
+    notifyListeners();
+  }
+
+  /// All hibernated agents across connected machines: `(machine, snapshot, hibernated)`.
+  List<(String, SessionSnapshot, HibernatedAgent)> get allHibernated => [
+        for (final m in _machines)
+          if (!_off.contains(m) && (parentOf(m) == null || !_off.contains(parentOf(m)!)))
+            if (snapshotOf(m) case final s?)
+              for (final h in s.hibernated) (m, s, h),
+      ];
+
+  HibernatedAgent? hibernatedOf(String paneId, [String? machine]) =>
+      snapshotOf(machine ?? this.machine)?.hibernatedOf(paneId);
+
+  bool isWaking(String paneId, [String? machine]) {
+    final m = machine ?? this.machine;
+    final at = _waking['$m/$paneId'];
+    if (at == null) return false;
+    if (DateTime.now().difference(at).inSeconds >= 15) {
+      _waking.remove('$m/$paneId');
+      return false;
+    }
+    if (snapshotOf(m)?.agentOf(paneId) != null) {
+      _waking.remove('$m/$paneId');
+      return false;
+    }
+    return true;
+  }
+
+  /// Whether [paneId] can be hibernated right now (live idle/done Claude Code).
+  bool canHibernate(String paneId, [String? machine]) {
+    final m = machine ?? this.machine;
+    final t = _conns[m]?.terminals[paneId];
+    if (t == null || t['state'] == 'finished') return false;
+    final status = _statusOf(t);
+    if (status != 'idle' && status != 'done') return false;
+    final fg = t['foreground'] as Map?;
+    final app = '${(t['status'] as Map?)?['app'] ?? ''}';
+    return fg?['name'] == 'claude' || app == 'claude-code';
+  }
+
+  void _clearHibernateLabels(String m, String paneId) {
+    final t = _conns[m]?.terminals[paneId];
+    final change = {hibernateCmdLabel: '', hibernateTitleLabel: '', hibernateAtLabel: ''};
+    if (t != null) {
+      final labels = {...?(t['labels'] as Map?)}..remove(hibernateCmdLabel)..remove(hibernateTitleLabel)..remove(hibernateAtLabel);
+      t['labels'] = labels;
+    }
+    linkOf(m)
+        ?.call('terminal.label', {'terminal': addressOf(m, paneId), 'labels': change})
+        .catchError((_) {})
+        .whenComplete(() => _conns[m]?.clearingHibernate.remove(paneId));
+  }
+
+  Future<void> _fetchHibernatedTitle(String m, String session) async {
+    try {
+      final res = await _exec(m, ['sh', '-c', _claudeSessionTitlesCmd, 'sh', session], timeout: 10);
+      final line = res.out.split('\n').firstWhere((l) => l.trim().isNotEmpty, orElse: () => '');
+      if (line.isEmpty || _disposed) return;
+      final decoded = jsonDecode('{$line}');
+      if (decoded is Map && decoded.values.isNotEmpty) {
+        final title = '${decoded.values.first}';
+        if (title.isNotEmpty && _conns[m] != null) {
+          _conns[m]!.hibernateTitles[session] = title;
+          _rebuild(m);
+          notifyListeners();
+        }
+      }
+    } catch (_) {}
+  }
+
+  /// Stops showing [paneId] as hibernated. Its conversation stays on disk.
+  Future<void> forgetHibernated(String paneId, [String? machine]) async {
+    final m = machine ?? this.machine;
+    final keys = [
+      hibernateCmdLabel,
+      hibernateTitleLabel,
+      hibernateAtLabel,
+      resumeAgentLabel,
+      resumeSessionLabel,
+      resumePidLabel,
+      resumeArgsLabel,
+    ];
+    final t = _conns[m]?.terminals[paneId];
+    if (t != null) {
+      final labels = {...?(t['labels'] as Map?)};
+      for (final k in keys) {
+        labels.remove(k);
+      }
+      t['labels'] = labels;
+    }
+    _rebuild(m);
+    notifyListeners();
+    try {
+      await _core(
+        'forget hibernated agent',
+        m,
+        'terminal.label',
+        {'terminal': addressOf(m, paneId), 'labels': {for (final k in keys) k: ''}},
+      );
+    } catch (_) {}
+  }
+
+  /// Types the hibernated agent's resume command into its idle shell. Returns null on success, or why it failed.
+  Future<String?> wakeAgent(String paneId, [String? machine]) async {
+    final m = machine ?? this.machine;
+    final h = hibernatedOf(paneId, m);
+    if (h == null) return 'not hibernated';
+    final key = '$m/$paneId';
+    if (isWaking(paneId, m)) return null;
+    _waking[key] = DateTime.now();
+    notifyListeners();
+    String? why;
+    try {
+      final info = await _terminalCall(m, paneId, 'terminal.get') as Map?;
+      if (info == null) {
+        why = 'terminal not found';
+      } else if (info['status'] is Map) {
+        _waking.remove(key);
+        notifyListeners();
+        return null;
+      } else if ((info['foreground'] as Map?)?['pid'] != info['pid']) {
+        why = 'its shell is busy';
+      } else {
+        final cmd = hibernatedCommand(info['labels'] as Map?) ?? h.command;
+        final link = linkOf(m);
+        if (link == null) {
+          why = '${nameOf(m)} is not connected';
+        } else {
+          await link.call('terminal.send', {'terminal': addressOf(m, paneId), 'text': cmd});
+        }
+      }
+    } catch (e) {
+      why = _parseError(e);
+    }
+    if (why != null) {
+      _waking.remove(key);
+      notifyListeners();
+      onError?.call('Agent not woken: $why');
+    } else {
+      // Clear the spinner if status hasn't arrived within 15s.
+      Timer(const Duration(seconds: 15), () {
+        if (_waking.remove(key) != null && !_disposed) notifyListeners();
+      });
+    }
+    return why;
+  }
+
+  /// What the person typed on Claude Code's prompt line, stripping dim suggestions (`ESC[2m`).
+  static String _claudePromptTyped(String raw) {
+    final withoutDim = raw.replaceAll(RegExp(r'\x1b\[2m[^\x1b]*'), '');
+    final lines = withoutDim
+        .split(RegExp(r'\r?\n'))
+        .map((x) => x.replaceAll(RegExp(r'\x1b\[[^A-Za-z]*[A-Za-z]'), ''));
+    final prompt = lines.lastWhere((x) => x.startsWith('❯'), orElse: () => '?');
+    return prompt == '?' ? '?' : prompt.substring(1);
+  }
+
+  /// Hibernates an idle Claude Code pane, keeping its shell and saving `hibernate.*` labels so it can be woken.
+  /// Returns null on success, or why it was left running.
+  Future<String?> hibernateAgent(
+    String paneId, {
+    String? machine,
+    bool auto = false,
+    Duration idleFor = Duration.zero,
+  }) async {
+    final m = machine ?? this.machine;
+    String? why;
+    try {
+      final info = await _terminalCall(m, paneId, 'terminal.get') as Map?;
+      final fg = info?['foreground'] as Map?;
+      final pid = info?['pid'];
+      final fgPid = fg?['pid'];
+      if (info == null || fg?['name'] != 'claude' || fgPid == null || fgPid == pid) {
+        why = 'it has no shell to go back to';
+      } else {
+        final sRes = await _exec(m, ['sh', '-c', 'cat "\$HOME/.claude/sessions/$fgPid.json"'], timeout: 10);
+        if (sRes.code != 0 || sRes.out.trim().isEmpty) {
+          why = 'its session is unknown';
+        } else {
+          final s = jsonDecode(sRes.out) as Map;
+          final sessionId = '${s['sessionId'] ?? ''}';
+          final updatedAt = (s['statusUpdatedAt'] as num?)?.toInt() ?? 0;
+          final now = DateTime.now().millisecondsSinceEpoch;
+          if (s['status'] != 'idle' || (idleFor > Duration.zero && now - updatedAt < idleFor.inMilliseconds)) {
+            why = 'it isn\'t idle';
+          } else {
+            final probe = (await _exec(m, ['sh', '-c', _claudeProbeCmd, 'sh', '$fgPid', sessionId], timeout: 10)).out;
+            if (RegExp(r'^child [^Z]\S*\s+(ba|z|fi|da)?sh$', multiLine: true).hasMatch(probe)) {
+              why = 'a command it started is still running';
+            } else if (!RegExp(r'^saved$', multiLine: true).hasMatch(probe)) {
+              why = 'it has no conversation yet';
+            } else if (auto && RegExp(r'^timer$', multiLine: true).hasMatch(probe)) {
+              why = 'it uses timers';
+            } else {
+              final screen = '${(await _terminalCall(m, paneId, 'terminal.read') as Map?)?['text'] ?? ''}';
+              final screenLines = screen.split('\n');
+              final promptIdx = screenLines.lastIndexWhere((x) => x.startsWith('❯'));
+              if (promptIdx == -1) {
+                why = 'it\'s asking something';
+              } else {
+                final promptText = screenLines[promptIdx].substring(1).trim();
+                var hasDraft = false;
+                if (promptText.isNotEmpty) {
+                  // Check with colors so Claude's dim suggestion doesn't count as a draft.
+                  final paint = await _exec(
+                    m,
+                    ['sh', '-c', 'timeout 1 hc attach --observe "\$1" </dev/null; true', 'sh', addressOf(m, paneId)],
+                    timeout: 10,
+                  );
+                  final typed = _claudePromptTyped(paint.out);
+                  hasDraft = typed != '?' && typed.trim().isNotEmpty;
+                }
+                if (hasDraft) {
+                  why = 'its prompt has unsent text';
+                } else if (auto && _watching(m) && selectedPaneId == paneId) {
+                  why = 'it has the focus';
+                } else {
+                  await _exec(m, ['kill', '-TERM', '$fgPid'], timeout: 10);
+                  var exited = false;
+                  for (var i = 0; i < 40; i++) {
+                    final alive = await _exec(m, ['test', '-e', '/proc/$fgPid'], timeout: 5);
+                    if (alive.code != 0) {
+                      exited = true;
+                      break;
+                    }
+                    await Future.delayed(const Duration(milliseconds: 250));
+                  }
+                  if (!exited) {
+                    why = 'it didn\'t quit';
+                  } else {
+                    await Future.delayed(const Duration(milliseconds: 300));
+                    final after = '${(await _terminalCall(m, paneId, 'terminal.read', {'lines': 40}) as Map?)?['text'] ?? ''}';
+                    final tail = after.split('Resume this session with:').last.replaceAll('\n', '');
+                    final match = RegExp(r'^\s*(claude .*?--resume [0-9a-f-]{36})').firstMatch(tail)?.group(1);
+                    final cmd = (match != null && match.endsWith(sessionId)) ? match : 'claude --resume $sessionId';
+                    final title = '${s['name'] ?? info['title'] ?? ''}';
+                    final at = '${DateTime.now().millisecondsSinceEpoch}';
+                    final labels = {
+                      hibernateCmdLabel: cmd,
+                      hibernateTitleLabel: title,
+                      hibernateAtLabel: at,
+                    };
+                    final t = _conns[m]?.terminals[paneId];
+                    if (t != null) t['labels'] = {...?(t['labels'] as Map?), ...labels};
+                    await _core(
+                      'hibernate agent',
+                      m,
+                      'terminal.label',
+                      {'terminal': addressOf(m, paneId), 'labels': labels},
+                    );
+                    _rebuild(m);
+                    notifyListeners();
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    } catch (e) {
+      why = _parseError(e);
+    }
+    if (why != null && !auto) {
+      final title = _conns[m]?.terminals[paneId]?['title'] ?? paneId;
+      onError?.call('Agent left running ($title): $why.');
+    }
+    return why;
+  }
+
+  void _autoHibernateTick() {
+    if (_hibernateHours <= 0 || _hibernateBusy || _disposed) return;
+    final idleFor = Duration(hours: _hibernateHours);
+    final targets = <(String, String)>[];
+    for (final m in _machines) {
+      if (_off.contains(m) || (parentOf(m) != null && _off.contains(parentOf(m)!))) continue;
+      final c = _conns[m];
+      if (c == null || !c.connected) continue;
+      final all = c.terminals.entries.where((e) => e.value['state'] != 'finished').toList();
+      for (final entry in all) {
+        final address = entry.key;
+        final t = entry.value;
+        if (address.isEmpty || !canHibernate(address, m)) continue;
+        final labels = t['labels'] as Map?;
+        if ('${labels?['herdr.pinned'] ?? ''}'.isNotEmpty) continue;
+        if (_watching(m) && selectedPaneId == address) continue;
+        if (all.any((child) => child.value['parent'] == address || '${child.value['parent'] ?? ''}'.endsWith('/$address'))) {
+          continue;
+        }
+        targets.add((m, address));
+      }
+    }
+    if (targets.isEmpty) return;
+    _hibernateBusy = true;
+    () async {
+      try {
+        for (final (m, address) in targets) {
+          if (_disposed) break;
+          await hibernateAgent(address, machine: m, auto: true, idleFor: idleFor);
+        }
+      } finally {
+        _hibernateBusy = false;
+      }
+    }();
+  }
+
   /// Opens the system notification settings for this application on Android.
   void openNotificationSettings() => _native('openNotificationSettings');
 
@@ -1947,6 +2322,7 @@ exec opencode api "$1" "$2"
       } catch (_) {}
     }
     _groupBySpace = p.getBool('agents_group_by_space') ?? false;
+    _hibernateHours = p.getInt('hibernate_hours') ?? 0;
     _spaceIcons = _decodeStringMap(p.getString('space_icons'));
     _agentIcons = _decodeStringMap(p.getString('agent_icons'));
     final active = p.getString('hc_active');
@@ -1961,6 +2337,8 @@ exec opencode api "$1" "$2"
     warmAlertSounds();
     _watchLinuxTheme();
     _startDiscoveryTimer();
+    _hibernateTimer?.cancel();
+    _hibernateTimer = Timer.periodic(const Duration(minutes: 1), (_) => _autoHibernateTick());
     if (_alerts) _native('askPermissions');
     notifyListeners();
   }
@@ -2539,7 +2917,64 @@ exec opencode api "$1" "$2"
       changed = true;
     }
     if (changed) _saveSpaceColors();
-    _apply(m, SessionSnapshot(workspaces: workspaces, tabs: tabs, panes: panes, agents: agents));
+    final hibernated = <HibernatedAgent>[];
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    for (final entry in live.entries) {
+      final address = entry.key;
+      final t = entry.value;
+      final labels = t['labels'] as Map?;
+      if (t['status'] is Map) {
+        final at = int.tryParse('${labels?[hibernateAtLabel] ?? ''}') ?? 0;
+        if ('${labels?[hibernateCmdLabel] ?? ''}'.isNotEmpty &&
+            nowMs - at > 30000 &&
+            c.clearingHibernate.add(address)) {
+          _clearHibernateLabels(m, address);
+        }
+        continue;
+      }
+      final cmd = hibernatedCommand(labels);
+      if (cmd == null) continue;
+      final agentKey = '${labels?[hibernateCmdLabel] ?? ''}'.isNotEmpty
+          ? 'claude'
+          : '${labels?[resumeAgentLabel] ?? ''}';
+      final spec = hibernateAgents[agentKey];
+      if (spec == null) continue;
+      final session = '${labels?[resumeSessionLabel] ?? ''}';
+      final rawTitle = '${labels?[hibernateTitleLabel] ?? ''}';
+      if (rawTitle.isEmpty &&
+          agentKey == 'claude' &&
+          session.isNotEmpty &&
+          !c.hibernateTitles.containsKey(session) &&
+          c.connected) {
+        c.hibernateTitles[session] = null;
+        _fetchHibernatedTitle(m, session);
+      }
+      final pane = panes.where((p) => p.id == address).firstOrNull;
+      final placeName = pane == null
+          ? ''
+          : workspaces.where((w) => w.id == pane.workspaceId).firstOrNull?.displayName ?? '';
+      hibernated.add(HibernatedAgent(
+        paneId: address,
+        agentKey: agentKey,
+        agentName: spec.name,
+        command: cmd,
+        title: rawTitle.isNotEmpty ? rawTitle : c.hibernateTitles[session],
+        sleepAt: int.tryParse('${labels?[hibernateAtLabel] ?? ''}') ?? 0,
+        workspaceId: pane?.workspaceId ?? '',
+        tabId: pane?.tabId ?? '',
+        placeName: placeName,
+      ));
+    }
+    _apply(
+      m,
+      SessionSnapshot(
+        workspaces: workspaces,
+        tabs: tabs,
+        panes: panes,
+        agents: agents,
+        hibernated: hibernated,
+      ),
+    );
     // A space somewhere new: ask git there.
     final unknown = {for (final w in workspaces) if (!c.git.containsKey(w.folder)) w.folder};
     if (unknown.isNotEmpty && c.connected) _fetchGit(m, unknown);
@@ -3665,6 +4100,7 @@ fi
             tabs: tabs,
             panes: panes,
             agents: s.agents.where((a) => panes.any((p) => p.id == a.paneId)).toList(),
+            hibernated: s.hibernated.where((h) => !hidden(h.paneId)).toList(),
           );
     final wasInBefore = before?.panes.any((p) => p.id == c.selectedPaneId) ?? false;
     if (c.selectedPaneId == null || (wasInBefore && !now.panes.any((p) => p.id == c.selectedPaneId))) {
@@ -4923,6 +5359,7 @@ tr '\0' '\n' | head -n 50 | tr '\n' '\0' | xargs -0 -r -n1 sh -c 'git diff --no-
   void dispose() {
     _disposed = true;
     _stopDiscoveryTimer();
+    _hibernateTimer?.cancel();
     _later?.cancel();
     _sleep?.cancel();
     _lifecycle.dispose();

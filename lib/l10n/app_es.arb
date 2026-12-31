@@ -329,5 +329,16 @@
   "notifSummaryWorking": "{count} trabajando",
   "notifSummaryMonitoring": "{count} supervisando",
   "notifSummaryIdle": "{count} inactivos",
-  "notifNoAgents": "Sin agentes"
+  "notifNoAgents": "Sin agentes",
+  "hibernateSection": "Hibernados",
+  "hibernateAction": "Hibernar",
+  "hibernateWake": "Despertar",
+  "hibernateWaking": "Despertando…",
+  "hibernateOpenWithoutWaking": "Abrir sin despertar",
+  "hibernateForget": "Olvidar",
+  "hibernateBeforeRestart": "antes del reinicio",
+  "hibernateJustNow": "ahora mismo",
+  "hibernateAgo": "Hibernado {when}",
+  "hibernateWhenIdleFor": "Hibernar tras inactividad",
+  "hibernateOff": "No"
 }

@@ -1115,4 +1115,41 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get notifNoAgents => 'Keine Agenten';
+
+  @override
+  String get hibernateSection => 'Im Ruhezustand';
+
+  @override
+  String get hibernateAction => 'In den Ruhezustand';
+
+  @override
+  String get hibernateWake => 'Aufwecken';
+
+  @override
+  String get hibernateWaking => 'Weckt auf…';
+
+  @override
+  String get hibernateOpenWithoutWaking => 'Ohne Aufwecken öffnen';
+
+  @override
+  String get hibernateForget => 'Vergessen';
+
+  @override
+  String get hibernateBeforeRestart => 'vor dem Neustart';
+
+  @override
+  String get hibernateJustNow => 'gerade eben';
+
+  @override
+  String hibernateAgo(String when) {
+    return 'Ruhezustand $when';
+  }
+
+  @override
+  String get hibernateWhenIdleFor => 'Ruhezustand bei Inaktivität';
+
+  @override
+  String get hibernateOff => 'Aus';
+
+  @override
 }

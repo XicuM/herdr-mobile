@@ -3150,6 +3150,59 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
     return null;
   }
 
+  Widget _hibernatedBanner(BuildContext context, String machine, HibernatedAgent h) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final l10n = context.l10n;
+    final waking = widget.client.isWaking(h.paneId, machine);
+    final when = hibernateAgoText(l10n, h.sleepAt);
+    final title = h.title?.isNotEmpty == true ? h.title! : null;
+    return Material(
+      color: scheme.surfaceContainerHigh,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+        child: Row(
+          children: [
+            AgentIcon(name: h.agentKey, size: 18),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '${h.agentName} · ${l10n.hibernateAgo(when)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelMedium?.copyWith(color: scheme.onSurface),
+                  ),
+                  if (title != null)
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            waking
+                ? const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 12),
+                    child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                  )
+                : FilledButton.tonalIcon(
+                    onPressed: () => widget.client.wakeAgent(h.paneId, machine),
+                    icon: const Icon(Icons.wb_sunny_outlined, size: 16),
+                    label: Text(l10n.hibernateWake),
+                  ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final client = widget.client;
@@ -3518,6 +3571,9 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
       body: SafeArea(
         child: Column(
           children: [
+            if (pane != null && unavailable == null)
+              if (client.hibernatedOf(pane.id, client.machine) case final h?)
+                _hibernatedBanner(context, client.machine, h),
             Expanded(
               key: const ValueKey('terminal_body'),
               // Connected to its bridge, which can't show it (e.g. a machine it reaches over SSH is down), or

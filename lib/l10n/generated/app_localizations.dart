@@ -2003,6 +2003,72 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No agents'**
   String get notifNoAgents;
+
+  /// No description provided for @hibernateSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Hibernated'**
+  String get hibernateSection;
+
+  /// No description provided for @hibernateAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Hibernate'**
+  String get hibernateAction;
+
+  /// No description provided for @hibernateWake.
+  ///
+  /// In en, this message translates to:
+  /// **'Wake'**
+  String get hibernateWake;
+
+  /// No description provided for @hibernateWaking.
+  ///
+  /// In en, this message translates to:
+  /// **'Waking…'**
+  String get hibernateWaking;
+
+  /// No description provided for @hibernateOpenWithoutWaking.
+  ///
+  /// In en, this message translates to:
+  /// **'Open without waking'**
+  String get hibernateOpenWithoutWaking;
+
+  /// No description provided for @hibernateForget.
+  ///
+  /// In en, this message translates to:
+  /// **'Forget'**
+  String get hibernateForget;
+
+  /// No description provided for @hibernateBeforeRestart.
+  ///
+  /// In en, this message translates to:
+  /// **'before restart'**
+  String get hibernateBeforeRestart;
+
+  /// No description provided for @hibernateJustNow.
+  ///
+  /// In en, this message translates to:
+  /// **'just now'**
+  String get hibernateJustNow;
+
+  /// No description provided for @hibernateAgo.
+  ///
+  /// In en, this message translates to:
+  /// **'Hibernated {when}'**
+  String hibernateAgo(String when);
+
+  /// No description provided for @hibernateWhenIdleFor.
+  ///
+  /// In en, this message translates to:
+  /// **'Hibernate when idle for'**
+  String get hibernateWhenIdleFor;
+
+  /// No description provided for @hibernateOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Off'**
+  String get hibernateOff;
 }
 
 class _AppLocalizationsDelegate

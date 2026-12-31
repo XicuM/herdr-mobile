@@ -369,5 +369,17 @@
   "@notifSummaryMonitoring": { "placeholders": { "count": { "type": "int" } } },
   "notifSummaryIdle": "{count} idle",
   "@notifSummaryIdle": { "placeholders": { "count": { "type": "int" } } },
-  "notifNoAgents": "No agents"
+  "notifNoAgents": "No agents",
+  "hibernateSection": "Hibernated",
+  "hibernateAction": "Hibernate",
+  "hibernateWake": "Wake",
+  "hibernateWaking": "Waking…",
+  "hibernateOpenWithoutWaking": "Open without waking",
+  "hibernateForget": "Forget",
+  "hibernateBeforeRestart": "before restart",
+  "hibernateJustNow": "just now",
+  "hibernateAgo": "Hibernated {when}",
+  "@hibernateAgo": { "placeholders": { "when": { "type": "String" } } },
+  "hibernateWhenIdleFor": "Hibernate when idle for",
+  "hibernateOff": "Off"
 }

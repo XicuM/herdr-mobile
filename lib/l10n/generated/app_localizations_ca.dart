@@ -1117,4 +1117,41 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get notifNoAgents => 'Sense agents';
+
+  @override
+  String get hibernateSection => 'Hibernats';
+
+  @override
+  String get hibernateAction => 'Hibernar';
+
+  @override
+  String get hibernateWake => 'Despertar';
+
+  @override
+  String get hibernateWaking => 'Despertant…';
+
+  @override
+  String get hibernateOpenWithoutWaking => 'Obrir sense despertar';
+
+  @override
+  String get hibernateForget => 'Oblidar';
+
+  @override
+  String get hibernateBeforeRestart => 'abans del reinici';
+
+  @override
+  String get hibernateJustNow => 'ara mateix';
+
+  @override
+  String hibernateAgo(String when) {
+    return 'Hibernat $when';
+  }
+
+  @override
+  String get hibernateWhenIdleFor => 'Hibernar després d\'inactivitat';
+
+  @override
+  String get hibernateOff => 'No';
+
+  @override
 }

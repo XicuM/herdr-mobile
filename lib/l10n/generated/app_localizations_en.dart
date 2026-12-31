@@ -1110,4 +1110,41 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get notifNoAgents => 'No agents';
+
+  @override
+  String get hibernateSection => 'Hibernated';
+
+  @override
+  String get hibernateAction => 'Hibernate';
+
+  @override
+  String get hibernateWake => 'Wake';
+
+  @override
+  String get hibernateWaking => 'Waking…';
+
+  @override
+  String get hibernateOpenWithoutWaking => 'Open without waking';
+
+  @override
+  String get hibernateForget => 'Forget';
+
+  @override
+  String get hibernateBeforeRestart => 'before restart';
+
+  @override
+  String get hibernateJustNow => 'just now';
+
+  @override
+  String hibernateAgo(String when) {
+    return 'Hibernated $when';
+  }
+
+  @override
+  String get hibernateWhenIdleFor => 'Hibernate when idle for';
+
+  @override
+  String get hibernateOff => 'Off';
+
+  @override
 }

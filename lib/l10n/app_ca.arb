@@ -329,5 +329,16 @@
   "notifSummaryWorking": "{count} treballant",
   "notifSummaryMonitoring": "{count} supervisant",
   "notifSummaryIdle": "{count} inactius",
-  "notifNoAgents": "Sense agents"
+  "notifNoAgents": "Sense agents",
+  "hibernateSection": "Hibernats",
+  "hibernateAction": "Hibernar",
+  "hibernateWake": "Despertar",
+  "hibernateWaking": "Despertant…",
+  "hibernateOpenWithoutWaking": "Obrir sense despertar",
+  "hibernateForget": "Oblidar",
+  "hibernateBeforeRestart": "abans del reinici",
+  "hibernateJustNow": "ara mateix",
+  "hibernateAgo": "Hibernat {when}",
+  "hibernateWhenIdleFor": "Hibernar després d'inactivitat",
+  "hibernateOff": "No"
 }
