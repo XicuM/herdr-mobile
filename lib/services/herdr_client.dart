@@ -5178,16 +5178,17 @@ if git show-ref --verify --quiet "refs/heads/$2"; then git worktree add "$path" 
     }
   }
 
-  /// Every checkout of [ws]'s repo on the machine [on] (`git worktree list`), the main one first.
-  Future<List<({String path, String? branch})>> worktreesOf(WorkspaceModel ws, {required String on}) async {
+  /// Every checkout of [ws]'s repo on the machine [on] (`git worktree list`), the main one first (a bare repo has none).
+  Future<List<({String path, String? branch, bool main})>> worktreesOf(WorkspaceModel ws, {required String on}) async {
     final r = await _exec(on, ['git', '-C', ws.git!.top, 'worktree', 'list', '--porcelain']);
     if (r.code != 0) throw r.err.trim();
     return [
-      for (final block in r.out.trim().split(RegExp(r'\n\n+')))
+      for (final (i, block) in r.out.trim().split(RegExp(r'\n\n+')).indexed)
         if (block.split('\n') case final lines when !lines.any((l) => l == 'bare' || l.startsWith('prunable')))
           (
             path: lines.first.substring('worktree '.length),
             branch: lines.where((l) => l.startsWith('branch ')).firstOrNull?.substring(7).replaceFirst('refs/heads/', ''),
+            main: i == 0,
           ),
     ];
   }
@@ -5208,6 +5209,21 @@ if git show-ref --verify --quiet "refs/heads/$2"; then git worktree add "$path" 
     try {
       final r = await _exec(on, ['git', '--no-optional-locks', '-C', ws.git!.top, 'status', '--porcelain']);
       return r.code == 0 ? r.out.trim().isNotEmpty : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// How many commits on [on] only [ws]'s branch has, which deleting it would lose (null: git couldn't say).
+  Future<int?> unmergedCommits(WorkspaceModel ws, {required String on}) async {
+    final b = ws.git?.branch;
+    if (b == null || b.isEmpty) return null;
+    try {
+      final r = await _exec(on, [
+        'git', '-C', ws.git!.top, 'rev-list', '--count', 'refs/heads/$b', //
+        '--not', '--exclude=$b', '--branches', '--remotes', '--tags',
+      ]);
+      return r.code == 0 ? int.tryParse(r.out.trim()) : null;
     } catch (_) {
       return null;
     }

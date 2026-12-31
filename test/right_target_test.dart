@@ -15,6 +15,7 @@ import 'package:herdr_mobile/services/herdr_client.dart';
 import 'package:herdr_mobile/services/pty_channel.dart';
 import 'package:herdr_mobile/ui/screens/terminal_screen.dart';
 import 'package:herdr_mobile/ui/widgets/composer_panel.dart';
+import 'package:herdr_mobile/ui/widgets/workspaces.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xterm/xterm.dart';
 
@@ -264,6 +265,45 @@ void main() {
     expect(createDir, '/custom/wt');
     await client.removeWorktree(space('/w/fix'), on: m, deleteBranch: true);
     expect(deletedBranches, [['git', '-C', '/p/app', 'branch', '-D', 'fix']]);
+  });
+
+  test('A bare repo has no main checkout, and commits only on a branch are counted', () async {
+    SharedPreferences.setMockInitialValues({});
+    final home = FakeCore((method, params) {
+      if (method != 'machine.exec') return null;
+      final argv = params['argv'] as List;
+      final out = argv.contains('list')
+          ? 'worktree /p/app.git\nbare\n\nworktree /w/fix\nHEAD 1\nbranch refs/heads/fix\n'
+          : argv.contains('rev-list') ? '2\n' : '';
+      return {'code': 0, 'stdout': base64.encode(utf8.encode(out)), 'stderr': ''};
+    });
+    final client = HerdrClientService()..setMachines([m], []);
+    await client.connectForTesting(m, home);
+    expect(await client.worktreesOf(space('/w/fix'), on: m), [(path: '/w/fix', branch: 'fix', main: false)]);
+    expect(await client.unmergedCommits(space('/w/fix'), on: m), 2);
+  });
+
+  testWidgets('What is under way takes the place of the SnackBar on show, and goes when it ends', (tester) async {
+    final key = GlobalKey<ScaffoldMessengerState>();
+    await tester.pumpWidget(MaterialApp(scaffoldMessengerKey: key, home: const Scaffold()));
+    key.currentState!.showSnackBar(const SnackBar(content: Text('Copied')));
+    await tester.pump(const Duration(milliseconds: 300));
+    final work = Completer<int>();
+    final result = withProgress(key.currentState, 'Creating', () => work.future);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Copied'), findsNothing);
+    expect(find.text('Creating'), findsOneWidget);
+    // Its error waits behind it.
+    key.currentState!.showSnackBar(const SnackBar(content: Text('It failed')));
+    work.complete(1);
+    expect(await result, 1);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Creating'), findsNothing);
+    expect(find.text('It failed'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
   });
 
   group('Changing the target of a machine a core reaches', () {

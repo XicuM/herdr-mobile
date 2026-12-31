@@ -444,26 +444,6 @@ Future<void> showWorkspaceContextMenu(
     ],
   );
   if (picked == null || picked.isEmpty || !context.mounted) return;
-  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? showProgress(
-    ScaffoldMessengerState? messenger,
-    String text,
-  ) =>
-      messenger?.showSnackBar(
-        SnackBar(
-          duration: const Duration(minutes: 10),
-          content: Row(
-            children: [
-              const SizedBox(
-                width: 16,
-                height: 16,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
-              const SizedBox(width: 12),
-              Expanded(child: Text(text)),
-            ],
-          ),
-        ),
-      );
   switch (picked) {
     case 'rename':
       // Empty goes back to naming it after its folder.
@@ -486,13 +466,8 @@ Future<void> showWorkspaceContextMenu(
       final messenger = ScaffoldMessenger.maybeOf(context);
       final branch = await prompt(context, l10n.wsNewWorktree, l10n.wsBranch, hint: l10n.wsBranchHint);
       if (branch != null && branch.isNotEmpty) {
-        final progress = showProgress(messenger, l10n.wsCreatingWorktree);
-        bool ok;
-        try {
-          ok = await client.createWorktree(ws, branch, on: m);
-        } finally {
-          progress?.close();
-        }
+        final ok = await withProgress(
+            messenger, l10n.wsCreatingWorktree, () => client.createWorktree(ws, branch, on: m));
         // It can take minutes: another machine may be on screen by now.
         if (ok && client.machine == m) onShow?.call();
       }
@@ -513,12 +488,12 @@ Future<void> showWorkspaceContextMenu(
               else if (!snap.hasData)
                 const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))
               else
-                for (final (i, c) in snap.data!.indexed)
+                for (final c in snap.data!)
                   ListTile(
-                    leading: Icon(i == 0 ? Icons.folder_outlined : Icons.call_split),
+                    leading: Icon(c.main ? Icons.folder_outlined : Icons.call_split),
                     title: Text(c.branch ?? context.l10n.wsDetached),
                     subtitle: Text(
-                      i == 0 ? '${context.l10n.wsMainCheckout} · ${shortPath(c.path)}' : shortPath(c.path),
+                      c.main ? '${context.l10n.wsMainCheckout} · ${shortPath(c.path)}' : shortPath(c.path),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -538,7 +513,8 @@ Future<void> showWorkspaceContextMenu(
     case 'remove':
       final messenger = ScaffoldMessenger.maybeOf(context);
       // A checkout gone is gone: asked first, with no Undo.
-      final changed = await client.hasChanges(ws, on: m);
+      final (changed, unmerged) =
+          await (client.hasChanges(ws, on: m), client.unmergedCommits(ws, on: m)).wait;
       if (!context.mounted) return;
       final branch = ws.git?.branch;
       final res = await showDialog<({bool confirm, bool deleteBranch})>(
@@ -560,6 +536,10 @@ Future<void> showWorkspaceContextMenu(
                       changed == true
                           ? dialogContext.l10n.wsRemoveWorktreeDirty
                           : dialogContext.l10n.wsRemoveWorktreeUnknown,
+                    if (deleteBranch && unmerged != 0)
+                      unmerged == null
+                          ? dialogContext.l10n.wsBranchCommitsUnknown
+                          : dialogContext.l10n.wsBranchCommitsLost(unmerged),
                   ].join('\n\n')),
                   if (branch != null && branch.isNotEmpty) ...[
                     const SizedBox(height: 12),
@@ -590,12 +570,8 @@ Future<void> showWorkspaceContextMenu(
         },
       );
       if (res != null && res.confirm) {
-        final progress = showProgress(messenger, l10n.wsRemovingWorktree);
-        try {
-          await client.removeWorktree(ws, on: m, deleteBranch: res.deleteBranch);
-        } finally {
-          progress?.close();
-        }
+        await withProgress(messenger, l10n.wsRemovingWorktree,
+            () => client.removeWorktree(ws, on: m, deleteBranch: res.deleteBranch));
       }
   }
 }
@@ -603,6 +579,30 @@ Future<void> showWorkspaceContextMenu(
 /// Linked to the narrow home screen's bottom [NavigationBar] so undo banners sit above it whenever no
 /// closer bar (`above`) is on screen.
 final homeBottomBarLink = LayerLink();
+
+/// Shows [text] with a spinner while [run] goes. It takes the place of any SnackBar on show: queued behind one, it
+/// couldn't be closed when [run] ends first, and would come up then and stay.
+Future<T> withProgress<T>(ScaffoldMessengerState? messenger, String text, Future<T> Function() run) async {
+  messenger
+    ?..clearSnackBars()
+    ..removeCurrentSnackBar();
+  final bar = messenger?.showSnackBar(SnackBar(
+    duration: const Duration(minutes: 10),
+    content: Row(children: [
+      const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+      const SizedBox(width: 12),
+      Expanded(child: Text(text)),
+    ]),
+  ));
+  // Swiped away, or replaced by another's: closing it then would close that one.
+  var shown = bar != null;
+  bar?.closed.then((_) => shown = false);
+  try {
+    return await run();
+  } finally {
+    if (shown && messenger!.mounted) bar!.close();
+  }
+}
 
 OverlayEntry? _activeUndoEntry;
 Completer<bool>? _activeUndoCompleter;
