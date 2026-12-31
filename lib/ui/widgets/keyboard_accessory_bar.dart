@@ -74,7 +74,7 @@ class _KeyboardAccessoryBarState extends State<KeyboardAccessoryBar> {
 
   Widget _key(
     Widget child,
-    VoidCallback onTap, {
+    VoidCallback? onTap, {
     VoidCallback? onLongPress,
     String? hint,
     Color? background,
@@ -160,7 +160,7 @@ class _KeyboardAccessoryBarState extends State<KeyboardAccessoryBar> {
         side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.45)),
       ),
       clipBehavior: Clip.antiAlias,
-      child: Center(child: child),
+      child: SizedBox.expand(child: child),
     );
   }
 
@@ -222,7 +222,7 @@ class _KeyboardAccessoryBarState extends State<KeyboardAccessoryBar> {
             ],
           ],
         ),
-        () => onTap == null ? null : _press(onTap),
+        onTap == null ? null : () => _press(onTap),
         background: active ? scheme.primary : scheme.surfaceContainerHigh,
         foreground: active ? scheme.onPrimary : scheme.onSurface,
         border: active ? null : BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.35)),
@@ -270,7 +270,7 @@ class _KeyboardAccessoryBarState extends State<KeyboardAccessoryBar> {
     final right = _arrow(Icons.arrow_forward, context.l10n.commonRight, TerminalKey.arrowRight);
 
     return LayoutBuilder(builder: (context, constraints) {
-      final wide = constraints.maxWidth >= 12 * (height + _gap);
+      final wide = constraints.maxWidth >= 12 * (48.0 + _gap);
       final rows = wide
           ? [
               if (leave == null)

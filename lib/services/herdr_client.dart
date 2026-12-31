@@ -1467,26 +1467,33 @@ class HerdrClientService extends ChangeNotifier {
   }
 
   /// Sets the effort of the agent in [paneId] on [m] to [level]: watched on Claude Code's screen, as
-  /// [switchModel]'s is, and set through OpenCode's API.
-  Future<String?> switchEffort(
+  /// [switchModel]'s is, and set through OpenCode's API. Returns `false` when falling back to OpenCode's
+  /// `/models` picker or when sending fails, `true` otherwise.
+  Future<bool> switchEffort(
     String m,
     String paneId,
     String level, {
     String? transcriptEffort,
     String? harness,
-  }) {
+  }) async {
     harness ??= snapshotOf(m)?.agentOf(paneId)?.name ?? 'claude';
     if (HarnessModels.normalize(harness) == 'opencode') {
       return _switchOpenCodeEffort(m, paneId, level, transcriptEffort: transcriptEffort);
     }
-    return _switch(m, paneId, EffortSwitch(level, transcriptEffort), '/effort $level');
+    final error = await _switch(m, paneId, EffortSwitch(level, transcriptEffort), '/effort $level');
+    if (error != null) {
+      onError?.call(error);
+      return false;
+    }
+    return true;
   }
 
-  /// Switches the model of the agent in [paneId] on [m] to [choice]. Null once its command is in, else why
-  /// it isn't. Claude Code may ask about it first ([modelSwitch]), and its model is what it says it set;
-  /// the others' is taken to be [choice] until their transcript says more. [effort] is Claude Code's to set
-  /// next, only once it has said the model is set; nothing else is sent to it in between.
-  Future<String?> switchModel(
+  /// Switches the model of the agent in [paneId] on [m] to [choice]. Returns `false` when falling back to
+  /// OpenCode's `/models` picker or when sending fails, `true` otherwise. Claude Code may ask about it first
+  /// ([modelSwitch]), and its model is what it says it set; the others' is taken to be [choice] until their
+  /// transcript says more. [effort] is Claude Code's to set next, only once it has said the model is set;
+  /// nothing else is sent to it in between.
+  Future<bool> switchModel(
     String m,
     String paneId,
     String harness,
@@ -1496,7 +1503,7 @@ class HerdrClientService extends ChangeNotifier {
     String? transcriptEffort,
   }) async {
     final key = '$m/$paneId';
-    if (_switches.containsKey(key)) return null;
+    if (_switches.containsKey(key)) return true;
     if (HarnessModels.normalize(harness) == 'opencode') {
       return _switchOpenCodeModel(m, paneId, choice,
           effort: effort, transcriptModel: transcriptModel, transcriptEffort: transcriptEffort);
@@ -1507,11 +1514,18 @@ class HerdrClientService extends ChangeNotifier {
       if (error == null) {
         _pickedModels[key] = (label: choice.label, baseline: transcriptModel);
         notifyListeners();
+        return true;
       }
-      return error;
+      onError?.call(error);
+      return false;
     }
-    return _switch(
+    final error = await _switch(
         m, paneId, ModelSwitch(choice, transcriptModel, effort: effort, effortBaseline: transcriptEffort), cmd);
+    if (error != null) {
+      onError?.call(error);
+      return false;
+    }
+    return true;
   }
 
   static const _openCodeApiScript = r'''
@@ -1551,8 +1565,8 @@ exec opencode api "$1" "$2"
   }
 
   /// Switches OpenCode's model (and variant) through its own session API, falling back to its `/models`
-  /// picker when the session isn't known or the API refuses.
-  Future<String?> _switchOpenCodeModel(
+  /// picker when the session isn't known or the API refuses (returning `false`).
+  Future<bool> _switchOpenCodeModel(
     String m,
     String paneId,
     ModelChoice choice, {
@@ -1580,18 +1594,21 @@ exec opencode api "$1" "$2"
             _pickedEfforts[key] = (level: '', baseline: transcriptEffort);
           }
           notifyListeners();
-          return null;
+          return true;
         }
         debugPrint('Switching OpenCode model on $key failed: $why');
       } catch (e) {
         debugPrint('Switching OpenCode model on $key failed: $e');
       }
     }
-    return sendChat(m, paneId, HarnessModels.configFor('opencode').pickerCommand);
+    final error = await sendChat(m, paneId, HarnessModels.configFor('opencode').pickerCommand);
+    if (error != null) onError?.call(error);
+    return false;
   }
 
-  /// Changes OpenCode's reasoning variant for the session's current model.
-  Future<String?> _switchOpenCodeEffort(
+  /// Changes OpenCode's reasoning variant for the session's current model, returning `false` when falling
+  /// back to its `/models` picker.
+  Future<bool> _switchOpenCodeEffort(
     String m,
     String paneId,
     String level, {
@@ -1618,7 +1635,7 @@ exec opencode api "$1" "$2"
             if (postWhy == null) {
               _pickedEfforts[key] = (level: level, baseline: transcriptEffort);
               notifyListeners();
-              return null;
+              return true;
             }
             debugPrint('Switching OpenCode effort on $key failed: $postWhy');
           }
@@ -1629,7 +1646,9 @@ exec opencode api "$1" "$2"
         debugPrint('Switching OpenCode effort on $key failed: $e');
       }
     }
-    return sendChat(m, paneId, HarnessModels.configFor('opencode').pickerCommand);
+    final error = await sendChat(m, paneId, HarnessModels.configFor('opencode').pickerCommand);
+    if (error != null) onError?.call(error);
+    return false;
   }
 
   Future<String?> _switch(String m, String paneId, ModelSwitch sw, String cmd) async {
@@ -1729,9 +1748,9 @@ exec opencode api "$1" "$2"
         }
         if (sw.effort case final level? when outcome.isNotEmpty) {
           _switches.remove(key); // the effort's takes its place at once, so what waits still does
-          final error = await switchEffort(m, paneId, level,
+          final ok = await switchEffort(m, paneId, level,
               transcriptEffort: sw.effortBaseline, harness: 'claude');
-          if (error != null && !_disposed) onError?.call('The model changed, but not its effort: $error');
+          if (!ok && !_disposed) onError?.call('The model changed, but not its effort.');
           return;
         }
         return _endSwitch(m, paneId, sw);
@@ -1860,12 +1879,40 @@ exec opencode api "$1" "$2"
   }
 
   static const _claudeSessionTitlesCmd =
-      r'for k in customTitle aiTitle; do grep -ohE "\"$k\":\"([^\"\\]|\\.)*\"" "$HOME"/.claude/projects/*/"$1".jsonl 2>/dev/null | tail -n 1; done';
+      r'cfg="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"'
+      '\n'
+      r'if [ -n "${2:-}" ] && [ -r "/proc/$2/environ" ]; then'
+      '\n'
+      r'  v="$(tr "\0" "\n" < "/proc/$2/environ" 2>/dev/null | sed -n "s/^CLAUDE_CONFIG_DIR=//p" | head -n 1)"'
+      '\n'
+      r'  [ -n "$v" ] && cfg="$v"'
+      '\n'
+      r'fi'
+      '\n'
+      r'for k in customTitle aiTitle; do grep -ohE "\"$k\":\"([^\"\\]|\\.)*\"" "$cfg"/projects/*/"$1".jsonl 2>/dev/null | tail -n 1; done';
 
   static const _claudeProbeCmd =
-      r'ps -o stat=,comm= --ppid "$1" 2>/dev/null | sed "s/^/child /"'
+      r'if ps -o stat=,comm= --ppid 1 >/dev/null 2>&1; then'
       '\n'
-      r'for f in "$HOME"/.claude/projects/*/"$2".jsonl; do'
+      r'  ps -o stat=,comm= --ppid "$1" 2>/dev/null | sed "s/^/child /"'
+      '\n'
+      r'else'
+      '\n'
+      r'''  ps -eo pid=,ppid=,stat=,comm= 2>/dev/null | awk -v p="$1" '$2 == p { print "child", $3, $4 }' '''
+      '\n'
+      r'fi'
+      '\n'
+      r'cfg="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"'
+      '\n'
+      r'if [ -r "/proc/$1/environ" ]; then'
+      '\n'
+      r'  v="$(tr "\0" "\n" < "/proc/$1/environ" 2>/dev/null | sed -n "s/^CLAUDE_CONFIG_DIR=//p" | head -n 1)"'
+      '\n'
+      r'  [ -n "$v" ] && cfg="$v"'
+      '\n'
+      r'fi'
+      '\n'
+      r'for f in "$cfg"/projects/*/"$2".jsonl; do'
       '\n'
       r'  [ -s "$f" ] && echo saved && grep -qE "\"type\":\"tool_use\",\"id\":\"[^\"]*\",\"name\":\"(ScheduleWakeup|CronCreate)\"" "$f" 2>/dev/null && echo timer'
       '\n'
@@ -1876,6 +1923,7 @@ exec opencode api "$1" "$2"
   Timer? _hibernateTimer;
   bool _hibernateBusy = false;
   final _waking = <String, DateTime>{};
+  final Set<String> _hibernating = {};
 
   void setHibernateHours(int hours) {
     if (!hibernateHourSteps.contains(hours) || _hibernateHours == hours) return;
@@ -1923,14 +1971,19 @@ exec opencode api "$1" "$2"
   }
 
   void _clearHibernateLabels(String m, String paneId) {
+    final link = linkOf(m);
+    if (link == null) {
+      _conns[m]?.clearingHibernate.remove(paneId);
+      return;
+    }
     final t = _conns[m]?.terminals[paneId];
     final change = {hibernateCmdLabel: '', hibernateTitleLabel: '', hibernateAtLabel: ''};
     if (t != null) {
       final labels = {...?(t['labels'] as Map?)}..remove(hibernateCmdLabel)..remove(hibernateTitleLabel)..remove(hibernateAtLabel);
       t['labels'] = labels;
     }
-    linkOf(m)
-        ?.call('terminal.label', {'terminal': addressOf(m, paneId), 'labels': change})
+    link
+        .call('terminal.label', {'terminal': addressOf(m, paneId), 'labels': change})
         .catchError((_) {})
         .whenComplete(() => _conns[m]?.clearingHibernate.remove(paneId));
   }
@@ -1991,7 +2044,8 @@ exec opencode api "$1" "$2"
     if (h == null) return 'not hibernated';
     final key = '$m/$paneId';
     if (isWaking(paneId, m)) return null;
-    _waking[key] = DateTime.now();
+    final started = DateTime.now();
+    _waking[key] = started;
     notifyListeners();
     String? why;
     try {
@@ -1999,8 +2053,10 @@ exec opencode api "$1" "$2"
       if (info == null) {
         why = 'terminal not found';
       } else if (info['status'] is Map) {
-        _waking.remove(key);
-        notifyListeners();
+        if (_waking[key] == started) {
+          _waking.remove(key);
+          notifyListeners();
+        }
         return null;
       } else if ((info['foreground'] as Map?)?['pid'] != info['pid']) {
         why = 'its shell is busy';
@@ -2017,13 +2073,18 @@ exec opencode api "$1" "$2"
       why = _parseError(e);
     }
     if (why != null) {
-      _waking.remove(key);
-      notifyListeners();
+      if (_waking[key] == started) {
+        _waking.remove(key);
+        notifyListeners();
+      }
       onError?.call('Agent not woken: $why');
     } else {
       // Clear the spinner if status hasn't arrived within 15s.
       Timer(const Duration(seconds: 15), () {
-        if (_waking.remove(key) != null && !_disposed) notifyListeners();
+        if (_waking[key] == started) {
+          _waking.remove(key);
+          if (!_disposed) notifyListeners();
+        }
       });
     }
     return why;
@@ -2048,6 +2109,8 @@ exec opencode api "$1" "$2"
     Duration idleFor = Duration.zero,
   }) async {
     final m = machine ?? this.machine;
+    final key = '$m/$paneId';
+    if (!_hibernating.add(key)) return null;
     String? why;
     try {
       final info = await _terminalCall(m, paneId, 'terminal.get') as Map?;
@@ -2057,7 +2120,27 @@ exec opencode api "$1" "$2"
       if (info == null || fg?['name'] != 'claude' || fgPid == null || fgPid == pid) {
         why = 'it has no shell to go back to';
       } else {
-        final sRes = await _exec(m, ['sh', '-c', 'cat "\$HOME/.claude/sessions/$fgPid.json"'], timeout: 10);
+        final sRes = await _exec(
+          m,
+          [
+            'sh',
+            '-c',
+            r'cfg="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"'
+                '\n'
+                r'if [ -r "/proc/$1/environ" ]; then'
+                '\n'
+                r'  v="$(tr "\0" "\n" < "/proc/$1/environ" 2>/dev/null | sed -n "s/^CLAUDE_CONFIG_DIR=//p" | head -n 1)"'
+                '\n'
+                r'  [ -n "$v" ] && cfg="$v"'
+                '\n'
+                r'fi'
+                '\n'
+                r'cat "$cfg/sessions/$1.json"',
+            'sh',
+            '$fgPid',
+          ],
+          timeout: 10,
+        );
         if (sRes.code != 0 || sRes.out.trim().isEmpty) {
           why = 'its session is unknown';
         } else {
@@ -2089,7 +2172,16 @@ exec opencode api "$1" "$2"
                   final paint = await _exec(
                     m,
                     // On its own machine, where its address has no machine's name before it.
-                    ['sh', '-c', '${HcLink.find}timeout 1 "\$p" attach --observe "\$1" </dev/null; true', 'sh', paneId],
+                    [
+                      'sh',
+                      '-c',
+                      '${HcLink.find}'
+                          r'if command -v timeout >/dev/null 2>&1; then timeout 1 "$p" attach --observe "$1" </dev/null;'
+                          r' elif command -v gtimeout >/dev/null 2>&1; then gtimeout 1 "$p" attach --observe "$1" </dev/null;'
+                          r' else "$p" attach --observe "$1" </dev/null & op=$!; (sleep 1; kill "$op" 2>/dev/null) & wait "$op" 2>/dev/null; fi; true',
+                      'sh',
+                      paneId,
+                    ],
                     timeout: 10,
                   );
                   final typed = _claudePromptTyped(paint.out);
@@ -2107,7 +2199,7 @@ exec opencode api "$1" "$2"
                   await _exec(m, ['kill', '-TERM', '$fgPid'], timeout: 10);
                   var exited = false;
                   for (var i = 0; i < 40; i++) {
-                    final alive = await _exec(m, ['test', '-e', '/proc/$fgPid'], timeout: 5);
+                    final alive = await _exec(m, ['sh', '-c', r'kill -0 "$1" 2>/dev/null', 'sh', '$fgPid'], timeout: 5);
                     if (alive.code != 0) {
                       exited = true;
                       break;
@@ -2129,16 +2221,21 @@ exec opencode api "$1" "$2"
                       hibernateTitleLabel: title,
                       hibernateAtLabel: at,
                     };
-                    final t = _conns[m]?.terminals[paneId];
-                    if (t != null) t['labels'] = {...?(t['labels'] as Map?), ...labels};
-                    await _core(
-                      'hibernate agent',
-                      m,
-                      'terminal.label',
-                      {'terminal': addressOf(m, paneId), 'labels': labels},
-                    );
-                    _rebuild(m);
-                    notifyListeners();
+                    final (link, prefix) = _route(m);
+                    if (link == null) {
+                      why = '${nameOf(parentOf(m) ?? m)} is not connected';
+                    } else {
+                      try {
+                        await link.call('terminal.label', {'terminal': '$prefix$paneId', 'labels': labels});
+                        final t = _conns[m]?.terminals[paneId];
+                        if (t != null) t['labels'] = {...?(t['labels'] as Map?), ...labels};
+                        _rebuild(m);
+                        notifyListeners();
+                      } catch (e) {
+                        debugPrint('terminal.label on $m failed: $e');
+                        why = _parseError(e);
+                      }
+                    }
                   }
                 }
               }
@@ -2148,6 +2245,8 @@ exec opencode api "$1" "$2"
       }
     } catch (e) {
       why = _parseError(e);
+    } finally {
+      _hibernating.remove(key);
     }
     if (why != null && !auto) {
       final title = _conns[m]?.terminals[paneId]?['title'] ?? paneId;
@@ -2332,7 +2431,8 @@ exec opencode api "$1" "$2"
       } catch (_) {}
     }
     _groupBySpace = p.getBool('agents_group_by_space') ?? false;
-    _hibernateHours = p.getInt('hibernate_hours') ?? 0;
+    final savedHours = p.getInt('hibernate_hours') ?? 0;
+    _hibernateHours = hibernateHourSteps.contains(savedHours) ? savedHours : 0;
     _spaceIcons = _decodeStringMap(p.getString('space_icons'));
     _agentIcons = _decodeStringMap(p.getString('agent_icons'));
     final active = p.getString('hc_active');
@@ -2937,6 +3037,7 @@ exec opencode api "$1" "$2"
         final at = int.tryParse('${labels?[hibernateAtLabel] ?? ''}') ?? 0;
         if ('${labels?[hibernateCmdLabel] ?? ''}'.isNotEmpty &&
             nowMs - at > 30000 &&
+            linkOf(m) != null &&
             c.clearingHibernate.add(address)) {
           _clearHibernateLabels(m, address);
         }
@@ -5190,15 +5291,18 @@ if git show-ref --verify --quiet "refs/heads/$2"; then git worktree add "$path" 
   Future<List<({String path, String? branch, bool main})>> worktreesOf(WorkspaceModel ws, {required String on}) async {
     final r = await _exec(on, ['git', '-C', ws.git!.top, 'worktree', 'list', '--porcelain']);
     if (r.code != 0) throw r.err.trim();
-    return [
-      for (final (i, block) in r.out.trim().split(RegExp(r'\n\n+')).indexed)
-        if (block.split('\n') case final lines when !lines.any((l) => l == 'bare' || l.startsWith('prunable')))
-          (
-            path: lines.first.substring('worktree '.length),
-            branch: lines.where((l) => l.startsWith('branch ')).firstOrNull?.substring(7).replaceFirst('refs/heads/', ''),
-            main: i == 0,
-          ),
-    ];
+    final out = <({String path, String? branch, bool main})>[];
+    for (final (i, block) in r.out.trim().split(RegExp(r'\n\n+')).indexed) {
+      final lines = block.split('\n');
+      if (lines.isEmpty || !lines.first.startsWith('worktree ')) continue;
+      if (lines.any((l) => l == 'bare' || l.startsWith('prunable'))) continue;
+      out.add((
+        path: lines.first.substring('worktree '.length),
+        branch: lines.where((l) => l.startsWith('branch ')).firstOrNull?.substring(7).replaceFirst('refs/heads/', ''),
+        main: i == 0,
+      ));
+    }
+    return out;
   }
 
   /// Shows the checkout at [path] on the machine [on], made the active one: the space already in it, else a new one there.

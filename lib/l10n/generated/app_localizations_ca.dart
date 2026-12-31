@@ -281,7 +281,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get settingsTerminalAbout =>
-      'Mida de la lletra, zoom i tecles de volum';
+      'Mida de la lletra, zoom, tecles de volum i hibernació automàtica';
 
   @override
   String get settingsMessageBarTitle => 'Barra de missatges';
@@ -649,14 +649,22 @@ class AppLocalizationsCa extends AppLocalizations {
   String get machineForgetHostKey => 'Oblida la seva clau de host';
 
   @override
-  String wsShow(String what) {
-    return 'Mostra $what';
-  }
+  String get wsShowSpaces => 'Mostra els espais';
 
   @override
-  String wsHide(String what) {
-    return 'Amaga $what';
-  }
+  String get wsHideSpaces => 'Amaga els espais';
+
+  @override
+  String get wsShowWorktrees => 'Mostra els worktrees';
+
+  @override
+  String get wsHideWorktrees => 'Amaga els worktrees';
+
+  @override
+  String get wsNoWorktrees => 'No s\'han trobat worktrees';
+
+  @override
+  String get wsCheckingWorktree => 'Comprovant el worktree…';
 
   @override
   String get wsNewWorktree => 'Nou worktree';
@@ -1378,4 +1386,89 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get notifChannelFiles => 'Fitxers dels agents';
+
+  @override
+  String hibernateAgoMinutes(int count) {
+    return 'fa ${count}m';
+  }
+
+  @override
+  String hibernateAgoHours(int count) {
+    return 'fa ${count}h';
+  }
+
+  @override
+  String hibernateAgoDays(int count) {
+    return 'fa ${count}d';
+  }
+
+  @override
+  String chatAgentAsking(String agent) {
+    return '$agent està preguntant';
+  }
+
+  @override
+  String chatRailPosition(int current, int total) {
+    return '$current de $total';
+  }
+
+  @override
+  String get chatImageAlt => 'imatge';
+
+  @override
+  String terminalCantReach(String machine) {
+    return 'No es pot connectar amb $machine';
+  }
+
+  @override
+  String get usageShortly => 'd\'aquí poc';
+
+  @override
+  String usageInDaysHours(int days, int hours) {
+    return 'd\'aquí ${days}d ${hours}h';
+  }
+
+  @override
+  String usageInHoursMinutes(int hours, int minutes) {
+    return 'd\'aquí ${hours}h ${minutes}m';
+  }
+
+  @override
+  String usageInMinutes(int minutes) {
+    return 'd\'aquí ${minutes}m';
+  }
+
+  @override
+  String get usageAheadOfPace => 'per davant del ritme';
+
+  @override
+  String get usageRoomToSpare => 'marge de sobres';
+
+  @override
+  String get usageOnPace => 'al ritme previst';
+
+  @override
+  String usagePctLeft(int pct) {
+    return '$pct % restant';
+  }
+
+  @override
+  String get usageTokens => 'tokens';
+
+  @override
+  String get usagePrompts => 'prompts';
+
+  @override
+  String usageMonth(String amount) {
+    return 'mes $amount';
+  }
+
+  @override
+  String get settingsDecreaseFontSize => 'Redueix la mida de la lletra';
+
+  @override
+  String get settingsIncreaseFontSize => 'Augmenta la mida de la lletra';
+
+  @override
+  String get settingsAccentColor => 'Color d\'accent';
 }

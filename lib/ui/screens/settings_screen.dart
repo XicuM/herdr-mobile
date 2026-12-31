@@ -45,7 +45,7 @@ class SettingsScreen extends StatefulWidget {
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-class _SettingsScreenState extends State<SettingsScreen> {
+class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObserver {
   bool? _batteryOptimized;
   _Page? _page; // null: the menu (defaults to appearance in wide mode)
   bool _showChangelog = false;
@@ -54,7 +54,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _checkBattery();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _checkBattery();
   }
 
   void _checkBattery() {
@@ -197,10 +209,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   for (final color in _seeds)
                     IconButton.filled(
+                      tooltip: l10n.settingsAccentColor,
                       style: IconButton.styleFrom(backgroundColor: color),
                       icon: Icon(
                         Icons.check,
-                        color: color == client.seed && client.systemSeed != client.seed
+                        color: client.pickedSeed == color ||
+                                (client.pickedSeed == null && client.systemSeed == null && color == client.seed)
                             ? (ThemeData.estimateBrightnessForColor(color) == Brightness.dark
                                 ? Colors.white
                                 : Colors.black)
@@ -419,6 +433,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   IconButton(
+                    tooltip: l10n.settingsDecreaseFontSize,
                     icon: const Icon(Icons.remove),
                     onPressed: client.fontSize > HerdrClientService.minFontSize
                         ? () => client.setFontSize(client.fontSize - 1)
@@ -426,6 +441,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   Text('${client.fontSize.round()}', style: Theme.of(context).textTheme.labelLarge),
                   IconButton(
+                    tooltip: l10n.settingsIncreaseFontSize,
                     icon: const Icon(Icons.add),
                     onPressed: client.fontSize < HerdrClientService.maxFontSize
                         ? () => client.setFontSize(client.fontSize + 1)

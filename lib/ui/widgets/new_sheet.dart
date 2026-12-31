@@ -25,8 +25,7 @@ Future<bool> startNew(BuildContext context, HerdrClientService client, {(String,
       for (final ws in client.snapshotOf(m)?.workspaces ?? const <WorkspaceModel>[]) (m, ws),
   ];
   if (spaces.isEmpty) {
-    await newSpace(context, client);
-    return false;
+    return await newSpace(context, client);
   }
   int indexOf(String? m, String? space) => spaces.indexWhere((s) => s.$1 == m && s.$2.id == space);
   final last = client.lastNew;
@@ -47,16 +46,17 @@ Future<bool> startNew(BuildContext context, HerdrClientService client, {(String,
 }
 
 /// Opens a folder picker sheet to create a new space on [on] (or any connected machine when null).
-Future<void> newSpace(BuildContext context, HerdrClientService client, {String? on}) async {
+/// Returns true when a new space was created.
+Future<bool> newSpace(BuildContext context, HerdrClientService client, {String? on}) async {
   final connected = client.machines.where((m) => !client.isHidden(m) && client.isConnected(m)).toList();
   final List<String> machines;
   final String initial;
   if (on != null) {
-    if (!client.isConnected(on)) return;
+    if (!client.isConnected(on)) return false;
     machines = [on];
     initial = on;
   } else {
-    if (connected.isEmpty) return;
+    if (connected.isEmpty) return false;
     machines = connected;
     initial = connected.contains(client.machine) ? client.machine : connected.first;
   }
@@ -67,7 +67,12 @@ Future<void> newSpace(BuildContext context, HerdrClientService client, {String? 
     showDragHandle: true,
     builder: (context) => _NewSpaceSheet(client: client, machines: machines, initialMachine: initial),
   );
-  if (picked != null) await client.createWorkspace(folder: picked.folder, on: picked.machine);
+  if (picked == null) return false;
+  final beforePane = client.selectedPaneId;
+  final beforeSpaces = client.snapshotOf(picked.machine)?.workspaces.length ?? 0;
+  await client.createWorkspace(folder: picked.folder, on: picked.machine);
+  final afterSpaces = client.snapshotOf(picked.machine)?.workspaces.length ?? 0;
+  return client.selectedPaneId != beforePane || afterSpaces > beforeSpaces;
 }
 
 class _NewSpaceSheet extends StatefulWidget {
@@ -180,8 +185,23 @@ class _NewSpaceSheetState extends State<_NewSpaceSheet> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
-              child: Text(_pickingMachine ? context.l10n.newChooseMachine : context.l10n.homeNewSpace, style: theme.textTheme.titleLarge),
+              padding: EdgeInsets.fromLTRB(_pickingMachine ? 8 : 20, 0, 20, 4),
+              child: Row(
+                children: [
+                  if (_pickingMachine)
+                    IconButton(
+                      icon: const Icon(Icons.arrow_back),
+                      tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+                      onPressed: () => setState(() => _pickingMachine = false),
+                    ),
+                  Expanded(
+                    child: Text(
+                      _pickingMachine ? context.l10n.newChooseMachine : context.l10n.homeNewSpace,
+                      style: theme.textTheme.titleLarge,
+                    ),
+                  ),
+                ],
+              ),
             ),
             if (widget.machines.length > 1)
               if (_pickingMachine)
@@ -351,7 +371,9 @@ class _NewSpaceSheetState extends State<_NewSpaceSheet> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
                 child: FilledButton.icon(
-                  onPressed: () => Navigator.pop(context, (machine: _machine, folder: _path)),
+                  onPressed: _loading || _error != null || _path == null
+                      ? null
+                      : () => Navigator.pop(context, (machine: _machine, folder: _path)),
                   icon: const Icon(Icons.add),
                   label: Text(context.l10n.newCreateIn(_folderLabel())),
                 ),
@@ -413,8 +435,23 @@ class _NewSheetState extends State<_NewSheet> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
-            child: Text(_pickingSpace ? context.l10n.newChooseSpace : context.l10n.homeNew, style: theme.textTheme.titleLarge),
+            padding: EdgeInsets.fromLTRB(_pickingSpace ? 8 : 20, 0, 20, 4),
+            child: Row(
+              children: [
+                if (_pickingSpace)
+                  IconButton(
+                    icon: const Icon(Icons.arrow_back),
+                    tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+                    onPressed: () => setState(() => _pickingSpace = false),
+                  ),
+                Expanded(
+                  child: Text(
+                    _pickingSpace ? context.l10n.newChooseSpace : context.l10n.homeNew,
+                    style: theme.textTheme.titleLarge,
+                  ),
+                ),
+              ],
+            ),
           ),
           if (!_pickingSpace) ...[
             space(

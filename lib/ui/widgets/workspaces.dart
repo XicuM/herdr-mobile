@@ -129,7 +129,7 @@ class WorkspaceList extends StatelessWidget {
       void menu(Offset p) => at(m, () => showWorkspaceContextMenu(context, client, ws, p, onShow: open));
       final isCurrent = showCurrent && m == currentMachine && ws.id == currentWsId;
       // On the right of its name, as Herdr's, in what the name leaves: the name is what tells spaces apart.
-      final git = gitTail(ws, tree, scheme, selected: isCurrent);
+      final git = gitTail(ws, tree, scheme, selected: isCurrent, l10n: context.l10n);
       final tile = HoldMenu(
         key: ValueKey('$m/${ws.id}'),
         onMenu: menu,
@@ -216,12 +216,15 @@ class WorkspaceList extends StatelessWidget {
     }
 
     // A hide/show arrow (v shown, > hidden, as Herdr's) for what [key] names: a machine's spaces or a repo's worktrees.
-    Widget fold(String key, String what, void Function(VoidCallback) setState, {int? count}) {
+    Widget fold(String key, bool spaces, void Function(VoidCallback) setState, {int? count}) {
       final folded = _folded.contains(key);
+      final l10n = context.l10n;
       final button = Focus(
         skipTraversal: true,
         child: IconButton(
-          tooltip: folded ? context.l10n.wsShow(what) : context.l10n.wsHide(what),
+          tooltip: spaces
+              ? (folded ? l10n.wsShowSpaces : l10n.wsHideSpaces)
+              : (folded ? l10n.wsShowWorktrees : l10n.wsHideWorktrees),
           visualDensity: VisualDensity.compact,
           color: scheme.outline,
           icon: Icon(folded ? Icons.chevron_right : Icons.expand_more),
@@ -287,7 +290,7 @@ class WorkspaceList extends StatelessWidget {
                               ),
                             ),
                         ),
-                        fold(m, 'spaces', setState),
+                        fold(m, true, setState),
                       ],
                     ),
                   ),
@@ -344,7 +347,7 @@ class WorkspaceList extends StatelessWidget {
                                       drag: blocks.length < 2 ? null : i,
                                       trailing: block.length < 2
                                           ? null
-                                          : fold('$m/${block.first.id}', 'worktrees', setState,
+                                          : fold('$m/${block.first.id}', false, setState,
                                               count: block.length - 1)),
                                   if (!_folded.contains('$m/${block.first.id}'))
                                     for (final w in block.skip(1)) row(m, w, tree: true),
@@ -362,11 +365,11 @@ class WorkspaceList extends StatelessWidget {
 /// it or it's nested under it ([tree]); its branch, unless the name says it (a worktree is named after its
 /// branch); then ↑ the commits to push in green and ↓ to pull in red. Null when
 /// there's nothing to say.
-Widget? gitTail(WorkspaceModel ws, bool tree, ColorScheme scheme, {bool selected = false}) {
+Widget? gitTail(WorkspaceModel ws, bool tree, ColorScheme scheme, {bool selected = false, AppLocalizations? l10n}) {
   final g = ws.git;
   if (g == null) return null;
   final name = ws.displayName.toLowerCase();
-  final branch = g.branch ?? '(detached)';
+  final branch = g.branch ?? (l10n?.wsDetached ?? '(detached)');
   final where = [
     if (!tree && g.name.toLowerCase() != name) g.name,
     if (branch.toLowerCase() != name) branch,
@@ -406,9 +409,15 @@ Future<void> showWorkspaceContextMenu(
   VoidCallback? onShow,
 }) async {
   final l10n = context.l10n;
+  final scheme = Theme.of(context).colorScheme;
   final m = client.machine;
-  PopupMenuItem<String> item(String value, IconData icon, String text) =>
-      PopupMenuItem(value: value, child: ListTile(leading: Icon(icon), title: Text(text)));
+  PopupMenuItem<String> item(String value, IconData icon, String text, {Color? color}) => PopupMenuItem(
+        value: value,
+        child: ListTile(
+          leading: Icon(icon, color: color),
+          title: Text(text, style: color == null ? null : TextStyle(color: color)),
+        ),
+      );
   final picked = await showMenu<String>(
     context: context,
     position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
@@ -418,9 +427,9 @@ Future<void> showWorkspaceContextMenu(
         item('new', Icons.add, l10n.wsNewWorktree),
         item('open', Icons.call_split, l10n.wsOpenWorktree),
       ],
-      if (ws.git?.linked == true) item('remove', Icons.delete_outline, l10n.wsRemoveWorktree),
+      if (ws.git?.linked == true) item('remove', Icons.delete_outline, l10n.wsRemoveWorktree, color: scheme.error),
       const PopupMenuDivider(),
-      item('close', Icons.close, l10n.commonClose),
+      item('close', Icons.close, l10n.commonClose, color: scheme.error),
     ],
   );
   if (picked == null || picked.isEmpty || !context.mounted) return;
@@ -456,10 +465,11 @@ Future<void> showWorkspaceContextMenu(
         for (final w in client.snapshotOf(m)?.workspaces ?? const <WorkspaceModel>[])
           if (w.git?.top case final p?) p,
       };
+      final future = client.worktreesOf(ws, on: m);
       final path = await showDialog<String>(
         context: context,
         builder: (dialogContext) => FutureBuilder(
-          future: client.worktreesOf(ws, on: m),
+          future: future,
           builder: (context, snap) => SimpleDialog(
             title: Text(context.l10n.wsOpenWorktree),
             children: [
@@ -467,7 +477,22 @@ Future<void> showWorkspaceContextMenu(
                 ListTile(title: Text(context.l10n.wsCouldNotListWorktrees('${snap.error}')))
               else if (!snap.hasData)
                 const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))
-              else
+              else if (snap.data!.isEmpty) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 12, 24, 16),
+                  child: Text(context.l10n.wsNoWorktrees),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      onPressed: () => Navigator.pop(dialogContext),
+                      child: Text(context.l10n.commonClose),
+                    ),
+                  ),
+                ),
+              ] else
                 for (final c in snap.data!)
                   ListTile(
                     leading: Icon(c.main ? Icons.folder_outlined : Icons.call_split),
@@ -488,13 +513,16 @@ Future<void> showWorkspaceContextMenu(
       );
       if (path != null) {
         await client.openWorktree(path, on: m);
-        onShow?.call();
+        if (context.mounted && client.machine == m) onShow?.call();
       }
     case 'remove':
       final messenger = ScaffoldMessenger.maybeOf(context);
       // A checkout gone is gone: asked first, with no Undo.
-      final (changed, unmerged) =
-          await (client.hasChanges(ws, on: m), client.unmergedCommits(ws, on: m)).wait;
+      final (changed, unmerged) = await withProgress(
+        messenger,
+        l10n.wsCheckingWorktree,
+        () => (client.hasChanges(ws, on: m), client.unmergedCommits(ws, on: m)).wait,
+      );
       if (!context.mounted) return;
       final branch = ws.git?.branch;
       final res = await showDialog<({bool confirm, bool deleteBranch})>(
@@ -664,6 +692,9 @@ Future<bool> _showUndoSnackBar(
       final screenWidth = MediaQuery.sizeOf(ctx).width;
       final maxBarWidth = above?.leaderSize?.width ?? homeBottomBarLink.leaderSize?.width ?? screenWidth;
       final width = (maxBarWidth - 24).clamp(0.0, 640.0);
+      // When `above` is linked (e.g. a pushed TerminalScreen's bottom bar), the inner follower
+      // positions the bar directly over it. When `above` unlinks on pop, `showWhenUnlinked: true`
+      // leaves the child in the outer follower's space so it smoothly moves above `homeBottomBarLink`.
       Widget follower = card;
       if (above != null) {
         follower = CompositedTransformFollower(
@@ -792,7 +823,7 @@ class _HoldMenuState extends State<HoldMenu> {
               _reset();
           },
           onPointerUp: (e) {
-            if (_held) widget.onMenu(e.position);
+            if (_held && mounted) widget.onMenu(e.position);
             _reset();
           },
           onPointerCancel: (_) => _reset(),

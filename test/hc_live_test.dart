@@ -249,13 +249,13 @@ void main() {
       }
 
       // Its effort: max, the one it keeps for the session only.
-      expect(await client.switchEffort('local', address, 'max'), isNull);
+      expect(await client.switchEffort('local', address, 'max'), isTrue);
       await until(() => client.modelSwitch('local', address) == null);
       expect(client.activeEffortFor('local', address, 'claude'), 'max');
       final max = await link.call('terminal.read', {'terminal': address}) as Map;
       expect(HarnessModels.effortOnScreen('claude', '${max['text']}'), 'max');
 
-      expect(await client.switchModel('local', address, 'claude', const ModelChoice(id: 'opus', label: 'Opus')), isNull);
+      expect(await client.switchModel('local', address, 'claude', const ModelChoice(id: 'opus', label: 'Opus')), isTrue);
       await until(() => client.modelSwitch('local', address)?.prompt != null);
       final prompt = client.modelSwitch('local', address)!.prompt!;
       // ignore: avoid_print
@@ -274,7 +274,7 @@ void main() {
       final byDefault = settings.existsSync() ? (jsonDecode(settings.readAsStringSync()) as Map)['model'] : null;
       if (byDefault is String && !byDefault.contains('haiku')) {
         final choice = (await client.fetchModels('local', address, 'claude')).firstWhere((c) => c.id == byDefault);
-        expect(await client.switchModel('local', address, 'claude', choice, effort: 'max'), isNull);
+        expect(await client.switchModel('local', address, 'claude', choice, effort: 'max'), isTrue);
         // Yes to each thing it asks: about the model, and it may about the effort too.
         for (var i = 0; i < 4 && client.modelSwitch('local', address) != null; i++) {
           await until(() {

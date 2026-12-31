@@ -261,15 +261,23 @@ class _MachineDialogState extends State<_MachineDialog> {
     if (!client.systemShowsCopies) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.l10n.commonCopied)));
   }
 
+  List<String> get _bridges => [
+        for (final x in client.machines)
+          if (HerdrClientService.parentOf(x) == null && client.isConnected(x)) x
+      ];
+
+  String? _effectiveVia(List<String> bridges) => (via != null && bridges.contains(via)) ? via : null;
+
   Future<void> _save() async {
+    final effectiveVia = _effectiveVia(_bridges);
     final to = target.text.trim().replaceFirst(RegExp(r'^ssh://'), '');
     // Through another machine's herdr-core: it adds it, or adds it again under its new target.
-    if (reached || via != null) {
+    if (reached || effectiveVia != null) {
       if (to.isEmpty) return setState(() => targetError = context.l10n.machineGiveSshTarget);
       setState(() => busy = true);
       final done = reached
           ? await client.editSshMachine(m!, to, name.text.trim())
-          : await client.addSshMachine(via!, to, name.text.trim(), installFileSkill: installFileSkill);
+          : await client.addSshMachine(effectiveVia!, to, name.text.trim(), installFileSkill: installFileSkill);
       if (!mounted) return;
       if (done) return _close();
       return setState(() => busy = false);
@@ -326,11 +334,9 @@ class _MachineDialogState extends State<_MachineDialog> {
             WidgetsBinding.instance.addPostFrameCallback((_) => _close());
           }
           if (gone) return const SizedBox.shrink();
-          final parent = m == null ? via : HerdrClientService.parentOf(m);
-          final bridges = [
-            for (final x in client.machines)
-              if (HerdrClientService.parentOf(x) == null && client.isConnected(x)) x
-          ];
+          final bridges = _bridges;
+          final effectiveVia = _effectiveVia(bridges);
+          final parent = m == null ? effectiveVia : HerdrClientService.parentOf(m);
           return AlertDialog(
             title: Row(
               children: [
@@ -386,7 +392,7 @@ class _MachineDialogState extends State<_MachineDialog> {
                   ],
                 if (m == null && bridges.isNotEmpty) ...[
                   DropdownButtonFormField<String?>(
-                    value: via,
+                    value: effectiveVia,
                     decoration: InputDecoration(labelText: context.l10n.machineConnectFrom, border: const OutlineInputBorder()),
                     items: [
                       for (final b in [null, ...bridges])

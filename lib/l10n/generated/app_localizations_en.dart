@@ -279,7 +279,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsTerminalTitle => 'Terminal';
 
   @override
-  String get settingsTerminalAbout => 'Font size, zoom and volume keys';
+  String get settingsTerminalAbout =>
+      'Font size, zoom, volume keys and auto-hibernate';
 
   @override
   String get settingsMessageBarTitle => 'Message bar';
@@ -547,10 +548,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get homeNoAgentsTitle => 'No agents';
 
   @override
-  String get homeNoAgentsBodyOffline => 'Agents started in herdr show up here.';
+  String get homeNoAgentsBodyOffline => 'Agents started in Herdr show up here.';
 
   @override
-  String get homeNoAgentsBodyOnline => 'Start one with New.';
+  String get homeNoAgentsBodyOnline => 'Start one with New Agent.';
 
   @override
   String get homeAgentClosed => 'Agent closed';
@@ -644,14 +645,22 @@ class AppLocalizationsEn extends AppLocalizations {
   String get machineForgetHostKey => 'Forget its host key';
 
   @override
-  String wsShow(String what) {
-    return 'Show $what';
-  }
+  String get wsShowSpaces => 'Show spaces';
 
   @override
-  String wsHide(String what) {
-    return 'Hide $what';
-  }
+  String get wsHideSpaces => 'Hide spaces';
+
+  @override
+  String get wsShowWorktrees => 'Show worktrees';
+
+  @override
+  String get wsHideWorktrees => 'Hide worktrees';
+
+  @override
+  String get wsNoWorktrees => 'No worktrees found';
+
+  @override
+  String get wsCheckingWorktree => 'Checking worktree…';
 
   @override
   String get wsNewWorktree => 'New worktree';
@@ -669,7 +678,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get wsSpaceName => 'Space name';
 
   @override
-  String get wsClosed => 'Workspace closed';
+  String get wsClosed => 'Space closed';
 
   @override
   String get wsBranch => 'Branch';
@@ -1238,7 +1247,7 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get terminalWorkspaceAndTabs => 'Workspace & tabs';
+  String get terminalWorkspaceAndTabs => 'Space & tabs';
 
   @override
   String get terminalPaneName => 'Pane name';
@@ -1367,4 +1376,89 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get notifChannelFiles => 'Files from agents';
+
+  @override
+  String hibernateAgoMinutes(int count) {
+    return '${count}m ago';
+  }
+
+  @override
+  String hibernateAgoHours(int count) {
+    return '${count}h ago';
+  }
+
+  @override
+  String hibernateAgoDays(int count) {
+    return '${count}d ago';
+  }
+
+  @override
+  String chatAgentAsking(String agent) {
+    return '$agent is asking';
+  }
+
+  @override
+  String chatRailPosition(int current, int total) {
+    return '$current of $total';
+  }
+
+  @override
+  String get chatImageAlt => 'image';
+
+  @override
+  String terminalCantReach(String machine) {
+    return 'Can\'t reach $machine';
+  }
+
+  @override
+  String get usageShortly => 'shortly';
+
+  @override
+  String usageInDaysHours(int days, int hours) {
+    return 'in ${days}d ${hours}h';
+  }
+
+  @override
+  String usageInHoursMinutes(int hours, int minutes) {
+    return 'in ${hours}h ${minutes}m';
+  }
+
+  @override
+  String usageInMinutes(int minutes) {
+    return 'in ${minutes}m';
+  }
+
+  @override
+  String get usageAheadOfPace => 'ahead of pace';
+
+  @override
+  String get usageRoomToSpare => 'room to spare';
+
+  @override
+  String get usageOnPace => 'on pace';
+
+  @override
+  String usagePctLeft(int pct) {
+    return '$pct% left';
+  }
+
+  @override
+  String get usageTokens => 'tokens';
+
+  @override
+  String get usagePrompts => 'prompts';
+
+  @override
+  String usageMonth(String amount) {
+    return 'month $amount';
+  }
+
+  @override
+  String get settingsDecreaseFontSize => 'Decrease font size';
+
+  @override
+  String get settingsIncreaseFontSize => 'Increase font size';
+
+  @override
+  String get settingsAccentColor => 'Accent colour';
 }

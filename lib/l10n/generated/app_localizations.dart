@@ -639,7 +639,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsTerminalAbout.
   ///
   /// In en, this message translates to:
-  /// **'Font size, zoom and volume keys'**
+  /// **'Font size, zoom, volume keys and auto-hibernate'**
   String get settingsTerminalAbout;
 
   /// No description provided for @settingsMessageBarTitle.
@@ -1131,13 +1131,13 @@ abstract class AppLocalizations {
   /// No description provided for @homeNoAgentsBodyOffline.
   ///
   /// In en, this message translates to:
-  /// **'Agents started in herdr show up here.'**
+  /// **'Agents started in Herdr show up here.'**
   String get homeNoAgentsBodyOffline;
 
   /// No description provided for @homeNoAgentsBodyOnline.
   ///
   /// In en, this message translates to:
-  /// **'Start one with New.'**
+  /// **'Start one with New Agent.'**
   String get homeNoAgentsBodyOnline;
 
   /// No description provided for @homeAgentClosed.
@@ -1284,17 +1284,41 @@ abstract class AppLocalizations {
   /// **'Forget its host key'**
   String get machineForgetHostKey;
 
-  /// No description provided for @wsShow.
+  /// No description provided for @wsShowSpaces.
   ///
   /// In en, this message translates to:
-  /// **'Show {what}'**
-  String wsShow(String what);
+  /// **'Show spaces'**
+  String get wsShowSpaces;
 
-  /// No description provided for @wsHide.
+  /// No description provided for @wsHideSpaces.
   ///
   /// In en, this message translates to:
-  /// **'Hide {what}'**
-  String wsHide(String what);
+  /// **'Hide spaces'**
+  String get wsHideSpaces;
+
+  /// No description provided for @wsShowWorktrees.
+  ///
+  /// In en, this message translates to:
+  /// **'Show worktrees'**
+  String get wsShowWorktrees;
+
+  /// No description provided for @wsHideWorktrees.
+  ///
+  /// In en, this message translates to:
+  /// **'Hide worktrees'**
+  String get wsHideWorktrees;
+
+  /// No description provided for @wsNoWorktrees.
+  ///
+  /// In en, this message translates to:
+  /// **'No worktrees found'**
+  String get wsNoWorktrees;
+
+  /// No description provided for @wsCheckingWorktree.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking worktree…'**
+  String get wsCheckingWorktree;
 
   /// No description provided for @wsNewWorktree.
   ///
@@ -1329,7 +1353,7 @@ abstract class AppLocalizations {
   /// No description provided for @wsClosed.
   ///
   /// In en, this message translates to:
-  /// **'Workspace closed'**
+  /// **'Space closed'**
   String get wsClosed;
 
   /// No description provided for @wsBranch.
@@ -2205,7 +2229,7 @@ abstract class AppLocalizations {
   /// No description provided for @terminalWorkspaceAndTabs.
   ///
   /// In en, this message translates to:
-  /// **'Workspace & tabs'**
+  /// **'Space & tabs'**
   String get terminalWorkspaceAndTabs;
 
   /// No description provided for @terminalPaneName.
@@ -2423,6 +2447,132 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Files from agents'**
   String get notifChannelFiles;
+
+  /// No description provided for @hibernateAgoMinutes.
+  ///
+  /// In en, this message translates to:
+  /// **'{count}m ago'**
+  String hibernateAgoMinutes(int count);
+
+  /// No description provided for @hibernateAgoHours.
+  ///
+  /// In en, this message translates to:
+  /// **'{count}h ago'**
+  String hibernateAgoHours(int count);
+
+  /// No description provided for @hibernateAgoDays.
+  ///
+  /// In en, this message translates to:
+  /// **'{count}d ago'**
+  String hibernateAgoDays(int count);
+
+  /// No description provided for @chatAgentAsking.
+  ///
+  /// In en, this message translates to:
+  /// **'{agent} is asking'**
+  String chatAgentAsking(String agent);
+
+  /// No description provided for @chatRailPosition.
+  ///
+  /// In en, this message translates to:
+  /// **'{current} of {total}'**
+  String chatRailPosition(int current, int total);
+
+  /// No description provided for @chatImageAlt.
+  ///
+  /// In en, this message translates to:
+  /// **'image'**
+  String get chatImageAlt;
+
+  /// No description provided for @terminalCantReach.
+  ///
+  /// In en, this message translates to:
+  /// **'Can\'t reach {machine}'**
+  String terminalCantReach(String machine);
+
+  /// No description provided for @usageShortly.
+  ///
+  /// In en, this message translates to:
+  /// **'shortly'**
+  String get usageShortly;
+
+  /// No description provided for @usageInDaysHours.
+  ///
+  /// In en, this message translates to:
+  /// **'in {days}d {hours}h'**
+  String usageInDaysHours(int days, int hours);
+
+  /// No description provided for @usageInHoursMinutes.
+  ///
+  /// In en, this message translates to:
+  /// **'in {hours}h {minutes}m'**
+  String usageInHoursMinutes(int hours, int minutes);
+
+  /// No description provided for @usageInMinutes.
+  ///
+  /// In en, this message translates to:
+  /// **'in {minutes}m'**
+  String usageInMinutes(int minutes);
+
+  /// No description provided for @usageAheadOfPace.
+  ///
+  /// In en, this message translates to:
+  /// **'ahead of pace'**
+  String get usageAheadOfPace;
+
+  /// No description provided for @usageRoomToSpare.
+  ///
+  /// In en, this message translates to:
+  /// **'room to spare'**
+  String get usageRoomToSpare;
+
+  /// No description provided for @usageOnPace.
+  ///
+  /// In en, this message translates to:
+  /// **'on pace'**
+  String get usageOnPace;
+
+  /// No description provided for @usagePctLeft.
+  ///
+  /// In en, this message translates to:
+  /// **'{pct}% left'**
+  String usagePctLeft(int pct);
+
+  /// No description provided for @usageTokens.
+  ///
+  /// In en, this message translates to:
+  /// **'tokens'**
+  String get usageTokens;
+
+  /// No description provided for @usagePrompts.
+  ///
+  /// In en, this message translates to:
+  /// **'prompts'**
+  String get usagePrompts;
+
+  /// No description provided for @usageMonth.
+  ///
+  /// In en, this message translates to:
+  /// **'month {amount}'**
+  String usageMonth(String amount);
+
+  /// No description provided for @settingsDecreaseFontSize.
+  ///
+  /// In en, this message translates to:
+  /// **'Decrease font size'**
+  String get settingsDecreaseFontSize;
+
+  /// No description provided for @settingsIncreaseFontSize.
+  ///
+  /// In en, this message translates to:
+  /// **'Increase font size'**
+  String get settingsIncreaseFontSize;
+
+  /// No description provided for @settingsAccentColor.
+  ///
+  /// In en, this message translates to:
+  /// **'Accent colour'**
+  String get settingsAccentColor;
 }
 
 class _AppLocalizationsDelegate

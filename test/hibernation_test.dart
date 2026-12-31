@@ -18,8 +18,9 @@ const m = 'me@home', vps = '$m/m/vps';
 /// A core with one idle Claude Code whose prompt line shows some text, a draft or Claude's own suggestion:
 /// [paint] is what observing the terminal gives.
 class IdleClaude extends HcLink {
-  IdleClaude({this.paint = ''}) : super(const Stream.empty(), (_) {}, () {});
+  IdleClaude({this.paint = '', this.onCall}) : super(const Stream.empty(), (_) {}, () {});
   final String paint;
+  final Future<dynamic> Function(String method, Map<String, dynamic> params)? onCall;
   final calls = <(String, Map)>[];
 
   @override
@@ -31,6 +32,10 @@ class IdleClaude extends HcLink {
   @override
   Future<dynamic> call(String method, [Map<String, dynamic> params = const {}]) async {
     calls.add((method, params));
+    if (onCall != null) {
+      final res = await onCall!(method, params);
+      if (res != _fallthrough) return res;
+    }
     Map out(String s, [int code = 0]) => {'code': code, 'stdout': base64.encode(utf8.encode(s)), 'stderr': ''};
     switch (method) {
       case 'events.subscribe':
@@ -43,7 +48,9 @@ class IdleClaude extends HcLink {
         return {'text': 'hello\n❯ fix the tests\n'};
       case 'machine.exec':
         final argv = params['argv'] as List;
-        if (argv.first == 'test') return out('', 1); // gone
+        if (argv.first == 'test' || (argv.length > 2 && '${argv[2]}'.contains('kill -0'))) {
+          return out('', 1); // gone
+        }
         final script = argv.length > 2 ? '${argv[2]}' : '';
         if (script.contains('/sessions/')) return out('{"sessionId":"s1","status":"idle","statusUpdatedAt":1}');
         if (script.contains('child')) return out('saved\n');
@@ -59,6 +66,8 @@ class IdleClaude extends HcLink {
   @override
   void send(int channel, int kind, List<int> payload) {}
 }
+
+const _fallthrough = Object();
 
 Map claude({int since = 1000, String address = 't1'}) => {
       'address': address, 'state': 'live', 'cwd': '/x', 'title': 'Fix login', 'turn': 1, 'status_ms': since,
@@ -105,6 +114,112 @@ void main() {
       expect(core.execs.singleWhere((a) => '${a[2]}'.contains('--observe')).last, 't1');
       expect(core.calls.where((c) => c.$1 == 'terminal.get').single.$2['terminal'], 'vps/t1');
     });
+
+    test('concurrent hibernateAgent calls for the same pane are locked', () async {
+      final gate = Completer<void>();
+      final core = IdleClaude(
+        paint: '❯ \x1b[2mfix the tests\x1b[0m\r\n',
+        onCall: (method, _) async {
+          if (method == 'terminal.get') await gate.future;
+          return _fallthrough;
+        },
+      );
+      final client = await connected(core, [claude()]);
+      final first = client.hibernateAgent('t1', machine: m);
+      final second = await client.hibernateAgent('t1', machine: m);
+      expect(second, isNull);
+      expect(core.calls.where((c) => c.$1 == 'terminal.get'), hasLength(1));
+      gate.complete();
+      expect(await first, isNull);
+      expect(core.killed, isTrue);
+
+      // Once finished, the lock is released and another call can run.
+      core.calls.clear();
+      await client.hibernateAgent('t1', machine: m);
+      expect(core.calls.where((c) => c.$1 == 'terminal.get'), hasLength(1));
+    });
+
+    test('auto: true terminal.label failure suppresses onError and returns error', () async {
+      final errors = <String>[];
+      final core = IdleClaude(
+        paint: '❯ \x1b[2mfix the tests\x1b[0m\r\n',
+        onCall: (method, _) async {
+          if (method == 'terminal.label') throw HcError('failed', 'label refused');
+          return _fallthrough;
+        },
+      );
+      final client = await connected(core, [claude()]);
+      client.onError = errors.add;
+      final why = await client.hibernateAgent('t1', machine: m, auto: true);
+      expect(why, isNotNull);
+      expect(why, contains('label refused'));
+      expect(errors, isEmpty);
+      expect(client.hibernatedOf('t1', m), isNull);
+    });
+  });
+
+  test('clearingHibernate does not mutate labels or leak when disconnected', () async {
+    SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+    final client = HerdrClientService()..setMachines([m], []);
+    final staleHibernated = {
+      ...claude(),
+      'labels': {
+        'hibernate.cmd': 'claude --resume abc',
+        'hibernate.title': 'Fix login',
+        'hibernate.at': '1000',
+      },
+    };
+    // No link connected for m yet.
+    client.resetForTesting(m, [staleHibernated]);
+    final core = IdleClaude();
+    await client.connectForTesting(m, core);
+    // Now connected: triggering rebuild clears labels via terminal.label.
+    client.resetForTesting(m, [staleHibernated]);
+    await pumpEventQueue();
+    expect(core.calls.where((c) => c.$1 == 'terminal.label'), hasLength(1));
+  });
+
+  testWidgets('wakeAgent 15s timer does not clear a newer wake', (tester) async {
+    final hibernated = {
+      ...claude(),
+      'status': null,
+      'foreground': {'pid': 1, 'name': 'bash'},
+      'labels': {
+        'hibernate.cmd': 'claude --resume abc',
+        'hibernate.title': 'Fix login',
+        'hibernate.at': '1000',
+      },
+    };
+    final core = IdleClaude(
+      onCall: (method, _) async {
+        if (method == 'terminal.get') {
+          return {'pid': 1, 'foreground': {'pid': 1, 'name': 'bash'}, 'labels': hibernated['labels']};
+        }
+        return _fallthrough;
+      },
+    );
+    final client = await connected(core, [hibernated]);
+    expect(await client.wakeAgent('t1', m), isNull);
+    expect(client.isWaking('t1', m), isTrue);
+
+    // After 10s, the agent briefly reports status (clearing wake #1 in _waking),
+    // then goes back to hibernated and wake #2 starts with a newer timestamp.
+    await tester.pump(const Duration(seconds: 10));
+    client.resetForTesting(m, [claude()]);
+    expect(client.isWaking('t1', m), isFalse);
+    await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 5)));
+    client.resetForTesting(m, [hibernated]);
+    expect(await client.wakeAgent('t1', m), isNull);
+    expect(client.isWaking('t1', m), isTrue);
+
+    // At 15s from wake #1, wake #1's timer fires and must NOT clear wake #2.
+    await tester.pump(const Duration(seconds: 5));
+    expect(client.isWaking('t1', m), isTrue);
+
+    // At 15s from wake #2, wake #2's timer fires and clears it.
+    await tester.pump(const Duration(seconds: 10));
+    expect(client.isWaking('t1', m), isFalse);
+    client.dispose();
   });
 
   test('Hibernating by itself asks only about agents idle long enough, and not again at once', () async {

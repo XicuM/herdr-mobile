@@ -566,9 +566,14 @@ class HerdrApp : Application() {
         nm.notify(id, b.build())
     }
 
-    /** Plays the alert sound without posting a notification banner, respecting ringer mode. */
+    /** Plays the alert sound without posting a notification banner, respecting ringer mode, DND, and channel settings. */
     private fun playSound(urgent: Boolean) {
         if (audio?.ringerMode != AudioManager.RINGER_MODE_NORMAL) return
+        if (Build.VERSION.SDK_INT >= 23 && nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL) return
+        if (Build.VERSION.SDK_INT >= 26) {
+            val ch = nm.getNotificationChannel(if (urgent) BLOCKED else FINISHED)
+            if (ch != null && (ch.importance == NotificationManager.IMPORTANCE_NONE || ch.sound == null)) return
+        }
         val res = if (urgent) R.raw.herdr_blocked else R.raw.herdr_done
         val uri = Uri.parse("${ContentResolver.SCHEME_ANDROID_RESOURCE}://$packageName/$res")
         val ringtone = RingtoneManager.getRingtone(this, uri) ?: return

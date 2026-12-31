@@ -18,10 +18,10 @@ String hibernateAgoText(AppLocalizations l10n, int sleepAt) {
   if (sleepAt <= 0) return l10n.hibernateBeforeRestart;
   final mins = ((DateTime.now().millisecondsSinceEpoch - sleepAt) / 60000).floor();
   if (mins < 1) return l10n.hibernateJustNow;
-  if (mins < 60) return '${mins}m ago';
+  if (mins < 60) return l10n.hibernateAgoMinutes(mins);
   final hours = (mins / 60).floor();
-  if (hours < 24) return '${hours}h ago';
-  return '${(hours / 24).floor()}d ago';
+  if (hours < 24) return l10n.hibernateAgoHours(hours);
+  return l10n.hibernateAgoDays((hours / 24).floor());
 }
 
 /// The home screen, like a chat list: every agent on every connected machine, most urgent first and
@@ -353,12 +353,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     if (!mounted) return;
     switch (picked) {
       case 'open':
-        if (_selected.isEmpty) {
-          _openAgent(context, machine, id);
-        } else {
-          _toggle(key);
-          _openAgent(context, machine, id);
-        }
+        _openAgent(context, machine, id);
       case 'pin':
         client.setPinned(id, !pinned, machine);
       case 'mute':
@@ -600,8 +595,11 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
             for (final ws in s.workspaces) {
               if (hit([
                 ws.displayName,
+                ws.folder,
+                ws.git?.branch,
                 client.nameOf(m),
-                AgentStatus.fromString(ws.agentStatus).label
+                AgentStatus.fromString(ws.agentStatus).label,
+                AgentStatus.fromString(ws.agentStatus).localizedLabel(context.l10n),
               ])) {
                 workspaceHits.add((m, s, ws));
               }
@@ -695,7 +693,10 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                       if (anyHibernatedSelected)
                         PopupMenuItem(value: _forgetSelected, child: Text(context.l10n.hibernateForget)),
                       PopupMenuItem(
-                        value: () => setState(() => _selected.addAll([for (final r in shown) (r.$1, r.$3.paneId)])),
+                        value: () => setState(() => _selected.addAll([
+                              for (final r in shown) (r.$1, r.$3.paneId),
+                              for (final r in (searching ? hibernatedHits : hibernatedRows)) (r.$1, r.$3.paneId),
+                            ])),
                         child: Text(context.l10n.commonSelectAll),
                       ),
                     ],
@@ -1012,23 +1013,49 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
           header(context.l10n.homeSpaces),
           for (final (m, s, ws) in workspaces)
             // Held and lifted (or right-clicked), its menu, as in Spaces.
-            HoldMenu(
-              onMenu: (at) {
-                if (client.machine != m) client.switchMachine(m);
-                showWorkspaceContextMenu(context, client, ws, at, onShow: () => _openTerminal(context));
-              },
-              child: ListTile(
-                leading: StatusDot(ws.agentStatus, size: 10),
-                minLeadingWidth: 10,
-                title: Text(
-                  s.titleOf(ws),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+            Builder(builder: (context) {
+              final git = gitTail(ws, false, theme.colorScheme, l10n: context.l10n);
+              final subtitleText = sub(m, [shortPath(ws.folder)]);
+              return HoldMenu(
+                onMenu: (at) {
+                  if (client.machine != m) client.switchMachine(m);
+                  showWorkspaceContextMenu(context, client, ws, at, onShow: () => _openTerminal(context));
+                },
+                child: ListTile(
+                  leading: SizedBox.square(
+                    dimension: 40,
+                    child: Center(
+                      child: ProjectIcon(
+                        name: ws.git?.name ?? ws.displayName,
+                        icon: ws.icon,
+                        emoji: client.spaceEmoji(m, ws.id),
+                        size: 28,
+                      ),
+                    ),
+                  ),
+                  title: LayoutBuilder(
+                    builder: (context, line) => Row(children: [
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: line.maxWidth - (git == null ? 0 : 8)),
+                        child: Text(s.titleOf(ws), maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ),
+                      if (git != null)
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.only(left: 8),
+                            child: Align(
+                              alignment: Alignment.centerRight,
+                              child: DefaultTextStyle.merge(style: theme.textTheme.bodyMedium, child: git),
+                            ),
+                          ),
+                        ),
+                    ]),
+                  ),
+                  subtitle: subtitleText.isEmpty ? null : Text(subtitleText, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  onTap: () => open(m, () => client.selectWorkspace(ws.id)),
                 ),
-                subtitle: sub(m, []).isEmpty ? null : Text(sub(m, []), maxLines: 1, overflow: TextOverflow.ellipsis),
-                onTap: () => open(m, () => client.selectWorkspace(ws.id)),
-              ),
-            ),
+              );
+            }),
         ],
         if (tabs.isNotEmpty) ...[
           header(context.l10n.homeTabs),
@@ -1139,12 +1166,15 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
 
   Future<void> _hibernatedMenu(Offset at, String machine, HibernatedAgent h) async {
     final l10n = context.l10n;
+    final key = (machine, h.paneId);
+    final offline = !client.isConnected(machine);
     final picked = await showMenu<String>(
       context: context,
       position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
       items: [
         PopupMenuItem(
           value: 'wake',
+          enabled: !offline,
           child: ListTile(leading: const Icon(Icons.wb_sunny_outlined), title: Text(l10n.hibernateWake)),
         ),
         PopupMenuItem(
@@ -1154,6 +1184,13 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
         PopupMenuItem(
           value: 'rename',
           child: ListTile(leading: const Icon(Icons.edit_outlined), title: Text(l10n.commonRename)),
+        ),
+        PopupMenuItem(
+          value: 'select',
+          child: ListTile(
+            leading: Icon(_selected.contains(key) ? Icons.check_box_outline_blank : Icons.check_box_outlined),
+            title: Text(_selected.contains(key) ? l10n.homeDeselect : l10n.homeSelect),
+          ),
         ),
         PopupMenuItem(
           value: 'forget',
@@ -1176,10 +1213,12 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
         _openAgent(context, machine, h.paneId);
       case 'rename':
         renameAgentDialog(context, client, machine, h.paneId);
+      case 'select':
+        _toggle(key);
       case 'forget':
         client.forgetHibernated(h.paneId, machine);
       case 'close':
-        _close([(machine, h.paneId)]);
+        _close([key]);
     }
   }
 
@@ -1208,64 +1247,74 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
           final selected = _selected.contains(key);
           final selecting = _selected.isNotEmpty;
           final waking = client.isWaking(h.paneId, m);
-          final title = h.title?.isNotEmpty == true ? h.title! : h.agentName;
+          final offline = !client.isConnected(m);
+          final label = client.agentLabel(m, h.paneId);
+          final emoji = client.agentEmoji(m, h.paneId);
+          final baseTitle = h.title?.isNotEmpty == true ? h.title! : h.agentName;
+          final title = label.isNotEmpty ? label : baseTitle;
           final parts = [
             if (h.placeName.isNotEmpty) h.placeName,
+            if (label.isNotEmpty && baseTitle != label) baseTitle,
             if (showMachine) client.nameOf(m),
             if (waking) l10n.hibernateWaking else hibernateAgoText(l10n, h.sleepAt),
           ];
           return GestureDetector(
-            onSecondaryTapDown: (d) => _hibernatedMenu(d.globalPosition, m, h),
+            onSecondaryTapUp: (d) => _hibernatedMenu(d.globalPosition, m, h),
             onLongPressStart: (_) {
               HapticFeedback.selectionClick();
               _toggle(key);
             },
-            child: ListTile(
-              tileColor: selected ? scheme.primaryContainer : null,
-              leading: GestureDetector(
-                onTap: () => _toggle(key),
-                child: SizedBox(
-                  width: 24,
-                  height: 24,
-                  child: Center(
-                    child: selected
-                        ? CircleAvatar(
-                            radius: 12,
-                            backgroundColor: scheme.primary,
-                            child: Icon(Icons.check, size: 16, color: scheme.onPrimary),
-                          )
-                        : waking
-                            ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                            : Opacity(opacity: 0.55, child: AgentIcon(name: h.agentKey, size: 20)),
+            child: Opacity(
+              opacity: offline ? 0.6 : 1,
+              child: ListTile(
+                tileColor: selected ? scheme.secondaryContainer : null,
+                leading: GestureDetector(
+                  onTap: () => _toggle(key),
+                  child: SizedBox.square(
+                    dimension: 40,
+                    child: Center(
+                      child: selected
+                          ? CircleAvatar(
+                              radius: 20,
+                              backgroundColor: scheme.primary,
+                              child: Icon(Icons.check, color: scheme.onPrimary),
+                            )
+                          : waking
+                              ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                              : Opacity(
+                                  opacity: 0.55,
+                                  child: AgentIcon(name: h.agentKey, emoji: emoji, size: 28),
+                                ),
+                    ),
                   ),
                 ),
+                title: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: scheme.onSurfaceVariant),
+                ),
+                subtitle: Text(
+                  parts.join(' · '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: scheme.outline),
+                ),
+                trailing: waking || selecting
+                    ? null
+                    : IconButton(
+                        icon: const Icon(Icons.wb_sunny_outlined, size: 18),
+                        tooltip: l10n.hibernateWake,
+                        onPressed: offline ? null : () => client.wakeAgent(h.paneId, m),
+                      ),
+                onTap: selecting
+                    ? () => _toggle(key)
+                    : () {
+                        // Shown as it wakes, as a tap on any other agent does; its button wakes it from here.
+                        _openAgent(context, m, h.paneId);
+                        if (!waking && !offline) client.wakeAgent(h.paneId, m);
+                      },
               ),
-              title: Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: scheme.onSurfaceVariant),
-              ),
-              subtitle: Text(
-                parts.join(' · '),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: scheme.outline),
-              ),
-              trailing: waking || selecting
-                  ? null
-                  : IconButton(
-                      icon: const Icon(Icons.wb_sunny_outlined, size: 18),
-                      tooltip: l10n.hibernateWake,
-                      onPressed: () => client.wakeAgent(h.paneId, m),
-                    ),
-              onTap: selecting
-                  ? () => _toggle(key)
-                  : () {
-                      // Shown as it wakes, as a tap on any other agent does; its button wakes it from here.
-                      _openAgent(context, m, h.paneId);
-                      if (!waking) client.wakeAgent(h.paneId, m);
-                    },
             ),
           );
         }),

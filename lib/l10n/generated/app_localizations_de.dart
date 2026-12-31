@@ -280,7 +280,8 @@ class AppLocalizationsDe extends AppLocalizations {
   String get settingsTerminalTitle => 'Terminal';
 
   @override
-  String get settingsTerminalAbout => 'Schriftgröße, Zoom und Lautstärketasten';
+  String get settingsTerminalAbout =>
+      'Schriftgröße, Zoom, Lautstärketasten und automatischer Ruhezustand';
 
   @override
   String get settingsMessageBarTitle => 'Nachrichtenleiste';
@@ -648,14 +649,22 @@ class AppLocalizationsDe extends AppLocalizations {
   String get machineForgetHostKey => 'Host-Schlüssel vergessen';
 
   @override
-  String wsShow(String what) {
-    return '$what anzeigen';
-  }
+  String get wsShowSpaces => 'Bereiche anzeigen';
 
   @override
-  String wsHide(String what) {
-    return '$what ausblenden';
-  }
+  String get wsHideSpaces => 'Bereiche ausblenden';
+
+  @override
+  String get wsShowWorktrees => 'Worktrees anzeigen';
+
+  @override
+  String get wsHideWorktrees => 'Worktrees ausblenden';
+
+  @override
+  String get wsNoWorktrees => 'Keine Worktrees gefunden';
+
+  @override
+  String get wsCheckingWorktree => 'Worktree wird geprüft…';
 
   @override
   String get wsNewWorktree => 'Neuer Worktree';
@@ -1377,4 +1386,89 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get notifChannelFiles => 'Dateien von Agenten';
+
+  @override
+  String hibernateAgoMinutes(int count) {
+    return 'vor $count Min.';
+  }
+
+  @override
+  String hibernateAgoHours(int count) {
+    return 'vor $count Std.';
+  }
+
+  @override
+  String hibernateAgoDays(int count) {
+    return 'vor $count T.';
+  }
+
+  @override
+  String chatAgentAsking(String agent) {
+    return '$agent fragt';
+  }
+
+  @override
+  String chatRailPosition(int current, int total) {
+    return '$current von $total';
+  }
+
+  @override
+  String get chatImageAlt => 'Bild';
+
+  @override
+  String terminalCantReach(String machine) {
+    return '$machine nicht erreichbar';
+  }
+
+  @override
+  String get usageShortly => 'in Kürze';
+
+  @override
+  String usageInDaysHours(int days, int hours) {
+    return 'in $days T. $hours Std.';
+  }
+
+  @override
+  String usageInHoursMinutes(int hours, int minutes) {
+    return 'in $hours Std. $minutes Min.';
+  }
+
+  @override
+  String usageInMinutes(int minutes) {
+    return 'in $minutes Min.';
+  }
+
+  @override
+  String get usageAheadOfPace => 'über dem Schnitt';
+
+  @override
+  String get usageRoomToSpare => 'noch Spielraum';
+
+  @override
+  String get usageOnPace => 'im Schnitt';
+
+  @override
+  String usagePctLeft(int pct) {
+    return '$pct % übrig';
+  }
+
+  @override
+  String get usageTokens => 'Tokens';
+
+  @override
+  String get usagePrompts => 'Prompts';
+
+  @override
+  String usageMonth(String amount) {
+    return 'Monat $amount';
+  }
+
+  @override
+  String get settingsDecreaseFontSize => 'Schriftgröße verkleinern';
+
+  @override
+  String get settingsIncreaseFontSize => 'Schriftgröße vergrößern';
+
+  @override
+  String get settingsAccentColor => 'Akzentfarbe';
 }

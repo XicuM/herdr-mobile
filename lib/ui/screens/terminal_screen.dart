@@ -756,6 +756,8 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                                       : p.id == client.selectedPaneId;
                                   final status = AgentStatus.fromString(p?.agentStatus ?? t.agentStatus);
                                   final needsDot = status == AgentStatus.blocked || status == AgentStatus.done;
+                                  final hibernated = p != null && client.hibernatedOf(p.id, client.machine) != null;
+                                  final muted = p != null && client.isMuted(p.id, client.machine);
                                   return ListTile(
                                     selected: isCurrent,
                                     leading: SizedBox(
@@ -772,6 +774,18 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                                                   size: 20,
                                                 )
                                               : const Icon(Icons.terminal, size: 20),
+                                          if (client.connected &&
+                                              (status == AgentStatus.working || status == AgentStatus.monitoring))
+                                            SizedBox.square(
+                                              key: status == AgentStatus.monitoring
+                                                  ? const ValueKey('monitoring-ring')
+                                                  : null,
+                                              dimension: 24,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                                color: status.on(sheetContext),
+                                              ),
+                                            ),
                                           if (needsDot)
                                             Positioned(
                                               right: -2,
@@ -789,7 +803,23 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                                         ],
                                       ),
                                     ),
-                                    title: Text(summary, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                    title: Row(
+                                      children: [
+                                        Flexible(
+                                          child: Text(summary, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                        ),
+                                        if (hibernated || muted) ...[
+                                          const SizedBox(width: 6),
+                                          Icon(
+                                            hibernated
+                                                ? Icons.bedtime_outlined
+                                                : Icons.notifications_off_outlined,
+                                            size: 16,
+                                            color: scheme.onSurfaceVariant,
+                                          ),
+                                        ],
+                                      ],
+                                    ),
                                     trailing: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
@@ -1284,24 +1314,25 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
         _ => AgentStatus.done.on(context),
       };
 
-  static String _formatResetTime(String raw) {
+  static String _formatResetTime(BuildContext context, String raw) {
+    final l10n = context.l10n;
     try {
       final parsed = DateTime.parse(raw).toLocal();
       final diff = parsed.difference(DateTime.now());
-      if (diff.isNegative) return 'shortly';
+      if (diff.isNegative) return l10n.usageShortly;
       if (diff.inHours >= 24) {
         final days = diff.inDays;
         final h = diff.inHours % 24;
-        return 'in ${days}d ${h}h';
+        return l10n.usageInDaysHours(days, h);
       }
       if (diff.inHours > 0) {
         final m = diff.inMinutes % 60;
-        return m > 0 ? 'in ${diff.inHours}h ${m}m' : 'in ${diff.inHours}h';
+        return l10n.usageInHoursMinutes(diff.inHours, m);
       }
       if (diff.inMinutes > 0) {
-        return 'in ${diff.inMinutes}m';
+        return l10n.usageInMinutes(diff.inMinutes);
       }
-      return 'in < 1m';
+      return l10n.usageShortly;
     } catch (_) {
       return raw;
     }
@@ -1551,7 +1582,11 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               InkWell(
-                onTap: () => setState(() => _queuedExpandedFor = expanded ? null : _draftKey),
+                onTap: () => setState(() {
+                  _modelsFor = null;
+                  _tasksFor = null;
+                  _queuedExpandedFor = expanded ? null : _draftKey;
+                }),
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
                   child: Row(
@@ -1587,7 +1622,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                         turns: expanded ? 0.5 : 0,
                         duration: const Duration(milliseconds: 200),
                         curve: Curves.easeOutCubic,
-                        child: Icon(Icons.expand_more, size: 20, color: scheme.onSurfaceVariant),
+                        child: Icon(Icons.keyboard_arrow_up_rounded, size: 20, color: scheme.onSurfaceVariant),
                       ),
                     ],
                   ),
@@ -1804,10 +1839,10 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                       final pace = elapsed == null
                           ? null
                           : limit.percent > elapsed + 0.1
-                              ? 'ahead of pace'
+                              ? context.l10n.usageAheadOfPace
                               : limit.percent < elapsed - 0.1
-                                  ? 'room to spare'
-                                  : 'on pace';
+                                  ? context.l10n.usageRoomToSpare
+                                  : context.l10n.usageOnPace;
                       final bar = limit.title == null && !limit.expired;
                       return Container(
                         margin: const EdgeInsets.symmetric(vertical: 4),
@@ -1828,7 +1863,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                                   ),
                                 ),
                                 Text(
-                                  limit.expired ? '—' : limit.title ?? '$leftPct% left',
+                                  limit.expired ? '—' : limit.title ?? context.l10n.usagePctLeft(leftPct),
                                   style: theme.textTheme.titleSmall?.copyWith(
                                     fontWeight: FontWeight.bold,
                                     color: bar ? statusColor : scheme.onSurfaceVariant,
@@ -1877,7 +1912,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                                     ),
                                   if (limit.resetsAt != null && limit.resetsAt!.isNotEmpty)
                                     Text(
-                                      limit.expired ? context.l10n.usageExpired : context.l10n.usageResets(_formatResetTime(limit.resetsAt!)),
+                                      limit.expired ? context.l10n.usageExpired : context.l10n.usageResets(_formatResetTime(context, limit.resetsAt!)),
                                       style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
                                     ),
                                 ],
@@ -1900,16 +1935,16 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                   if (usage?.resetNote case final note?) note,
                   if (usage case final u?) ...[
                     if ([
-                      if (u.todayTokens case final t?) '${_formatTokens(t)} tokens',
-                      if (u.todayPrompts case final p?) '$p prompts',
+                      if (u.todayTokens case final t?) '${_formatTokens(t)} ${context.l10n.usageTokens}',
+                      if (u.todayPrompts case final p?) '$p ${context.l10n.usagePrompts}',
                       if (u.todayCost case final c?) '\$${c.toStringAsFixed(2)}',
                     ] case final today when today.isNotEmpty)
                       context.l10n.usageToday(today.join(' · ')),
                     if ([
-                      if (u.weekTokens case final t?) '${_formatTokens(t)} tokens',
-                      if (u.weekPrompts case final p?) '$p prompts',
+                      if (u.weekTokens case final t?) '${_formatTokens(t)} ${context.l10n.usageTokens}',
+                      if (u.weekPrompts case final p?) '$p ${context.l10n.usagePrompts}',
                       if (u.weekCost case final c?) '\$${c.toStringAsFixed(2)}',
-                      if (u.monthCost case final c?) 'month \$${c.toStringAsFixed(2)}',
+                      if (u.monthCost case final c?) context.l10n.usageMonth('\$${c.toStringAsFixed(2)}'),
                     ] case final week when week.isNotEmpty)
                       context.l10n.usageWeek(week.join(' · ')),
                   ],
@@ -2097,6 +2132,12 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
   Widget _swipeTabs({required Widget child}) => ClipRect(
         child: GestureDetector(
           behavior: HitTestBehavior.translucent,
+          supportedDevices: const {
+            PointerDeviceKind.touch,
+            PointerDeviceKind.stylus,
+            PointerDeviceKind.invertedStylus,
+            PointerDeviceKind.trackpad,
+          },
           onHorizontalDragStart: (_) {
             _swipeCtrl.stop();
             _swiping = true;
@@ -2116,9 +2157,10 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
             final v = d.primaryVelocity ?? 0;
             _swiping = false;
             _swipeDx = 0;
-            final trigger = dx.abs() >= 64 || (v.abs() >= 300 && v.sign == dx.sign);
-            if (trigger && _stepChat(dx < 0 ? 1 : -1)) {
-              _swipeFrom = (dx < 0 ? 1 : -1) * (MediaQuery.sizeOf(context).width * 0.28).clamp(80.0, 160.0);
+            final trigger = dx.abs() >= 64 || (v.abs() >= 300 && (dx == 0 || v.sign == dx.sign));
+            final dir = (dx != 0 ? dx : v) < 0 ? 1 : -1;
+            if (trigger && _stepChat(dir)) {
+              _swipeFrom = dir * (MediaQuery.sizeOf(context).width * 0.28).clamp(80.0, 160.0);
             } else {
               _swipeFrom = dx;
             }
@@ -2138,8 +2180,9 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
             child: child,
             builder: (context, child) {
               final dx = _currentSwipeOffset;
-              if (dx == 0) return child!;
-              final opacity = (1 - (dx.abs() / MediaQuery.sizeOf(context).width) * 0.5).clamp(0.6, 1.0);
+              final opacity = dx == 0
+                  ? 1.0
+                  : (1 - (dx.abs() / MediaQuery.sizeOf(context).width) * 0.5).clamp(0.6, 1.0);
               return Transform.translate(
                 offset: Offset(dx, 0),
                 child: Opacity(opacity: opacity, child: child),
@@ -2624,6 +2667,8 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
   /// Arms SHIFT for the next key, or lets go of it; a double tap locks it. Unlike CTRL, it doesn't open the
   /// soft keyboard since it's mostly used with the bar's own keys (Enter, Tab, arrows).
   void _tapShift() {
+    _ctrlTap?.cancel();
+    _ctrlTap = null;
     final second = _shift && (_shiftTap?.isActive ?? false); // not once a key has used it
     _shiftTap?.cancel();
     if (second) {
@@ -2758,6 +2803,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
     if (HarnessModels.staticChoices(agent.name).isEmpty && !config.supportsDynamicList) return _openModelPicker(agent);
     setState(() {
       _tasksFor = null;
+      _queuedExpandedFor = null;
       _modelsFor = _modelsFor == _draftKey ? null : _draftKey;
     });
   }
@@ -2766,6 +2812,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
   void _toggleTasks() {
     setState(() {
       _modelsFor = null;
+      _queuedExpandedFor = null;
       _tasksFor = _tasksFor == _draftKey ? null : _draftKey;
     });
   }
@@ -2781,12 +2828,12 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
     final client = widget.client, feed = _feed;
     if (agent.status == 'blocked') return client.onError?.call(context.l10n.terminalAnswerInTerminal);
     final m = client.machine;
-    final error = choice != null
+    final ok = choice != null
         ? await client.switchModel(m, paneId, agent.name, choice,
             transcriptModel: feed?.model, effort: level, transcriptEffort: feed?.effort)
         : await client.switchEffort(m, paneId, level!,
             transcriptEffort: feed?.effort, harness: agent.name);
-    if (error != null) client.onError?.call(error);
+    if (!ok && mounted) _setChat(false, visit: true);
     if (mounted && feed != null && _feed == feed) feed.poll();
   }
 
@@ -3298,7 +3345,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                     child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
                   )
                 : FilledButton.tonalIcon(
-                    onPressed: () => widget.client.wakeAgent(h.paneId, machine),
+                    onPressed: widget.client.connected ? () => widget.client.wakeAgent(h.paneId, machine) : null,
                     icon: const Icon(Icons.wb_sunny_outlined, size: 16),
                     label: Text(l10n.hibernateWake),
                   ),
@@ -3321,7 +3368,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
     final workspace = snapshot?.workspaces.where((w) => w.id == pane?.workspaceId).firstOrNull;
     final connecting = client.machines.isNotEmpty && !client.connected && !client.isDisconnected;
     final unavailable = client.errorOf(client.machine) != null && snapshot == null
-        ? (Icons.cloud_off, "Can't reach ${client.nameOf(client.machine)}", client.errorOf(client.machine)!)
+        ? (Icons.cloud_off, context.l10n.terminalCantReach(client.nameOf(client.machine)), client.errorOf(client.machine)!)
         : null;
     if (pane?.tabId != _shownTabId) {
       _shownTabId = pane?.tabId;
@@ -3363,26 +3410,31 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
           padding: const EdgeInsets.only(right: 4),
           child: Tooltip(
             message: context.l10n.terminalChanges,
-            child: Material(
-              color: scheme.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(16),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: () => _showChanges(workspace!),
-                child: Container(
-                  height: 32,
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  alignment: Alignment.center,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.difference_outlined, size: 16, color: scheme.onSurfaceVariant),
-                      const SizedBox(width: 4),
-                      Text(
-                        '${git.changed}',
-                        style: Theme.of(context).textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant),
-                      ),
-                    ],
+            child: InkWell(
+              onTap: () => _showChanges(workspace!),
+              borderRadius: BorderRadius.circular(22),
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 44),
+                alignment: Alignment.center,
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: Material(
+                  color: scheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(16),
+                  child: Container(
+                    height: 32,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    alignment: Alignment.center,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.difference_outlined, size: 16, color: scheme.onSurfaceVariant),
+                        const SizedBox(width: 4),
+                        Text(
+                          '${git.changed}',
+                          style: Theme.of(context).textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -4030,7 +4082,11 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                         : IconButton(
                             tooltip: context.l10n.terminalMessageBox,
                             color: scheme.onSurfaceVariant,
-                            style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                            style: IconButton.styleFrom(
+                              minimumSize: Size.zero,
+                              padding: EdgeInsets.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
                             icon: const Icon(Icons.chat_bubble_outline),
                             onPressed: () {
                               // Focus moves before the swap, in one frame.
@@ -4045,14 +4101,22 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                         ? IconButton(
                             tooltip: context.l10n.terminalHideKeyboard,
                             color: scheme.onSurfaceVariant,
-                            style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                            style: IconButton.styleFrom(
+                              minimumSize: Size.zero,
+                              padding: EdgeInsets.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
                             icon: const Icon(Icons.keyboard_hide_outlined),
                             onPressed: _termFocus.unfocus,
                           )
                         : IconButton(
                             tooltip: context.l10n.terminalKeyboard,
                             color: scheme.onSurfaceVariant,
-                            style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                            style: IconButton.styleFrom(
+                              minimumSize: Size.zero,
+                              padding: EdgeInsets.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
                             icon: const Icon(Icons.keyboard_outlined),
                             onPressed: _openKeyboard,
                           ),
@@ -4263,7 +4327,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                                 iconSize: 20,
                                 tooltip: context.l10n.terminalAttachFile,
                                 icon: const Icon(Icons.attach_file),
-                                onPressed: _picking ? null : _attachFile,
+                                onPressed: _picking || !client.connected ? null : _attachFile,
                               ),
                               const SizedBox(width: 4),
                               ValueListenableBuilder<TextEditingValue>(

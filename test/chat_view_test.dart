@@ -9,6 +9,7 @@ import 'package:herdr_mobile/models/session.dart';
 import 'package:herdr_mobile/models/transcript.dart';
 import 'package:herdr_mobile/services/attached_image.dart';
 import 'package:herdr_mobile/services/chat_feed.dart';
+import 'package:herdr_mobile/services/harness_models.dart';
 import 'package:herdr_mobile/services/hc.dart';
 import 'package:herdr_mobile/services/herdr_client.dart';
 import 'package:herdr_mobile/services/question_answer.dart';
@@ -2890,5 +2891,58 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(find.textContaining('What went before'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Horizontal swipe drag preserves ChatView state across zero offset', (tester) async {
+    await open(tester);
+    final before = tester.state(find.byType(ChatView));
+    final g = await tester.startGesture(tester.getCenter(find.byType(ChatView)));
+    await g.moveBy(const Offset(-24, 0));
+    await tester.pump();
+    expect(identical(tester.state(find.byType(ChatView)), before), isTrue);
+    await g.moveBy(const Offset(24, 0));
+    await tester.pump();
+    expect(identical(tester.state(find.byType(ChatView)), before), isTrue);
+    await g.up();
+    await tester.pumpAndSettle();
+    expect(identical(tester.state(find.byType(ChatView)), before), isTrue);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('ModelList lets the user clear an OpenCode effort/variant', (tester) async {
+    (ModelChoice?, String?)? applied;
+    const model = ModelChoice(
+      id: 'openai/gpt-5',
+      label: 'GPT-5',
+      efforts: [
+        (level: 'low', id: null),
+        (level: 'high', id: null),
+      ],
+    );
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SizedBox(
+          height: 360,
+          child: ModelList(
+            harness: 'opencode',
+            current: 'openai/gpt-5',
+            effort: 'high',
+            initial: [model],
+            fetch: ({bool force = false}) async => [model],
+            onApply: (choice, effort) => applied = (choice, effort),
+            onTerminal: () {},
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byType(FilledButton), findsNothing);
+
+    await tester.tap(find.text('High'));
+    await tester.pump();
+    expect(find.byType(FilledButton), findsOneWidget);
+
+    await tester.tap(find.byType(FilledButton));
+    expect(applied, (null, ''));
   });
 }

@@ -209,4 +209,48 @@ void main() {
 
     await tester.pump(const Duration(seconds: 1));
   });
+
+  testWidgets('Tapping Shift cancels a pending Ctrl double-tap timer', (tester) async {
+    SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+    final client = HerdrClientService()
+      ..setMachines(['m1'], [])
+      ..setSnapshotForTesting(SessionSnapshot.fromJson({
+        'workspaces': [
+          {'workspace_id': 'w1', 'number': 1, 'label': 'w', 'focused': true, 'active_tab_id': 'w1:t1'},
+        ],
+        'tabs': [
+          {'tab_id': 'w1:t1', 'workspace_id': 'w1', 'number': 1, 'label': 'Tab 1'},
+        ],
+        'panes': [
+          {'pane_id': 'w1:p1', 'workspace_id': 'w1', 'tab_id': 'w1:t1', 'focused': true},
+        ],
+        'agents': [],
+      }))
+      ..selectPane('w1:p1');
+    await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
+    await tester.tap(find.byType(TerminalView));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(tester.testTextInput.isVisible, isFalse);
+    await tester.tap(find.byTooltip('Control keys'));
+    await tester.pump();
+    KeyboardAccessoryBar keys() => tester.widget(find.byType(KeyboardAccessoryBar));
+
+    await tester.tap(find.text('Ctrl'));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(find.text('Shift'));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(keys().ctrl, isTrue);
+    expect(keys().shift, isTrue);
+    expect(tester.testTextInput.isVisible, isFalse);
+
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('KeyboardAccessoryBar stays two rows across compact toggle at intermediate width', (tester) async {
+    // Between 12 * (40 + 4) = 528 and 12 * (48 + 4) = 624.
+    await bar(tester, 560, compact: false);
+    expect(tester.getSize(find.byType(KeyboardAccessoryBar)).height, 100);
+    await bar(tester, 560, compact: true);
+    expect(tester.getSize(find.byType(KeyboardAccessoryBar)).height, 84);
+  });
 }

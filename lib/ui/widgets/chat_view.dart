@@ -698,10 +698,10 @@ class _RailState extends State<_Rail> {
                   final now = marks.indexWhere((m) => m.id == id);
                   return Semantics(
                     label: context.l10n.chatYourMessages,
-                    value: now < 0 ? null : '${now + 1} of $n',
+                    value: now < 0 ? null : context.l10n.chatRailPosition(now + 1, n),
                     // None until the current one is known: a step needs somewhere to start.
-                    increasedValue: now < 0 ? null : '${math.min(now + 2, n)} of $n',
-                    decreasedValue: now < 0 ? null : '${math.max(now, 1)} of $n',
+                    increasedValue: now < 0 ? null : context.l10n.chatRailPosition(math.min(now + 2, n), n),
+                    decreasedValue: now < 0 ? null : context.l10n.chatRailPosition(math.max(now, 1), n),
                     onIncrease: now >= 0 && now < n - 1 ? () => jump(now + 1) : null,
                     onDecrease: now > 0 ? () => jump(now - 1) : null,
                     child: GestureDetector(
@@ -1355,7 +1355,7 @@ class ChatMarkdown extends StatelessWidget {
       imageBuilder: (uri, _, alt) {
         final file = _pictureFile(uri);
         return (file == null ? null : _PictureScope.picture(context, file)) ??
-            Text('[${alt == null || alt.isEmpty ? 'image' : alt}: $uri]');
+            Text('[${alt == null || alt.isEmpty ? context.l10n.chatImageAlt : alt}: $uri]');
       },
       styleSheet: MarkdownStyleSheet.fromTheme(theme).copyWith(
         p: theme.textTheme.bodyLarge,
@@ -2146,7 +2146,7 @@ class _QuestionCardState extends State<_QuestionCard> with AutomaticKeepAliveCli
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  '${widget.agentName} is asking',
+                  context.l10n.chatAgentAsking(widget.agentName),
                   style: theme.textTheme.titleMedium,
                 ),
               ),

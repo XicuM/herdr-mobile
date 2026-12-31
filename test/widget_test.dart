@@ -4169,7 +4169,7 @@ void main() {
     const choice = ModelChoice(id: 'gemini-pro-orchestrator-neon', label: 'Orchestrator (Neon)');
     expect(
       await client.switchModel('m1', 't1', 'antigravity', choice, transcriptModel: 'Gemini Neon (Medium)'),
-      isNull,
+      isTrue,
     );
     expect(client.activeModelFor('m1', 't1', 'antigravity', 'Gemini Neon (Medium)'), 'Orchestrator (Neon)');
     expect(client.activeModelFor('m1', 't1', 'antigravity', 'Orchestrator'), 'Orchestrator (Neon)');
@@ -4209,7 +4209,7 @@ void main() {
       expect(
         await client.switchModel('m1', 'p1', 'opencode', choice,
             transcriptModel: 'opencode/big-pickle', effort: 'max'),
-        isNull,
+        isTrue,
       );
       expect(calls, hasLength(1));
       final argv = calls.single;
@@ -4230,7 +4230,7 @@ void main() {
       expect(
         await client.switchModel('m1', 'p1', 'opencode', other,
             transcriptModel: 'opencode/deepseek-v4.1-flash-free', transcriptEffort: 'max'),
-        isNull,
+        isTrue,
       );
       expect(calls, hasLength(2));
       expect(jsonDecode(calls.last[6]), {
@@ -4260,7 +4260,7 @@ void main() {
           }
           return (code: 0, out: '', err: '', truncated: false);
         };
-      expect(await client.switchEffort('m1', 'p1', 'low', harness: 'opencode'), isNull);
+      expect(await client.switchEffort('m1', 'p1', 'low', harness: 'opencode'), isTrue);
       expect(calls, hasLength(2));
       expect(calls.first.sublist(4), ['GET', '/api/session/ses_test']);
       expect(calls.last.sublist(4, 6), ['POST', '/api/session/ses_test/model']);
@@ -4283,11 +4283,11 @@ void main() {
         const choice = ModelChoice(id: 'opencode/deepseek-v4.1-flash-free', label: 'DeepSeek V4.1 Flash 1214 Free');
         expect(
           await client.switchModel('m1', 'p1', 'opencode', choice, transcriptModel: 'opencode/big-pickle'),
-          isNull,
+          isFalse,
         );
         expect(sent, ['/models'], reason: mode);
         expect(client.activeModelFor('m1', 'p1', 'opencode', 'opencode/big-pickle'), 'big-pickle');
-        expect(await client.switchEffort('m1', 'p1', 'low', harness: 'opencode'), isNull);
+        expect(await client.switchEffort('m1', 'p1', 'low', harness: 'opencode'), isFalse);
         expect(sent, ['/models', '/models'], reason: '$mode effort');
       }
     });
@@ -4747,7 +4747,7 @@ void main() {
       await tester.pump();
 
       expect(find.byTooltip('New tab'), findsOneWidget);
-      await tester.tap(find.byTooltip('Workspace & tabs'));
+      await tester.tap(find.byTooltip('Space & tabs'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
 
@@ -4789,7 +4789,7 @@ void main() {
       await tester.tap(find.text('agent-tab'));
       await tester.pump();
       expect(client.selectedPaneId, 'w1:p1');
-      await tester.tap(find.byTooltip('Workspace & tabs'));
+      await tester.tap(find.byTooltip('Space & tabs'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
 
@@ -4822,7 +4822,7 @@ void main() {
       await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
       await tester.pump();
       final chat = find.byType(ChatView);
-      final title = find.byTooltip('Workspace & tabs'), clip = find.byTooltip('Attach file');
+      final title = find.byTooltip('Space & tabs'), clip = find.byTooltip('Attach file');
       final swipeTransform = find.ancestor(
         of: chat,
         matching: find.byWidgetPredicate((w) => w is Transform && w.transform.getTranslation().x != 0),
@@ -4897,7 +4897,7 @@ void main() {
       await tester.pump();
 
       expect(find.descendant(of: find.byType(AppBar), matching: find.byTooltip('Changes')), findsNothing);
-      await tester.tap(find.byTooltip('Workspace & tabs'));
+      await tester.tap(find.byTooltip('Space & tabs'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.descendant(of: find.byType(BottomSheet), matching: find.byTooltip('Changes')), findsOneWidget);
@@ -5342,6 +5342,132 @@ void main() {
       expect((usageBox.dy - modelBox.dy).abs(), lessThan(4));
       expect(usageBox.dx, lessThan(modelBox.dx));
     });
+
+    testWidgets('Hibernated agent shows renamed label and Select all includes hibernated agents', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = _HomeTestClient()
+        ..connectedMachines.add('m1')
+        ..labels['m1/p2'] = 'Renamed sleeper'
+        ..setMachines(['m1'], ['m1=box'])
+        ..switchMachine('m1')
+        ..setSnapshotForTesting(SessionSnapshot(
+          workspaces: [WorkspaceModel(id: 'w1', number: 1, label: 'app', agentStatus: 'idle')],
+          tabs: [TabModel(id: 't1', workspaceId: 'w1', number: 1, label: 'main', agentStatus: 'idle')],
+          panes: [PaneModel(id: 'p1', workspaceId: 'w1', tabId: 't1', focused: true, terminalTitle: 'Live agent', agentStatus: 'idle')],
+          agents: [AgentModel(paneId: 'p1', name: 'claude', status: 'idle')],
+          hibernated: const [
+            HibernatedAgent(
+              paneId: 'p2',
+              agentKey: 'claude',
+              agentName: 'Claude',
+              command: 'claude --resume p2',
+              title: 'Old title',
+              placeName: 'app',
+              sleepAt: 0,
+            ),
+          ],
+        ));
+
+      await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: client)));
+      await tester.pumpAndSettle();
+
+      // Renamed label is visible on the hibernated row.
+      expect(find.text('Renamed sleeper'), findsOneWidget);
+
+      // Select live agent via long press, then tap More -> Select all.
+      await tester.longPress(find.byKey(const ValueKey('m1/p1')));
+      await tester.pumpAndSettle();
+      expect(find.text('1'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('More'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Select all'));
+      await tester.pumpAndSettle();
+      expect(find.text('2'), findsOneWidget);
+    });
+
+    testWidgets('MachineDialog handles disconnecting bridge without assertion', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = _HomeTestClient()
+        ..connectedMachines.add('bridge')
+        ..setMachines(['bridge'], ['bridge=Bridge'])
+        ..switchMachine('bridge')
+        ..setSnapshotForTesting(SessionSnapshot(workspaces: [], tabs: [], panes: [], agents: []));
+
+      await tester.pumpWidget(MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: ElevatedButton(
+              onPressed: () => showMachinePage(context, client),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      // Select the connected bridge in "Connect from".
+      await tester.tap(find.byType(DropdownButtonFormField<String?>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Bridge').last);
+      await tester.pumpAndSettle();
+
+      // Now disconnect the bridge while the dialog is open.
+      client.connectedMachines.remove('bridge');
+      client.disconnect('bridge');
+      await tester.pumpAndSettle();
+
+      // No exception / assertion, and dialog stays usable.
+      expect(tester.takeException(), isNull);
+      expect(find.text('Add machine'), findsOneWidget);
+    });
+
+    testWidgets('Workspace search matches folder and git branch with ProjectIcon and gitTail', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = _HomeTestClient()
+        ..connectedMachines.add('m1')
+        ..setMachines(['m1'], ['m1=box'])
+        ..switchMachine('m1')
+        ..setSnapshotForTesting(SessionSnapshot(
+          workspaces: [
+            WorkspaceModel(
+              id: 'w1',
+              number: 1,
+              label: 'Alpha',
+              folder: '/home/u/src/secret-repo',
+              agentStatus: 'idle',
+              git: (
+                repo: '/home/u/src/secret-repo/.git',
+                top: '/home/u/src/secret-repo',
+                name: 'secret-repo',
+                branch: 'feat/cool-search',
+                ahead: 1,
+                behind: 0,
+                linked: false,
+                changed: 0,
+              ),
+            ),
+          ],
+          tabs: [],
+          panes: [],
+          agents: [],
+        ));
+
+      await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: client)));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Search'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'cool-search');
+      await tester.pumpAndSettle();
+
+      expect(find.text('Alpha'), findsOneWidget);
+      expect(find.byType(ProjectIcon), findsOneWidget);
+      expect(find.textContaining('feat/cool-search'), findsOneWidget);
+    });
   });
 }
 
@@ -5427,4 +5553,15 @@ class _CannedChanges extends HerdrClientService {
   final List<({String path, String diff})> changes;
   @override
   Future<List<({String path, String diff})>> changesOf(WorkspaceModel ws, {required String on}) async => changes;
+}
+
+class _HomeTestClient extends HerdrClientService {
+  final Set<String> connectedMachines = {};
+  final Map<String, String> labels = {};
+
+  @override
+  bool isConnected(String m) => connectedMachines.contains(m);
+
+  @override
+  String agentLabel(String m, String paneId) => labels['$m/$paneId'] ?? super.agentLabel(m, paneId);
 }

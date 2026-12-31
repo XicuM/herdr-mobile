@@ -79,7 +79,7 @@ class HerdrMobileApp extends StatelessWidget {
         final key = (client.seed, client.systemBackground, client.pickedSeed, client.systemSeed);
         if (_themes?.$1 != key) _themes = (key, theme(Brightness.light), theme(Brightness.dark));
         return MaterialApp(
-          title: 'Herdr Mobile',
+          onGenerateTitle: (context) => context.l10n.appTitle,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           locale: client.locale,

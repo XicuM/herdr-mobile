@@ -97,6 +97,7 @@ class _ModelListState extends State<ModelList> {
 
   /// What was tapped: a model's id (the list may be read again meanwhile), and an effort.
   String? _pickedId, _pickedLevel;
+  bool _levelCleared = false;
 
   @override
   void initState() {
@@ -126,7 +127,7 @@ class _ModelListState extends State<ModelList> {
     final other = marked != null && marked.id != inUse?.id;
 
     // Another model's effort is its own, which Claude Code doesn't say, so none is marked until it's picked.
-    final level = marked == null
+    final level = marked == null || _levelCleared
         ? null
         : marked.efforts.any((e) => e.level == _pickedLevel)
             ? _pickedLevel
@@ -135,7 +136,8 @@ class _ModelListState extends State<ModelList> {
                 : marked.effortIsModel
                     ? marked.nearest(widget.effort)?.level
                     : null;
-    final newLevel = level != null && (other || level != widget.effort);
+    final clearingCurrent = !other && _levelCleared && (widget.effort?.isNotEmpty ?? false);
+    final newLevel = clearingCurrent || (level != null && (other || level != widget.effort));
 
     final extras = [for (final c in _models) if (c.extra && c.id != inUse?.id) c];
     Widget row(ModelChoice c) => _model(context, c, marked: c.id == marked?.id, inUse: c.id == inUse?.id);
@@ -182,7 +184,8 @@ class _ModelListState extends State<ModelList> {
     ];
     final foot = [
       if (marked != null && marked.efforts.isNotEmpty) _efforts(context, marked, level),
-      if (marked != null && (other || newLevel)) _apply(context, marked, other: other, level: newLevel ? level : null),
+      if (marked != null && (other || newLevel))
+        _apply(context, marked, other: other, level: newLevel ? (clearingCurrent ? '' : level) : null),
     ];
     return LayoutBuilder(builder: (context, box) {
       // Too low to keep the foot in sight and still show models: it scrolls with them.
@@ -233,7 +236,15 @@ class _ModelListState extends State<ModelList> {
               ],
               selected: {if (level != null) level},
               // Tapping the marked one takes the pick back.
-              onSelectionChanged: (s) => setState(() => _pickedLevel = s.firstOrNull),
+              onSelectionChanged: (s) => setState(() {
+                if (s.isEmpty) {
+                  _pickedLevel = null;
+                  _levelCleared = true;
+                } else {
+                  _pickedLevel = s.first;
+                  _levelCleared = false;
+                }
+              }),
             ),
           ),
         ),
@@ -250,7 +261,7 @@ class _ModelListState extends State<ModelList> {
         : level == 'max'
             ? (other ? context.l10n.composerModelAndMaxNote : context.l10n.composerMaxSessionOnly)
             : context.l10n.composerDefaultNewSessions;
-    final shown = level ?? (other ? null : widget.effort);
+    final shown = level == '' ? null : (level ?? (other ? null : widget.effort));
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 12, 4),
       child: Row(children: [
@@ -266,7 +277,7 @@ class _ModelListState extends State<ModelList> {
           child: ExcludeFocus(
             child: FilledButton(
               onPressed: () => choice.effortIsModel
-                  ? widget.onApply(choice.at(level), null)
+                  ? widget.onApply(choice.at(level == '' ? null : level), null)
                   : widget.onApply(other ? choice : null, level),
               child: Text(
                 context.l10n.composerUseModel([choice.label, if (shown != null) HarnessModels.effortLabel(shown)].join(' · ')),
@@ -290,7 +301,13 @@ class _ModelListState extends State<ModelList> {
       color: marked ? scheme.secondaryContainer : Colors.transparent,
       child: _Row(
         selected: marked,
-        onTap: () => setState(() => _pickedId = inUse ? null : choice.id),
+        onTap: () => setState(() {
+          final next = inUse ? null : choice.id;
+          if (next != _pickedId) {
+            _pickedId = next;
+            _levelCleared = false;
+          }
+        }),
         trailing: inUse ? Icon(Icons.check, size: 18, color: scheme.primary, semanticLabel: context.l10n.commonInUse) : null,
         child: Row(children: [
           Flexible(
