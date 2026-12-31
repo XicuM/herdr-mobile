@@ -571,7 +571,8 @@ if [ ! -f "$s" ]; then
   done
 fi
 [ -n "$s" ] || { echo "none session"; exit 0; }
-id=$(sed -n 's/.*"sessionId" *: *"\([A-Za-z0-9-]*\)".*/\1/p' "$s" | head -n 1)
+# The first one: after a /clear, formerNames lists the old conversations' too, on the same line.
+id=$(grep -o '"sessionId" *: *"[A-Za-z0-9-]*"' "$s" | head -n 1 | sed 's/.*"\([^"]*\)"$/\1/')
 [ -n "$id" ] || { echo "none session"; exit 0; }
 f=
 for x in "$d"/projects/*/"$id.jsonl"; do

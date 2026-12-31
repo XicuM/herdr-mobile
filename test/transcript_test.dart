@@ -320,10 +320,15 @@ void main() {
       return (code: r.exitCode, out: r.stdout as String, err: r.stderr as String, truncated: false);
     }
 
-    void session(String id) {
+    void session(String id, {String? former}) {
       File('${dir.path}/.claude/sessions/$p.json')
         ..createSync(recursive: true)
-        ..writeAsStringSync(jsonEncode({'pid': p, 'sessionId': id, 'cwd': '/x'}));
+        ..writeAsStringSync(jsonEncode({
+          'pid': p,
+          'sessionId': id,
+          'cwd': '/x',
+          if (former != null) 'formerNames': [{'name': 'Before', 'until': 1, 'sessionId': former}],
+        }));
       log = File('${dir.path}/.claude/projects/-x/$id.jsonl')..createSync(recursive: true);
     }
 
@@ -353,6 +358,12 @@ void main() {
       log.writeAsStringSync('${user('n1', null, 'fresh')}\n');
       await feed.poll();
       expect(say(feed.items), ['me: fresh']);
+      // Once the new conversation has a name, the file lists the old one's, with its session, after its own.
+      session('s-2', former: 's-1');
+      log.writeAsStringSync('${agent('n2', 'n1', 'hello')}\n', mode: FileMode.append);
+      await feed.poll();
+      expect(feed.session, 's-2');
+      expect(say(feed.items), ['me: fresh', 'it: hello']);
       feed.dispose();
     });
 
