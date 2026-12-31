@@ -21,8 +21,14 @@ class MachineList extends StatelessWidget {
       key: ValueKey(m),
       contentPadding: contentPadding ?? const EdgeInsets.only(left: 16, right: 12),
       onTap: () => showMachinePage(context, client, m),
-      leading: Icon(HerdrClientService.parentOf(m) == null ? Icons.desktop_windows_outlined : Icons.dns_outlined),
-      minLeadingWidth: 24,
+      // In the 40dp an agent's logo has, so names line up across the home screen's pages.
+      leading: SizedBox.square(
+        dimension: 40,
+        child: Icon(
+          HerdrClientService.parentOf(m) == null ? Icons.desktop_windows_outlined : Icons.dns_outlined,
+          size: 28,
+        ),
+      ),
       title: Text(client.nameOf(m), maxLines: 1, overflow: TextOverflow.ellipsis),
       // How it is: its dot (green connected, the error colour on error, hollow otherwise) and that in
       // words, an error in the error colour; the whole error and its target are on its page.

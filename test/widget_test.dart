@@ -4631,6 +4631,25 @@ void main() {
       expect(find.byType(TerminalScreen), findsOneWidget);
     });
 
+    testWidgets("Spaces' and Machines' names start where the agents' do", (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = HerdrClientService()
+        ..setMachines(['m1'], ['m1=solo'])
+        ..switchMachine('m1')
+        ..setSnapshotForTesting(phase1Spaces())
+        ..setConnectedForTesting('m1', true);
+      await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: client)));
+      for (final (tab, list, name) in [('Spaces', WorkspaceList, 'backend'), ('Machines', MachineList, 'solo')]) {
+        await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text(tab)));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        final text = find.descendant(of: find.byType(list), matching: find.text(name));
+        expect(tester.getTopLeft(text).dx, 72, reason: tab);
+        final tile = find.ancestor(of: text, matching: find.byType(ListTile));
+        expect(tester.getSize(tile), const Size(800, 72), reason: tab);
+      }
+    });
+
     testWidgets('Single connected machine hides header in Spaces tab; multiple machines show headers',
         (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});

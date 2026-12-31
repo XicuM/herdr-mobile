@@ -133,85 +133,83 @@ class WorkspaceList extends StatelessWidget {
       final tile = HoldMenu(
         key: ValueKey('$m/${ws.id}'),
         onMenu: menu,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: ListTile(
-            key: ValueKey('$m/${ws.id}-tile'),
-            autofocus: isCurrent,
-            selected: isCurrent,
-            // A worktree's branch icon where its repo's name starts; a repo's arrow under its machine's, 36dp
-            // from the edge.
-            contentPadding: tree
-                ? const EdgeInsets.only(left: 52, right: 24)
-                : trailing != null
-                    ? const EdgeInsets.only(left: 16, right: 4)
-                    : null,
-            // The project's icon, under the machine's icon (or a branch icon for a worktree).
-            leading: SizedBox(
-              width: 28,
+        child: ListTile(
+          key: ValueKey('$m/${ws.id}-tile'),
+          autofocus: isCurrent,
+          selected: isCurrent,
+          // A worktree's as a sub-agent's in the agents' list: dense, a step in. A repo's arrow under its machine's.
+          dense: tree,
+          contentPadding: tree
+              ? const EdgeInsets.only(left: 48, right: 24)
+              : trailing != null
+                  ? const EdgeInsets.only(left: 16, right: 4)
+                  : null,
+          minLeadingWidth: 24,
+          // The project's icon, in the 40dp an agent's logo has (or a branch icon for a worktree).
+          leading: SizedBox.square(
+            dimension: tree ? 24 : 40,
+            child: Center(
               child: tree
                   ? const Icon(Icons.call_split, size: 18)
-                  : Center(
-                      child: ProjectIcon(
-                        name: ws.git?.name ?? ws.displayName,
-                        icon: ws.icon,
-                        emoji: client.spaceEmoji(m, ws.id),
-                        size: 28,
-                      ),
+                  : ProjectIcon(
+                      name: ws.git?.name ?? ws.displayName,
+                      icon: ws.icon,
+                      emoji: client.spaceEmoji(m, ws.id),
+                      size: 28,
                     ),
             ),
-            titleTextStyle: theme.textTheme.titleMedium?.copyWith(color: isCurrent ? scheme.onSecondaryContainer : scheme.onSurfaceVariant),
-            title: LayoutBuilder(
-              builder: (context, line) => Row(children: [
-                ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: line.maxWidth - (git == null ? 0 : 8)),
-                  child: Text(ws.displayName, maxLines: 1, overflow: TextOverflow.ellipsis),
-                ),
-                if (git != null)
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.only(left: 8),
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: DefaultTextStyle.merge(style: theme.textTheme.bodyMedium, child: git),
-                      ),
+          ),
+          title: LayoutBuilder(
+            builder: (context, line) => Row(children: [
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: line.maxWidth - (git == null ? 0 : 8)),
+                child: Text(ws.displayName, maxLines: 1, overflow: TextOverflow.ellipsis),
+              ),
+              if (git != null)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 8),
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: DefaultTextStyle.merge(
+                          style: tree ? theme.textTheme.bodySmall : theme.textTheme.bodyMedium, child: git),
                     ),
                   ),
-              ]),
-            ),
-            subtitle: () {
-              final subtitleColor =
-                  isCurrent ? scheme.onSecondaryContainer.withValues(alpha: 0.8) : scheme.outline;
-              final subtitleStyle = theme.textTheme.bodySmall?.copyWith(color: subtitleColor);
-              if (ws.git?.linked == true && !tree) {
-                return Row(
-                  children: [
-                    Icon(Icons.call_split, size: 13, color: subtitleColor),
-                    const SizedBox(width: 4),
-                    Expanded(
-                      child: Text(
-                        shortPath(ws.folder),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: subtitleStyle,
-                      ),
-                    ),
-                  ],
-                );
-              }
-              return Text(
-                tree ? _shortWorktreePath(ws.folder) : shortPath(ws.folder),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: subtitleStyle,
-              );
-            }(),
-            trailing: trailing,
-            onTap: () => at(m, () {
-              client.selectWorkspace(ws.id);
-              open();
-            }),
+                ),
+            ]),
           ),
+          subtitle: () {
+            final subtitleColor = isCurrent ? scheme.onSecondaryContainer : scheme.onSurfaceVariant;
+            final subtitleStyle = (tree ? theme.textTheme.bodySmall : theme.textTheme.bodyMedium)
+                ?.copyWith(color: subtitleColor);
+            if (ws.git?.linked == true && !tree) {
+              return Row(
+                children: [
+                  Icon(Icons.call_split, size: 13, color: subtitleColor),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      shortPath(ws.folder),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: subtitleStyle,
+                    ),
+                  ),
+                ],
+              );
+            }
+            return Text(
+              tree ? _shortWorktreePath(ws.folder) : shortPath(ws.folder),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: subtitleStyle,
+            );
+          }(),
+          trailing: trailing,
+          onTap: () => at(m, () {
+            client.selectWorkspace(ws.id);
+            open();
+          }),
         ),
       );
       return drag == null ? tile : ReorderableDelayedDragStartListener(index: drag, child: tile);
@@ -252,40 +250,37 @@ class WorkspaceList extends StatelessWidget {
               children: [
                 for (final m in machines) ...[
                   if (machines.length > 1) ...[
-                  // The machine as a section title in Herdr's order: its icon (a computer the phone dials, a server
-                  // one reaches) over the spaces' and its name over theirs; on the right the arrow that hides its
-                  // spaces. A hairline between them.
+                  // The machine as a section title, as the agents' list's: its icon (a computer the phone dials, a
+                  // server one reaches) and its name; on the right the arrow that hides its spaces. A hairline
+                  // between them.
                   if (m != machines.first)
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
                       child: Divider(height: 1, thickness: 1, color: scheme.outlineVariant),
                     ),
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 8, 16, 0),
+                    padding: const EdgeInsets.fromLTRB(16, 8, 4, 0),
                     child: Row(
                       children: [
                         Expanded(
                             child: ConstrainedBox(
                               constraints: const BoxConstraints(minHeight: 40),
                               child: Padding(
-                                padding: const EdgeInsets.only(left: 16, right: 8),
+                                padding: const EdgeInsets.only(right: 8),
                                 child: Row(
                                   children: [
-                                    SizedBox(
-                                      width: 24,
-                                      child: Icon(
-                                          HerdrClientService.parentOf(m) == null
-                                              ? Icons.desktop_windows_outlined
-                                              : Icons.dns_outlined,
-                                          size: 18,
-                                          color: scheme.outline),
-                                    ),
-                                    const SizedBox(width: 12),
+                                    Icon(
+                                        HerdrClientService.parentOf(m) == null
+                                            ? Icons.desktop_windows_outlined
+                                            : Icons.dns_outlined,
+                                        size: 16,
+                                        color: scheme.onSurfaceVariant),
+                                    const SizedBox(width: 8),
                                     Expanded(
                                       child: Text(client.nameOf(m),
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
-                                          style: theme.textTheme.titleSmall?.copyWith(color: scheme.outline)),
+                                          style: theme.textTheme.titleSmall?.copyWith(color: scheme.onSurfaceVariant)),
                                     ),
                                   ],
                                 ),
@@ -301,13 +296,10 @@ class WorkspaceList extends StatelessWidget {
                     Builder(builder: (context) {
                       final spaces = client.snapshotOf(m)!.workspaces;
                       if (spaces.isEmpty) {
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          child: ListTile(
-                            leading: const Icon(Icons.add),
-                            title: const Text('New space there'),
-                            onTap: () => newSpace(context, client, on: m),
-                          ),
+                        return ListTile(
+                          leading: const SizedBox.square(dimension: 40, child: Icon(Icons.add)),
+                          title: Text(context.l10n.wsNewSpaceThere),
+                          onTap: () => newSpace(context, client, on: m),
                         );
                       }
                       // A block per top-level space, with the linked worktrees of its repo when it's the repo's first
@@ -397,22 +389,10 @@ Widget? gitTail(WorkspaceModel ws, bool tree, ColorScheme scheme, {bool selected
       maxLines: 1, overflow: TextOverflow.ellipsis, style: selected ? null : TextStyle(color: scheme.outline));
 }
 
-/// The Spaces page's items as M3's navigation drawer draws them, but 48dp, as dense as Herdr's sidebar: 12dp in from its
-/// sides (each row's own padding), a pill when selected, the icon 16dp into it and the label 12dp after, in
-/// label large.
+/// The Spaces page's rows, as the agents' list's: M3's own list items, edge to edge, the current one filled.
 ListTileThemeData spaceTiles(ThemeData theme) => ListTileThemeData(
-      minTileHeight: 48,
-      minVerticalPadding: 8,
-      shape: const StadiumBorder(),
-      contentPadding: const EdgeInsets.only(left: 16, right: 24),
-      horizontalTitleGap: 12,
-      minLeadingWidth: 24,
-      iconColor: theme.colorScheme.onSurfaceVariant,
-      textColor: theme.colorScheme.onSurfaceVariant,
       selectedColor: theme.colorScheme.onSecondaryContainer,
       selectedTileColor: theme.colorScheme.secondaryContainer,
-      titleTextStyle: theme.textTheme.labelLarge,
-      subtitleTextStyle: theme.textTheme.bodyMedium,
     );
 
 /// A workspace's menu, from a hold or a right-click in Spaces or search ([HoldMenu]), as Herdr's own:
