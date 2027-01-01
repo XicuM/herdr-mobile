@@ -743,7 +743,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                                 _HomeTab.spaces => context.l10n.homeSpaces,
                                 _HomeTab.machines => context.l10n.homeMachines,
                               },
-                        style: const TextStyle(fontWeight: FontWeight.w900),
+                        style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900),
                       ),
                     ),
                     actions: [
