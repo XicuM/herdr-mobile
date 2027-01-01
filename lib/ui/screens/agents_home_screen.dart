@@ -987,8 +987,9 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                     child: Center(
                       child: ProjectIcon(
                         name: ws.git?.name ?? ws.displayName,
-                        icon: ws.icon,
+                        icon: client.spaceIconOf(m, ws),
                         emoji: client.spaceEmoji(m, ws.id),
+                        cover: client.spaceImage(m, ws.id) != null,
                         size: 28,
                       ),
                     ),
@@ -1294,8 +1295,9 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
             ExcludeSemantics(
               child: ProjectIcon(
                 name: ws.git?.name ?? ws.displayName,
-                icon: ws.icon,
+                icon: client.spaceIconOf(m, ws),
                 emoji: client.spaceEmoji(m, ws.id),
+                cover: client.spaceImage(m, ws.id) != null,
                 size: 16,
               ),
             ),
@@ -1521,8 +1523,9 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                       ExcludeSemantics(
                         child: ProjectIcon(
                           name: space.git?.name ?? place,
-                          icon: space.icon,
+                          icon: client.spaceIconOf(machine, space),
                           emoji: client.spaceEmoji(machine, space.id),
+                          cover: client.spaceImage(machine, space.id) != null,
                           size: 14,
                         ),
                       ),

@@ -6,6 +6,7 @@ import '../../l10n/l10n.dart';
 import '../../models/agent_status.dart';
 import '../../models/session.dart';
 import '../../services/herdr_client.dart';
+import '../screens/space_info_screen.dart';
 import 'machines.dart';
 import 'new_sheet.dart';
 
@@ -46,9 +47,10 @@ class ProjectIcon extends StatelessWidget {
   final String name;
   final Uint8List? icon;
   final String? emoji;
+  final bool cover;
   final double size;
 
-  const ProjectIcon({super.key, required this.name, this.icon, this.emoji, this.size = 28});
+  const ProjectIcon({super.key, required this.name, this.icon, this.emoji, this.cover = false, this.size = 28});
 
   @override
   Widget build(BuildContext context) {
@@ -82,7 +84,10 @@ class ProjectIcon extends StatelessWidget {
       ),
       child: hasEmoji || icon == null
           ? monogram
-          : Image.memory(icon!, fit: BoxFit.contain, gaplessPlayback: true, errorBuilder: (_, __, ___) => monogram),
+          : Image.memory(icon!,
+              fit: cover ? BoxFit.cover : BoxFit.contain,
+              gaplessPlayback: true,
+              errorBuilder: (_, __, ___) => monogram),
     );
   }
 }
@@ -154,8 +159,9 @@ class WorkspaceList extends StatelessWidget {
                   ? const Icon(Icons.call_split, size: 18)
                   : ProjectIcon(
                       name: ws.git?.name ?? ws.displayName,
-                      icon: ws.icon,
+                      icon: client.spaceIconOf(m, ws),
                       emoji: client.spaceEmoji(m, ws.id),
+                      cover: client.spaceImage(m, ws.id) != null,
                       size: 28,
                     ),
             ),
@@ -427,6 +433,7 @@ Future<void> showWorkspaceContextMenu(
     context: context,
     position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
     items: [
+      item('info', Icons.info_outline, l10n.spaceInfo),
       item('rename', Icons.edit_outlined, l10n.commonRename),
       if (ws.git != null) ...[
         item('new', Icons.add, l10n.wsNewWorktree),
@@ -439,6 +446,10 @@ Future<void> showWorkspaceContextMenu(
   );
   if (picked == null || picked.isEmpty || !context.mounted) return;
   switch (picked) {
+    case 'info':
+      await Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => SpaceInfoScreen(client: client, machine: m, workspaceId: ws.id),
+      ));
     case 'rename':
       // Empty goes back to naming it after its folder.
       final res = await promptWithEmoji(

@@ -257,7 +257,6 @@
   "terminalReadAloud": "Vorlesen",
   "terminalStopReadingReplies": "Vorlesen von Antworten stoppen",
   "terminalChanges": "Änderungen",
-  "terminalSwitchSpace": "Bereich wechseln",
   "terminalNewTab": "Neuer Tab",
   "terminalWaitModelSwitch": "Warte, bis das Modell gewechselt wurde",
   "terminalAnswerFirst": "Beantworte zuerst die Frage des Agenten",
@@ -367,7 +366,6 @@
   "terminalBinaryFile": "Binärdatei",
   "terminalNoLineChanges": "Keine Änderungen an den Zeilen",
   "terminalQuote": "{ref} zitieren",
-  "terminalWorkspaceAndTabs": "Bereich und Tabs",
   "terminalPaneName": "Name des Bereichs",
   "terminalTabNumber": "Tab {n}",
   "terminalStartingHint": "Dauert es lange, fragt der Agent vielleicht zuerst etwas, etwa ob dem Ordner vertraut werden soll.",
@@ -426,5 +424,10 @@
   "usageMonth": "Monat {amount}",
   "settingsDecreaseFontSize": "Schriftgröße verkleinern",
   "settingsIncreaseFontSize": "Schriftgröße vergrößern",
-  "settingsAccentColor": "Akzentfarbe"
+  "settingsAccentColor": "Akzentfarbe",
+  "spaceInfo": "Bereichsinfo",
+  "spaceChangeIcon": "Symbol ändern",
+  "spaceChooseImage": "Bild wählen",
+  "spaceChooseEmoji": "Emoji wählen",
+  "spaceResetIcon": "Symbol zurücksetzen"
 }

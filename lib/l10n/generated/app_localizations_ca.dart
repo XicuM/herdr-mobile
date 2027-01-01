@@ -818,9 +818,6 @@ class AppLocalizationsCa extends AppLocalizations {
   String get terminalChanges => 'Canvis';
 
   @override
-  String get terminalSwitchSpace => 'Canvia d\'espai';
-
-  @override
   String get terminalNewTab => 'Nova pestanya';
 
   @override
@@ -1255,9 +1252,6 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
-  String get terminalWorkspaceAndTabs => 'Espai i pestanyes';
-
-  @override
   String get terminalPaneName => 'Nom del tauler';
 
   @override
@@ -1476,4 +1470,19 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get settingsAccentColor => 'Color d\'accent';
+
+  @override
+  String get spaceInfo => 'Info de l\'espai';
+
+  @override
+  String get spaceChangeIcon => 'Canvia la icona';
+
+  @override
+  String get spaceChooseImage => 'Tria una imatge';
+
+  @override
+  String get spaceChooseEmoji => 'Tria un emoji';
+
+  @override
+  String get spaceResetIcon => 'Restableix la icona';
 }

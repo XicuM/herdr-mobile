@@ -412,8 +412,9 @@ class _NewSheetState extends State<_NewSheet> {
     ListTile space((String, WorkspaceModel) s, {Widget? trailing, VoidCallback? onTap}) => ListTile(
           leading: ProjectIcon(
             name: s.$2.git?.name ?? s.$2.displayName,
-            icon: s.$2.icon,
+            icon: client.spaceIconOf(s.$1, s.$2),
             emoji: client.spaceEmoji(s.$1, s.$2.id),
+            cover: client.spaceImage(s.$1, s.$2.id) != null,
             size: 24,
           ),
           title: Text(s.$2.displayName, maxLines: 1, overflow: TextOverflow.ellipsis),

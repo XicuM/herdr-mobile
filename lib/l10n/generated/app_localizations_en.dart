@@ -812,9 +812,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get terminalChanges => 'Changes';
 
   @override
-  String get terminalSwitchSpace => 'Switch space';
-
-  @override
   String get terminalNewTab => 'New tab';
 
   @override
@@ -1247,9 +1244,6 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get terminalWorkspaceAndTabs => 'Space & tabs';
-
-  @override
   String get terminalPaneName => 'Pane name';
 
   @override
@@ -1466,4 +1460,19 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsAccentColor => 'Accent colour';
+
+  @override
+  String get spaceInfo => 'Space info';
+
+  @override
+  String get spaceChangeIcon => 'Change icon';
+
+  @override
+  String get spaceChooseImage => 'Choose image';
+
+  @override
+  String get spaceChooseEmoji => 'Choose emoji';
+
+  @override
+  String get spaceResetIcon => 'Reset icon';
 }

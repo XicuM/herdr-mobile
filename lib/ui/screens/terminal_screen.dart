@@ -23,6 +23,7 @@ import '../../services/herdr_client.dart';
 import '../../services/pty_channel.dart';
 import '../../services/question_answer.dart';
 import 'agents_home_screen.dart';
+import 'space_info_screen.dart';
 import '../widgets/agent_avatar.dart';
 import '../widgets/attachment_preview.dart';
 import '../widgets/chat_view.dart';
@@ -670,234 +671,20 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
     }
   }
 
-  /// Opens the current workspace's tabs & panes bottom sheet, with quick actions to switch space,
-  /// view Changes, reorder or close tabs, and create a new tab.
-  Future<void> _showTabsSheet(WorkspaceModel? ws) async {
+  Future<void> _openSpaceInfo(WorkspaceModel ws) async {
     _messageFocus.unfocus();
     FocusScope.of(context).unfocus();
-    final client = widget.client;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      builder: (sheetContext) {
-        final theme = Theme.of(sheetContext);
-        final scheme = theme.colorScheme;
-        return ListenableBuilder(
-          listenable: client,
-          builder: (sheetContext, _) {
-            final snap = client.snapshot;
-            final currentWs = ws == null
-                ? snap?.workspaces.where((w) => w.id == client.selectedPane?.workspaceId).firstOrNull
-                : snap?.workspaces.where((w) => w.id == ws.id).firstOrNull ?? ws;
-            final tabs = _tabs()?.$1 ?? const <TabModel>[];
-            final wsId = currentWs?.id ?? tabs.firstOrNull?.workspaceId;
-            return ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.75),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 0, 8, 8),
-                    child: Row(
-                      children: [
-                        if (currentWs != null) ...[
-                          ProjectIcon(
-                            name: currentWs.git?.name ?? currentWs.displayName,
-                            icon: currentWs.icon,
-                            emoji: client.spaceEmoji(client.machine, currentWs.id),
-                            size: 24,
-                          ),
-                          const SizedBox(width: 10),
-                        ],
-                        Expanded(
-                          child: Text(
-                            currentWs?.displayName ?? context.l10n.homeTabs,
-                            style: theme.textTheme.titleLarge,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        if (currentWs?.git != null)
-                          IconButton(
-                            tooltip: context.l10n.terminalChanges,
-                            icon: const Icon(Icons.difference_outlined),
-                            onPressed: () {
-                              Navigator.pop(sheetContext);
-                              _showChanges(currentWs!);
-                            },
-                          ),
-                        TextButton.icon(
-                          icon: const Icon(Icons.swap_horiz, size: 18),
-                          label: Text(context.l10n.terminalSwitchSpace),
-                          onPressed: () {
-                            Navigator.pop(sheetContext);
-                            _openSpaces();
-                          },
-                        ),
-                      ],
-                    ),
-                  ),
-                  const Divider(height: 1),
-                  if (tabs.isNotEmpty && snap != null)
-                    Flexible(
-                      child: ReorderableListView(
-                        shrinkWrap: true,
-                        buildDefaultDragHandles: false,
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        onReorder: (from, to) {
-                          if (to > from) to--;
-                          if (to != from) client.moveTab(tabs[from].id, tabs[to].id);
-                        },
-                        children: [
-                          for (final (j, t) in tabs.indexed)
-                            Builder(
-                              key: ValueKey(t.id),
-                              builder: (_) {
-                                final panes = snap.panes.where((p) => p.tabId == t.id).toList();
-                                final split = panes.length > 1;
-                                Widget tileFor(PaneModel? p) {
-                                  final agent = p == null ? null : snap.agentOf(p.id);
-                                  final summary = p != null && p.name.isNotEmpty
-                                      ? p.name
-                                      : !split && t.label.isNotEmpty
-                                          ? t.label
-                                          : p != null && p.terminalTitle.isNotEmpty
-                                              ? p.terminalTitle
-                                              : agent?.name ?? t.displayName;
-                                  final isCurrent = p == null
-                                      ? t.id == client.selectedPane?.tabId
-                                      : p.id == client.selectedPaneId;
-                                  final status = AgentStatus.fromString(p?.agentStatus ?? t.agentStatus);
-                                  final needsDot = status == AgentStatus.blocked || status == AgentStatus.done;
-                                  final hibernated = p != null && client.hibernatedOf(p.id, client.machine) != null;
-                                  final muted = p != null && client.isMuted(p.id, client.machine);
-                                  return ListTile(
-                                    selected: isCurrent,
-                                    leading: SizedBox(
-                                      width: 24,
-                                      height: 24,
-                                      child: Stack(
-                                        clipBehavior: Clip.none,
-                                        alignment: Alignment.center,
-                                        children: [
-                                          agent != null
-                                              ? AgentIcon(
-                                                  name: agent.name,
-                                                  emoji: client.agentEmoji(client.machine, agent.paneId),
-                                                  size: 20,
-                                                )
-                                              : const Icon(Icons.terminal, size: 20),
-                                          if (client.connected &&
-                                              (status == AgentStatus.working || status == AgentStatus.monitoring))
-                                            SizedBox.square(
-                                              key: status == AgentStatus.monitoring
-                                                  ? const ValueKey('monitoring-ring')
-                                                  : null,
-                                              dimension: 24,
-                                              child: CircularProgressIndicator(
-                                                strokeWidth: 2,
-                                                color: status.on(sheetContext),
-                                              ),
-                                            ),
-                                          if (needsDot)
-                                            Positioned(
-                                              right: -2,
-                                              bottom: -2,
-                                              child: Container(
-                                                width: 8,
-                                                height: 8,
-                                                decoration: BoxDecoration(
-                                                  shape: BoxShape.circle,
-                                                  color: status.on(sheetContext),
-                                                  border: Border.all(color: scheme.surface, width: 1.5),
-                                                ),
-                                              ),
-                                            ),
-                                        ],
-                                      ),
-                                    ),
-                                    title: Row(
-                                      children: [
-                                        Flexible(
-                                          child: Text(summary, maxLines: 1, overflow: TextOverflow.ellipsis),
-                                        ),
-                                        if (hibernated || muted) ...[
-                                          const SizedBox(width: 6),
-                                          Icon(
-                                            hibernated
-                                                ? Icons.bedtime_outlined
-                                                : Icons.notifications_off_outlined,
-                                            size: 16,
-                                            color: scheme.onSurfaceVariant,
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                    trailing: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        IconButton(
-                                          tooltip: context.l10n.commonClose,
-                                          visualDensity: VisualDensity.compact,
-                                          icon: const Icon(Icons.close, size: 18),
-                                          onPressed: () {
-                                            Navigator.pop(sheetContext);
-                                            _closeChip(t, p, split);
-                                          },
-                                        ),
-                                        if (tabs.where((t) => HerdrClientService.isAppTab(t.id)).length > 1 &&
-                                            HerdrClientService.isAppTab(t.id) &&
-                                            (p == null || p == panes.first))
-                                          ReorderableDragStartListener(
-                                            index: j,
-                                            child: Padding(
-                                              padding: const EdgeInsets.all(4),
-                                              child: Icon(Icons.drag_handle, size: 20, color: scheme.outline),
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-                                    onTap: () {
-                                      if (p != null) {
-                                        client.selectPane(p.id);
-                                      } else {
-                                        client.selectTab(t.id);
-                                      }
-                                      Navigator.pop(sheetContext);
-                                    },
-                                  );
-                                }
-
-                                return Material(
-                                  color: Colors.transparent,
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [for (final p in panes.isEmpty ? [null] : panes) tileFor(p)],
-                                  ),
-                                );
-                              },
-                            ),
-                        ],
-                      ),
-                    ),
-                  const Divider(height: 1),
-                  ListTile(
-                    leading: const Icon(Icons.add),
-                    title: Text(context.l10n.terminalNewTab),
-                    onTap: () async {
-                      Navigator.pop(sheetContext);
-                      if (wsId != null) await startNew(context, client, at: (client.machine, wsId));
-                    },
-                  ),
-                ],
-              ),
-            );
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => SpaceInfoScreen(
+          client: widget.client,
+          machine: widget.client.machine,
+          workspaceId: ws.id,
+          onClosed: () {
+            if (!widget.embedded && mounted && Navigator.canPop(context)) Navigator.pop(context);
           },
-        );
-      },
+        ),
+      ),
     );
   }
 
@@ -3517,27 +3304,28 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
         notificationPredicate: (_) => false,
         // A step above the terminal's surface, so the current tab stands out joined to the terminal.
         backgroundColor: scheme.surfaceContainerHigh,
-        // The workspace's name and git: tapping it opens the Workspace & tabs sheet.
+        // The workspace's name and git: tapping it opens Space info.
         title: Align(
           alignment: AlignmentDirectional.centerStart,
           heightFactor: 1,
           child: Tooltip(
-          message: context.l10n.terminalWorkspaceAndTabs,
-          child: InkWell(
-            onTap: () => _showTabsSheet(workspace),
-            borderRadius: BorderRadius.circular(8),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (workspace != null) ...[
-                    ProjectIcon(
-                      name: workspace.git?.name ?? title,
-                      icon: workspace.icon,
-                      emoji: client.spaceEmoji(client.machine, workspace.id),
-                      size: 28,
-                    ),
+            message: context.l10n.spaceInfo,
+            child: InkWell(
+              onTap: workspace == null ? null : () => _openSpaceInfo(workspace),
+              borderRadius: BorderRadius.circular(8),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (workspace != null) ...[
+                      ProjectIcon(
+                        name: workspace.git?.name ?? title,
+                        icon: client.spaceIconOf(client.machine, workspace),
+                        emoji: client.spaceEmoji(client.machine, workspace.id),
+                        cover: client.spaceImage(client.machine, workspace.id) != null,
+                        size: 28,
+                      ),
                     const SizedBox(width: 10),
                   ],
                   Flexible(

@@ -2431,6 +2431,13 @@ exec opencode api "$1" "$2"
     final savedHours = p.getInt('hibernate_hours') ?? 0;
     _hibernateHours = hibernateHourSteps.contains(savedHours) ? savedHours : 0;
     _spaceIcons = _decodeStringMap(p.getString('space_icons'));
+    _spaceImages = {};
+    for (final e in _decodeStringMap(p.getString('space_icon_images')).entries) {
+      try {
+        final bytes = base64.decode(e.value);
+        if (bytes.isNotEmpty) _spaceImages[e.key] = bytes;
+      } catch (_) {}
+    }
     _agentIcons = _decodeStringMap(p.getString('agent_icons'));
     final active = p.getString('hc_active');
     _machine = active != null && _machines.contains(active) ? active : _machines.firstOrNull ?? '';
@@ -4550,19 +4557,71 @@ fi
   /// Optional custom emoji icons for spaces (`m#wsId`, pref `space_icons`).
   Map<String, String> _spaceIcons = {};
 
+  /// Optional custom image icons for spaces (`m#wsId`, pref `space_icon_images`, base64-encoded).
+  Map<String, Uint8List> _spaceImages = {};
+
   String? spaceEmoji(String m, String wsId) => _spaceIcons['$m#$wsId'];
+
+  Uint8List? spaceImage(String m, String wsId) => _spaceImages['$m#$wsId'];
+
+  Uint8List? spaceIconOf(String m, WorkspaceModel ws) => _spaceImages['$m#${ws.id}'] ?? ws.icon;
+
+  bool hasCustomSpaceIcon(String m, String wsId) =>
+      _spaceIcons.containsKey('$m#$wsId') || _spaceImages.containsKey('$m#$wsId');
+
+  void _saveSpaceImages() {
+    final encoded = jsonEncode({for (final e in _spaceImages.entries) e.key: base64.encode(e.value)});
+    SharedPreferences.getInstance().then((p) => p.setString('space_icon_images', encoded));
+  }
 
   void setSpaceEmoji(String m, String wsId, String emoji) {
     final key = '$m#$wsId';
     final trimmed = emoji.trim();
+    var changedIcons = false;
+    var changedImages = false;
     if (trimmed.isEmpty) {
-      if (_spaceIcons.remove(key) == null) return;
+      changedIcons = _spaceIcons.remove(key) != null;
     } else {
       final first = trimmed.characters.first;
-      if (_spaceIcons[key] == first) return;
-      _spaceIcons[key] = first;
+      if (_spaceIcons[key] != first) {
+        _spaceIcons[key] = first;
+        changedIcons = true;
+      }
+      changedImages = _spaceImages.remove(key) != null;
     }
-    SharedPreferences.getInstance().then((p) => p.setString('space_icons', jsonEncode(_spaceIcons)));
+    if (!changedIcons && !changedImages) return;
+    if (changedIcons) {
+      SharedPreferences.getInstance().then((p) => p.setString('space_icons', jsonEncode(_spaceIcons)));
+    }
+    if (changedImages) _saveSpaceImages();
+    notifyListeners();
+  }
+
+  void setSpaceImage(String m, String wsId, Uint8List? bytes) {
+    final key = '$m#$wsId';
+    if (bytes == null || bytes.isEmpty) {
+      if (_spaceImages.remove(key) == null) return;
+      _saveSpaceImages();
+      notifyListeners();
+      return;
+    }
+    _spaceImages[key] = bytes;
+    if (_spaceIcons.remove(key) != null) {
+      SharedPreferences.getInstance().then((p) => p.setString('space_icons', jsonEncode(_spaceIcons)));
+    }
+    _saveSpaceImages();
+    notifyListeners();
+  }
+
+  void resetSpaceIcon(String m, String wsId) {
+    final key = '$m#$wsId';
+    final removedEmoji = _spaceIcons.remove(key) != null;
+    final removedImage = _spaceImages.remove(key) != null;
+    if (!removedEmoji && !removedImage) return;
+    if (removedEmoji) {
+      SharedPreferences.getInstance().then((p) => p.setString('space_icons', jsonEncode(_spaceIcons)));
+    }
+    if (removedImage) _saveSpaceImages();
     notifyListeners();
   }
 
@@ -4699,6 +4758,13 @@ fi
       }
     }
     return (files: files, unreadable: unreadable);
+  }
+
+  /// Android's file picker for a single image; returns its bytes, or null if cancelled.
+  Future<Uint8List?> pickImage() async {
+    final raw = await _android.invokeMethod<List<Object?>>('pickFiles', {'mime': 'image/*', 'multiple': false});
+    if (raw == null || raw.isEmpty) return null;
+    return _attached(raw.first)?.bytes;
   }
 
   /// Puts [file] beside the selected terminal, on its machine, for its agent to read. Returns the

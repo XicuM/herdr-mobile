@@ -18,6 +18,7 @@ import 'package:herdr_mobile/changelog.dart';
 import 'package:herdr_mobile/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:herdr_mobile/ui/screens/settings_screen.dart';
+import 'package:herdr_mobile/ui/screens/space_info_screen.dart';
 import 'package:herdr_mobile/ui/screens/terminal_screen.dart';
 import 'package:herdr_mobile/ui/widgets/agent_avatar.dart';
 import 'package:herdr_mobile/ui/widgets/chat_view.dart';
@@ -1037,7 +1038,7 @@ void main() {
       await tester.pump();
     });
 
-    testWidgets("The terminal's header leads back to Spaces, for another workspace",
+    testWidgets("Alt+B in the terminal leads back to Spaces, for another workspace",
         (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
       final client = HerdrClientService()
@@ -1054,11 +1055,10 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('100.1.2.3:7788/w1:p1')));
       await settle();
-      // The workspace's name opens the tabs sheet; Switch space goes back to Spaces.
-      await tester.tap(find.text('backend'));
-      await settle();
-      await tester.tap(find.text('Switch space'));
-      await settle();
+      // Alt+B goes back to Spaces.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyB);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
       await settle();
       expect(find.byType(TerminalScreen), findsNothing);
 
@@ -3593,16 +3593,6 @@ void main() {
       await tester.pump();
       expect(spacesOpened, isTrue);
 
-      // Tapping the workspace's name opens the tabs sheet; Switch space opens Spaces.
-      spacesOpened = false;
-      await tester.tap(find.text('ws2'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.tap(find.text('Switch space'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(spacesOpened, isTrue);
-
       // Alt + M -> machines callback
       await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyM);
@@ -4701,7 +4691,7 @@ void main() {
   });
 
   group('Phase 2 TerminalScreen De-clutter', () {
-    testWidgets('Single-tab workspace shows tab strip and header opens tabs sheet with New tab and Switch space',
+    testWidgets('Single-tab workspace shows tab strip and tapping header opens SpaceInfoScreen',
         (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
       final client = HerdrClientService()
@@ -4720,19 +4710,86 @@ void main() {
           'agents': [],
         }))
         ..selectPane('w1:p1');
-      await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
+      var spacesOpened = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TerminalScreen(client: client, onOpenSpaces: () => spacesOpened = true),
+        ),
+      );
       await tester.pump();
 
       expect(find.byTooltip('New tab'), findsOneWidget);
-      await tester.tap(find.byTooltip('Space & tabs'));
+      await tester.tap(find.text('solo-space'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
 
-      expect(find.text('Switch space'), findsOneWidget);
-      expect(find.text('New tab'), findsOneWidget);
+      expect(spacesOpened, isFalse);
+      expect(find.byType(SpaceInfoScreen), findsOneWidget);
+      expect(find.text('Rename space'), findsOneWidget);
+      expect(find.text('Change icon'), findsOneWidget);
+      expect(find.text('Close space'), findsOneWidget);
     });
 
-    testWidgets('Multi-tab workspace in Chat mode keeps its tab strip, and switches pane from it or the sheet',
+    testWidgets('SpaceInfoScreen changes emoji, custom image, and resets to default icon', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      // Valid 1x1 transparent PNG.
+      final png = base64.decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+      );
+      final client = HerdrClientService()
+        ..setMachines(['m1'], [])
+        ..switchMachine('m1')
+        ..setSnapshotForTesting(SessionSnapshot.fromJson({
+          'workspaces': [
+            {'workspace_id': 'w1', 'number': 1, 'label': 'my-app', 'active_tab_id': 't1'},
+          ],
+          'tabs': [],
+          'panes': [],
+          'agents': [],
+        }));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SpaceInfoScreen(
+            client: client,
+            machine: 'm1',
+            workspaceId: 'w1',
+            pickImage: () async => png,
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('Reset icon'), findsNothing);
+
+      // Set emoji icon.
+      await tester.tap(find.text('Change icon'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Choose emoji'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '🚀');
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      expect(client.spaceEmoji('m1', 'w1'), '🚀');
+      expect(find.text('Reset icon'), findsOneWidget);
+
+      // Set custom image icon (replaces emoji).
+      await tester.tap(find.text('Change icon'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Choose image'));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pumpAndSettle();
+      expect(client.spaceImage('m1', 'w1'), isNotNull);
+      expect(client.spaceEmoji('m1', 'w1'), isNull);
+      expect(find.text('Reset icon'), findsOneWidget);
+
+      // Reset to default icon.
+      await tester.tap(find.text('Reset icon'));
+      await tester.pumpAndSettle();
+      expect(client.spaceImage('m1', 'w1'), isNull);
+      expect(client.spaceEmoji('m1', 'w1'), isNull);
+      expect(find.text('Reset icon'), findsNothing);
+    });
+
+    testWidgets('Multi-tab workspace in Chat mode keeps its tab strip and switches pane from it',
         (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
       final client = HerdrClientService()
@@ -4766,14 +4823,6 @@ void main() {
       await tester.tap(find.text('agent-tab'));
       await tester.pump();
       expect(client.selectedPaneId, 'w1:p1');
-      await tester.tap(find.byTooltip('Space & tabs'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
-
-      await tester.tap(find.descendant(of: find.byType(BottomSheet), matching: find.text('shell-tab')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
-      expect(client.selectedPaneId, 'w1:p2');
     });
 
     testWidgets('Swiping the chat area steps through the chats with animation, past terminals, only in a chat',
@@ -4799,7 +4848,7 @@ void main() {
       await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
       await tester.pump();
       final chat = find.byType(ChatView);
-      final title = find.byTooltip('Space & tabs'), clip = find.byTooltip('Attach file');
+      final title = find.text('app'), clip = find.byTooltip('Attach file');
       final swipeTransform = find.ancestor(
         of: chat,
         matching: find.byWidgetPredicate((w) => w is Transform && w.transform.getTranslation().x != 0),
@@ -4842,7 +4891,7 @@ void main() {
       expect(client.selectedPaneId, 'p1');
     });
 
-    testWidgets('Changes chip hides from AppBar when clean and is still in Workspace & tabs sheet', (tester) async {
+    testWidgets('Changes chip hides from AppBar when clean', (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
       final client = _CannedChanges([])
         ..setMachines(['m1'], [])
@@ -4874,10 +4923,6 @@ void main() {
       await tester.pump();
 
       expect(find.descendant(of: find.byType(AppBar), matching: find.byTooltip('Changes')), findsNothing);
-      await tester.tap(find.byTooltip('Space & tabs'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
-      expect(find.descendant(of: find.byType(BottomSheet), matching: find.byTooltip('Changes')), findsOneWidget);
     });
 
     testWidgets('The top bar button leads back to the chat, with no banner over the terminal', (tester) async {

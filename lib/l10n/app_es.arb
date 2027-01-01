@@ -257,7 +257,6 @@
   "terminalReadAloud": "Leer en voz alta",
   "terminalStopReadingReplies": "Dejar de leer respuestas en voz alta",
   "terminalChanges": "Cambios",
-  "terminalSwitchSpace": "Cambiar espacio",
   "terminalNewTab": "Nueva pestaña",
   "terminalWaitModelSwitch": "Espera a que se haya cambiado el modelo",
   "terminalAnswerFirst": "Responde primero a lo que pregunta el agente",
@@ -367,7 +366,6 @@
   "terminalBinaryFile": "Archivo binario",
   "terminalNoLineChanges": "Sin cambios en sus líneas",
   "terminalQuote": "Citar {ref}",
-  "terminalWorkspaceAndTabs": "Espacio y pestañas",
   "terminalPaneName": "Nombre del panel",
   "terminalTabNumber": "Pestaña {n}",
   "terminalStartingHint": "Si tarda mucho, puede que el agente esté preguntando algo antes, como si confiar en la carpeta.",
@@ -426,5 +424,10 @@
   "usageMonth": "mes {amount}",
   "settingsDecreaseFontSize": "Reducir tamaño de fuente",
   "settingsIncreaseFontSize": "Aumentar tamaño de fuente",
-  "settingsAccentColor": "Color de acento"
+  "settingsAccentColor": "Color de acento",
+  "spaceInfo": "Info del espacio",
+  "spaceChangeIcon": "Cambiar icono",
+  "spaceChooseImage": "Elegir imagen",
+  "spaceChooseEmoji": "Elegir emoji",
+  "spaceResetIcon": "Restablecer icono"
 }

@@ -1584,12 +1584,6 @@ abstract class AppLocalizations {
   /// **'Changes'**
   String get terminalChanges;
 
-  /// No description provided for @terminalSwitchSpace.
-  ///
-  /// In en, this message translates to:
-  /// **'Switch space'**
-  String get terminalSwitchSpace;
-
   /// No description provided for @terminalNewTab.
   ///
   /// In en, this message translates to:
@@ -2226,12 +2220,6 @@ abstract class AppLocalizations {
   /// **'Quote {ref}'**
   String terminalQuote(String ref);
 
-  /// No description provided for @terminalWorkspaceAndTabs.
-  ///
-  /// In en, this message translates to:
-  /// **'Space & tabs'**
-  String get terminalWorkspaceAndTabs;
-
   /// No description provided for @terminalPaneName.
   ///
   /// In en, this message translates to:
@@ -2579,6 +2567,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Accent colour'**
   String get settingsAccentColor;
+
+  /// No description provided for @spaceInfo.
+  ///
+  /// In en, this message translates to:
+  /// **'Space info'**
+  String get spaceInfo;
+
+  /// No description provided for @spaceChangeIcon.
+  ///
+  /// In en, this message translates to:
+  /// **'Change icon'**
+  String get spaceChangeIcon;
+
+  /// No description provided for @spaceChooseImage.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose image'**
+  String get spaceChooseImage;
+
+  /// No description provided for @spaceChooseEmoji.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose emoji'**
+  String get spaceChooseEmoji;
+
+  /// No description provided for @spaceResetIcon.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset icon'**
+  String get spaceResetIcon;
 }
 
 class _AppLocalizationsDelegate

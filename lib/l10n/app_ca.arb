@@ -257,7 +257,6 @@
   "terminalReadAloud": "Llegeix en veu alta",
   "terminalStopReadingReplies": "Deixa de llegir les respostes en veu alta",
   "terminalChanges": "Canvis",
-  "terminalSwitchSpace": "Canvia d'espai",
   "terminalNewTab": "Nova pestanya",
   "terminalWaitModelSwitch": "Espera que s'hagi canviat el model",
   "terminalAnswerFirst": "Respon primer a què pregunta l'agent",
@@ -367,7 +366,6 @@
   "terminalBinaryFile": "Fitxer binari",
   "terminalNoLineChanges": "Cap canvi a les línies",
   "terminalQuote": "Cita {ref}",
-  "terminalWorkspaceAndTabs": "Espai i pestanyes",
   "terminalPaneName": "Nom del tauler",
   "terminalTabNumber": "Pestanya {n}",
   "terminalStartingHint": "Si triga molt, potser l'agent pregunta alguna cosa abans, com ara si confiar en la carpeta.",
@@ -426,5 +424,10 @@
   "usageMonth": "mes {amount}",
   "settingsDecreaseFontSize": "Redueix la mida de la lletra",
   "settingsIncreaseFontSize": "Augmenta la mida de la lletra",
-  "settingsAccentColor": "Color d'accent"
+  "settingsAccentColor": "Color d'accent",
+  "spaceInfo": "Info de l'espai",
+  "spaceChangeIcon": "Canvia la icona",
+  "spaceChooseImage": "Tria una imatge",
+  "spaceChooseEmoji": "Tria un emoji",
+  "spaceResetIcon": "Restableix la icona"
 }

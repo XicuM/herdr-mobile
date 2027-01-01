@@ -271,7 +271,6 @@
   "terminalReadAloud": "Read aloud",
   "terminalStopReadingReplies": "Stop reading replies aloud",
   "terminalChanges": "Changes",
-  "terminalSwitchSpace": "Switch space",
   "terminalNewTab": "New tab",
   "terminalWaitModelSwitch": "Wait until the model has been switched",
   "terminalAnswerFirst": "Answer what the agent is asking first",
@@ -412,7 +411,6 @@
   "terminalNoLineChanges": "No changes to its lines",
   "terminalQuote": "Quote {ref}",
   "@terminalQuote": {"placeholders": {"ref": {"type": "String"}}},
-  "terminalWorkspaceAndTabs": "Space & tabs",
   "terminalPaneName": "Pane name",
   "terminalTabNumber": "Tab {n}",
   "@terminalTabNumber": {"placeholders": {"n": {"type": "String"}}},
@@ -487,5 +485,10 @@
   "@usageMonth": { "placeholders": { "amount": { "type": "String" } } },
   "settingsDecreaseFontSize": "Decrease font size",
   "settingsIncreaseFontSize": "Increase font size",
-  "settingsAccentColor": "Accent colour"
+  "settingsAccentColor": "Accent colour",
+  "spaceInfo": "Space info",
+  "spaceChangeIcon": "Change icon",
+  "spaceChooseImage": "Choose image",
+  "spaceChooseEmoji": "Choose emoji",
+  "spaceResetIcon": "Reset icon"
 }
