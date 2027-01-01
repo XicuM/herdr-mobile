@@ -4825,7 +4825,7 @@ void main() {
       expect(client.selectedPaneId, 'w1:p1');
     });
 
-    testWidgets('Swiping the chat area steps through the chats with animation, past terminals, only in a chat',
+    testWidgets('Swiping the chat area steps through the chats with PageView, past terminals, only in a chat',
         (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
       Map<String, dynamic> tab(int n) => {'tab_id': 't$n', 'workspace_id': 'w1', 'number': n, 'label': 'tab$n'};
@@ -4847,47 +4847,74 @@ void main() {
         ..selectPane('p1');
       await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
       await tester.pump();
+      expect(find.byType(PageView), findsOneWidget);
       final chat = find.byType(ChatView);
       final title = find.text('app'), clip = find.byTooltip('Attach file');
-      final swipeTransform = find.ancestor(
-        of: chat,
-        matching: find.byWidgetPredicate((w) => w is Transform && w.transform.getTranslation().x != 0),
-      );
-      Future<void> swipe(Finder at, double dx, {bool settle = true}) async {
-        await tester.drag(at, Offset(dx, 0));
-        await tester.pump();
-        if (settle) {
-          await tester.pump(const Duration(milliseconds: 250));
+      Future<void> settlePage() async {
+        for (var i = 0; i < 20; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
         }
       }
 
       // Top bar and composer bottom row no longer switch chats.
-      await swipe(title, -120);
+      await tester.fling(title, const Offset(-300, 0), 1000);
+      await settlePage();
       expect(client.selectedPaneId, 'p1');
-      await swipe(clip, -120);
+      await tester.fling(clip, const Offset(-300, 0), 1000);
+      await settlePage();
       expect(client.selectedPaneId, 'p1');
 
-      await swipe(chat, 120); // nothing before the first
+      // Nothing before the first chat.
+      await tester.fling(chat, const Offset(300, 0), 1000);
+      await settlePage();
       expect(client.selectedPaneId, 'p1');
-      expect(swipeTransform, findsNothing);
-      await swipe(chat, -30); // too short
+
+      // Short drag snaps back.
+      await tester.drag(chat, const Offset(-30, 0));
+      await settlePage();
       expect(client.selectedPaneId, 'p1');
-      expect(swipeTransform, findsNothing);
-      await swipe(chat, -120, settle: false);
+
+      // Mid-drag shows both adjacent chats side-by-side.
+      final gesture = await tester.startGesture(tester.getCenter(chat));
+      await gesture.moveBy(const Offset(-200, 0));
+      await tester.pump();
+      expect(find.byType(ChatView), findsNWidgets(2), reason: 'adjacent chat slides alongside current');
+      await gesture.up();
+      await settlePage();
+      expect(client.selectedPaneId, 'p1', reason: 'releasing below 50% snaps back');
+      expect(find.byType(ChatView), findsOneWidget);
+
+      // Fling switches to p3 (skipping plain terminal p2) and settles to one ChatView.
+      await tester.fling(chat, const Offset(-300, 0), 1000);
+      await settlePage();
       expect(client.selectedPaneId, 'p3', reason: 'p2 is a plain terminal');
-      expect(swipeTransform, findsOneWidget, reason: 'incoming chat slides in');
-      await tester.pump(const Duration(milliseconds: 250));
-      expect(swipeTransform, findsNothing, reason: 'transform removed once settled');
-      await swipe(chat, -120); // nor after the last
+      expect(find.byType(ChatView), findsOneWidget);
+
+      // Nothing after the last chat.
+      await tester.fling(chat, const Offset(-300, 0), 1000);
+      await settlePage();
       expect(client.selectedPaneId, 'p3');
-      await swipe(chat, 120);
+
+      // Fling right returns to p1.
+      await tester.fling(chat, const Offset(300, 0), 1000);
+      await settlePage();
       expect(client.selectedPaneId, 'p1');
       expect(find.byType(BottomSheet), findsNothing);
+
+      // Programmatic selection syncs the PageView.
+      client.selectPane('p3');
+      await settlePage();
+      final pageView = tester.widget<PageView>(find.byType(PageView));
+      expect(pageView.controller?.page?.round(), 1);
+      client.selectPane('p1');
+      await settlePage();
 
       client.setChat('m1', 'p1', false);
       await tester.pump();
       expect(find.byType(ChatView), findsNothing);
-      await swipe(find.byType(TerminalView), -120);
+      expect(find.byType(PageView), findsNothing);
+      await tester.fling(find.byType(TerminalView), const Offset(-300, 0), 1000);
+      await settlePage();
       expect(client.selectedPaneId, 'p1');
     });
 

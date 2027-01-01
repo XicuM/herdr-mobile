@@ -131,7 +131,7 @@ class TerminalScreen extends StatefulWidget {
   State<TerminalScreen> createState() => _TerminalScreenState();
 }
 
-class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProviderStateMixin {
+class _TerminalScreenState extends State<TerminalScreen> {
   // OSC 52 (`52;c;<base64>`): the pane asks for text on the clipboard, as a program over ssh does. A `?`
   // payload asks to read it back, which is not answered. Over 1 MB of text (base64 is 4/3 of that) is dropped.
   final _terminal = Terminal(
@@ -165,12 +165,6 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
   String _savedDraft = '';
   PtyChannel? _ptyChannel;
   String? _shownPane; // whose screen (`machine/pane`) the terminal has
-  late final AnimationController _swipeCtrl;
-  double _swipeDx = 0; // live drag offset while dragging ([_swipeTabs])
-  double _swipeFrom = 0; // starting offset for settle / slide-in animation
-  bool _swiping = false;
-  double get _currentSwipeOffset =>
-      _swiping ? _swipeDx : _swipeFrom * (1 - Curves.easeOutCubic.transform(_swipeCtrl.value));
   bool _stale = false; // the pane hasn't streamed for a while: the screen is its last frame, dimmed
   bool _allFiles = false; // every file the agent sent is listed, not only the newest
   String? _ended; // why herdr-core ended or refused the stream (its program exited), until it streams again
@@ -183,8 +177,14 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
   List<String> _history = []; // sent messages, newest first, shared by every pane
   List<String> _recentCommands = []; // sent slash commands (`/models`…), newest first, for one-tap resend
   String? _draftKey; // the pane whose draft is in the message box
-  ChatFeed? _feed; // the shown agent's conversation, while it's shown as a chat
+  final _chatFeeds = <String, ChatFeed>{}; // alive feeds keyed by `machine/pane`
+  final _mountedChatCounts = <String, int>{}; // mounted PageView slots per `machine/pane`
+  ChatFeed? get _feed => _feedKey == null ? null : _chatFeeds[_feedKey];
   String? _feedKey; // whose it is, as `machine/pane`
+  PageController? _chatPages;
+  String? _chatPagesScope; // `machine/workspaceId` for the current PageView
+  int _chatPageCount = 0;
+  final _retiredChatPages = <PageController>[];
   String? _visiting; // the chat (`machine/pane`) whose terminal is open for an answer or a menu, until it's left
   final _termScroll = ScrollController(); // xterm's view of its scrollback
   bool _scrolledBack = false; // that view is above the bottom
@@ -228,7 +228,6 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
   @override
   void initState() {
     super.initState();
-    _swipeCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 220));
     widget.client.viewing(true);
     _terminal.onOutput = _send;
     _terminal.onResize = (cols, rows, _, __) {
@@ -1938,70 +1937,152 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
     }
   }
 
-  /// [child], where a sideways swipe over the chat area goes to the chat beside this one in the tab strip,
-  /// dragging live with rubber-band resistance at the ends and sliding the incoming chat in on release.
-  Widget _swipeTabs({required Widget child}) => ClipRect(
-        child: GestureDetector(
-          behavior: HitTestBehavior.translucent,
-          supportedDevices: const {
-            PointerDeviceKind.touch,
-            PointerDeviceKind.stylus,
-            PointerDeviceKind.invertedStylus,
-            PointerDeviceKind.trackpad,
-          },
-          onHorizontalDragStart: (_) {
-            _swipeCtrl.stop();
-            _swiping = true;
-            _swipeDx = 0;
-            _swipeFrom = 0;
-          },
-          onHorizontalDragUpdate: (d) {
-            final (chats, i) = _chatPeers();
-            final nextDx = _swipeDx + d.delta.dx;
-            final hasTarget = nextDx < 0 ? (i >= 0 && i + 1 < chats.length) : (i > 0);
-            setState(() {
-              _swipeDx = hasTarget ? nextDx : (_swipeDx + d.delta.dx * 0.25).clamp(-48.0, 48.0);
-            });
-          },
-          onHorizontalDragEnd: (d) {
-            final dx = _swipeDx;
-            final v = d.primaryVelocity ?? 0;
-            _swiping = false;
-            _swipeDx = 0;
-            final trigger = dx.abs() >= 64 || (v.abs() >= 300 && (dx == 0 || v.sign == dx.sign));
-            final dir = (dx != 0 ? dx : v) < 0 ? 1 : -1;
-            if (trigger && _stepChat(dir)) {
-              _swipeFrom = dir * (MediaQuery.sizeOf(context).width * 0.28).clamp(80.0, 160.0);
+  /// Builds a single [ChatView] for [paneId] on [m] backed by [feed].
+  Widget _buildChatView(BuildContext context, String m, String paneId, ChatFeed feed, Color background) {
+    final client = widget.client;
+    return ChatView(
+      key: ValueKey('$m/$paneId'),
+      feed: feed,
+      status: client.snapshot?.agentOf(paneId)?.status,
+      options: client.chatOptions,
+      shells: client.shellsOf(m, paneId),
+      offline: (paneId == client.selectedPaneId && _stale) || !client.connected
+          ? _ended ?? context.l10n.commonReconnecting
+          : null,
+      background: background,
+      scroller: '$m/$paneId' == _feedKey ? _chatScroller : null,
+      onOpenUrl: _openLink,
+      onTerminal: () => _setChat(false, visit: true),
+      onRetry: (text) => _sendChat(text),
+      onSendNow: (p) => client.sendPending(m, paneId, p),
+      onEdit: (text, attachments) {
+        final agent = client.snapshot?.agentOf(paneId)?.name;
+        _editInBox([
+          if (text.isNotEmpty) text,
+          for (final a in attachments)
+            if (a.path case final path?) AttachedImage.formatReference(agent, path).trimRight(),
+        ].join(' '));
+      },
+      onCopied: _copied,
+      onAnswerQuestion: _answerQuestion,
+      cachedAttachment: (path) => client.cachedAttachment(m, path),
+      loadAttachment: (path) => client.loadAttachment(m, paneId, path),
+      onOpenAttachment: _openChatAttachment,
+      pictures: ChatPictures(
+        cached: (path, of) => client.cachedPicture(m, path, of),
+        load: (path, of) => client.loadAttachment(m, paneId, path, of: of),
+      ),
+      readAloud: client.canSpeak ? (text) => _readAloudButtons(m, paneId, text) : null,
+      files: ChatFiles(
+        _sentFiles(paneId),
+        download: client.downloadDelivery,
+        cancel: client.cancelDelivery,
+        open: client.openDelivery,
+        seen: client.dismissDelivery,
+        cached: client.cachedPreview,
+        load: client.loadPreview,
+        measure: client.measure,
+        view: (d, bytes) {
+          if (!mounted) return;
+          Navigator.of(context).push(MaterialPageRoute(
+            fullscreenDialog: true,
+            builder: (_) => AttachedImageView(
+              file: (name: d.name, bytes: bytes),
+              actions: [
+                if (Platform.isAndroid)
+                  IconButton(
+                    tooltip: context.l10n.commonShare,
+                    icon: const Icon(Icons.share_outlined),
+                    onPressed: () => client.openDelivery(d, share: true),
+                  ),
+                IconButton(
+                  tooltip: context.l10n.commonOpen,
+                  icon: const Icon(Icons.open_in_new),
+                  onPressed: () => client.openDelivery(d),
+                ),
+              ],
+            ),
+          ));
+        },
+      ),
+    );
+  }
+
+  /// Pager across the current workspace's chats, using Flutter's standard [PageView] physics.
+  Widget _buildChatPager(BuildContext context, Color background) {
+    final client = widget.client, pane = client.selectedPane;
+    final (chats, index) = _chatPeers();
+    if (pane == null || chats.isEmpty || index < 0) {
+      return _buildChatView(context, client.machine, pane!.id, _feed!, background);
+    }
+    if (_chatPages == null) _syncChatPages();
+    _chatPageCount = chats.length;
+    return PageView.builder(
+      key: ValueKey('chat-pages:$_chatPagesScope'),
+      controller: _chatPages,
+      itemCount: chats.length,
+      onPageChanged: (i) {
+        final (peers, _) = _chatPeers();
+        if (i >= 0 && i < peers.length && peers[i] != client.selectedPaneId) {
+          client.selectPane(peers[i]);
+        }
+      },
+      itemBuilder: (context, i) {
+        final paneId = chats[i], m = client.machine, key = '$m/$paneId';
+        final feed = _chatFeeds.putIfAbsent(key, () => client.chatFeed(m, paneId));
+        return _ChatPageSlot(
+          key: ValueKey(key),
+          onMount: () => _mountedChatCounts[key] = (_mountedChatCounts[key] ?? 0) + 1,
+          onUnmount: () {
+            final next = (_mountedChatCounts[key] ?? 1) - 1;
+            if (next <= 0) {
+              _mountedChatCounts.remove(key);
+              if (key != _feedKey) _chatFeeds.remove(key)?.dispose();
             } else {
-              _swipeFrom = dx;
+              _mountedChatCounts[key] = next;
             }
-            setState(() {});
-            if (_swipeFrom != 0) _swipeCtrl.forward(from: 0);
           },
-          onHorizontalDragCancel: () {
-            if (!_swiping) return;
-            _swipeFrom = _swipeDx;
-            _swiping = false;
-            _swipeDx = 0;
-            setState(() {});
-            if (_swipeFrom != 0) _swipeCtrl.forward(from: 0);
-          },
-          child: AnimatedBuilder(
-            animation: _swipeCtrl,
-            child: child,
-            builder: (context, child) {
-              final dx = _currentSwipeOffset;
-              final opacity = dx == 0
-                  ? 1.0
-                  : (1 - (dx.abs() / MediaQuery.sizeOf(context).width) * 0.5).clamp(0.6, 1.0);
-              return Transform.translate(
-                offset: Offset(dx, 0),
-                child: Opacity(opacity: opacity, child: child),
-              );
-            },
-          ),
-        ),
-      );
+          child: _buildChatView(context, m, paneId, feed, background),
+        );
+      },
+    );
+  }
+
+  /// Keeps [_chatPages] aligned with the active workspace and selected chat.
+  void _syncChatPages() {
+    if (!_chat || _feed == null) return;
+    final pane = widget.client.selectedPane;
+    final (chats, index) = _chatPeers();
+    if (pane == null || chats.isEmpty || index < 0) return;
+    final scope = '${widget.client.machine}/${pane.workspaceId}';
+    if (_chatPages == null || _chatPagesScope != scope || (!_chatPages!.hasClients && _chatPages!.initialPage != index)) {
+      if (_chatPages case final old?) {
+        if (old.hasClients) {
+          _retiredChatPages.add(old);
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (_retiredChatPages.remove(old)) old.dispose();
+          });
+        } else {
+          old.dispose();
+        }
+      }
+      _chatPages = PageController(initialPage: index);
+      _chatPagesScope = scope;
+      _chatPageCount = 0;
+    } else if (_chatPages!.hasClients && _chatPages!.page?.round() != index) {
+      if (index < _chatPageCount) {
+        _chatPages!.jumpToPage(index);
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          final (c, i) = _chatPeers();
+          if (_chatPages != null && _chatPages!.hasClients && i >= 0 && i < c.length && _chatPages!.page?.round() != i) {
+            _chatPages!.jumpToPage(i);
+          }
+        });
+      }
+    }
+  }
 
   /// The chat pane IDs across the current workspace's tabs, and the selected pane's index in them.
   (List<String>, int) _chatPeers() {
@@ -2013,15 +2094,6 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
           if (p.tabId == t.id && client.isChat(client.machine, p.id)) p.id,
     ];
     return (chats, chats.indexOf(client.selectedPaneId ?? ''));
-  }
-
-  /// Shows the chat [step] places along the strip. Terminals are passed over, as there's no swiping back from one.
-  bool _stepChat(int step) {
-    final (chats, i) = _chatPeers();
-    if (i < 0 || i + step < 0 || i + step >= chats.length) return false;
-    HapticFeedback.selectionClick();
-    widget.client.selectPane(chats[i + step]);
-    return true;
   }
 
   /// The workspace's tabs, and the current one's index in them.
@@ -2741,15 +2813,25 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
     final client = widget.client;
     final key = _chat ? '${client.machine}/${client.selectedPaneId}' : null;
     if (key != _feedKey) {
-      if (_feedKey != null && client.speaking.value == _feedKey) client.stopSpeaking();
-      _feed?.dispose();
+      if (_feedKey != null) {
+        if (client.speaking.value == _feedKey) client.stopSpeaking();
+        final prev = _chatFeeds[_feedKey];
+        prev?.removeListener(_onFeed);
+        prev?.stop();
+        if ((_mountedChatCounts[_feedKey] ?? 0) == 0) {
+          _chatFeeds.remove(_feedKey)?.dispose();
+        }
+      }
       _feedKey = key;
-      _feed = key == null ? null : client.chatFeed(client.machine, client.selectedPaneId!);
-      _feed?.addListener(_onFeed);
+      if (key != null) {
+        final feed = _chatFeeds.putIfAbsent(key, () => client.chatFeed(client.machine, client.selectedPaneId!));
+        feed.addListener(_onFeed);
+      }
     }
     final state = WidgetsBinding.instance.lifecycleState;
     final seen = state == null || state == AppLifecycleState.resumed || state == AppLifecycleState.inactive;
     client.connected && seen ? _feed?.start() : _feed?.stop();
+    _syncChatPages();
   }
 
   /// A question that shows up or goes changes whether the terminal is needed.
@@ -2952,11 +3034,19 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
     _message.dispose();
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     _ptyChannel?.dispose();
-    _feed?.dispose();
+    for (final feed in _chatFeeds.values) {
+      feed.dispose();
+    }
+    _chatFeeds.clear();
+    _mountedChatCounts.clear();
+    _chatPages?.dispose();
+    for (final c in _retiredChatPages) {
+      c.dispose();
+    }
+    _retiredChatPages.clear();
     _staleTimer?.cancel();
     _bgTimer?.cancel();
     _terminal.removeListener(_scheduleFindBackground);
-    _swipeCtrl.dispose();
     super.dispose();
   }
 
@@ -3821,74 +3911,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                     // The conversation covers the terminal, which is attached only when needed ([_needsTerminal]).
                     if (chat && _feed != null)
                       Positioned.fill(
-                        child: _swipeTabs(
-                          child: ChatView(
-                          key: ValueKey(_feedKey),
-                          feed: _feed!,
-                          status: currentAgent?.status,
-                          options: client.chatOptions,
-                          shells: client.shellsOf(client.machine, pane!.id),
-                          offline: _stale || !client.connected ? _ended ?? context.l10n.commonReconnecting : null,
-                          background: background,
-                          scroller: _chatScroller,
-                          onOpenUrl: _openLink,
-                          onTerminal: () => _setChat(false, visit: true),
-                          onRetry: (text) => _sendChat(text),
-                          onSendNow: (p) => client.sendPending(client.machine, pane.id, p),
-                          onEdit: (text, attachments) {
-                            final agent = _currentAgent()?.name;
-                            _editInBox([
-                              if (text.isNotEmpty) text,
-                              for (final a in attachments)
-                                if (a.path case final path?) AttachedImage.formatReference(agent, path).trimRight(),
-                            ].join(' '));
-                          },
-                          onCopied: _copied,
-                          onAnswerQuestion: _answerQuestion,
-                          cachedAttachment: (path) => client.cachedAttachment(client.machine, path),
-                          loadAttachment: (path) => client.loadAttachment(client.machine, pane.id, path),
-                          onOpenAttachment: _openChatAttachment,
-                          pictures: ChatPictures(
-                            cached: (path, of) => client.cachedPicture(client.machine, path, of),
-                            load: (path, of) => client.loadAttachment(client.machine, pane.id, path, of: of),
-                          ),
-                          readAloud: client.canSpeak
-                              ? (text) => _readAloudButtons(client.machine, pane.id, text)
-                              : null,
-                          files: ChatFiles(
-                            _sentFiles(pane.id),
-                            download: client.downloadDelivery,
-                            cancel: client.cancelDelivery,
-                            open: client.openDelivery,
-                            seen: client.dismissDelivery,
-                            cached: client.cachedPreview,
-                            load: client.loadPreview,
-                            measure: client.measure,
-                            view: (d, bytes) {
-                              if (!mounted) return;
-                              Navigator.of(context).push(MaterialPageRoute(
-                                fullscreenDialog: true,
-                                builder: (_) => AttachedImageView(
-                                  file: (name: d.name, bytes: bytes),
-                                  actions: [
-                                    if (Platform.isAndroid)
-                                      IconButton(
-                                        tooltip: context.l10n.commonShare,
-                                        icon: const Icon(Icons.share_outlined),
-                                        onPressed: () => client.openDelivery(d, share: true),
-                                      ),
-                                    IconButton(
-                                      tooltip: context.l10n.commonOpen,
-                                      icon: const Icon(Icons.open_in_new),
-                                      onPressed: () => client.openDelivery(d),
-                                    ),
-                                  ],
-                                ),
-                              ));
-                            },
-                          ),
-                        ),
-                        ),
+                        child: _buildChatPager(context, background),
                       ),
                 ],
               ),
@@ -4102,7 +4125,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                           onSubmitted: client.enterBehavior == EnterBehavior.send ? (_) => _sendMessage() : null,
                           decoration: InputDecoration(
                             hintText: !client.connected
-                                ? context.l10n.terminalSendsLater
+                                ? context.l10n.terminalNotConnected
                                 : (currentAgent?.status == 'blocked'
                                     ? (_hasActiveQuestion() ? context.l10n.terminalAnswerAbove : context.l10n.terminalAnswerInTerminal)
                                     : context.l10n.terminalMessageTo(widget.client.chatAgentName(widget.client.machine, pane?.id ?? ''))),
@@ -4362,4 +4385,38 @@ class _FileViewState extends State<_FileView> {
       ),
     );
   }
+}
+
+/// Tracks when a [PageView] slot is mounted so its [ChatFeed] is disposed only after leaving the screen.
+class _ChatPageSlot extends StatefulWidget {
+  const _ChatPageSlot({
+    super.key,
+    required this.onMount,
+    required this.onUnmount,
+    required this.child,
+  });
+
+  final VoidCallback onMount;
+  final VoidCallback onUnmount;
+  final Widget child;
+
+  @override
+  State<_ChatPageSlot> createState() => _ChatPageSlotState();
+}
+
+class _ChatPageSlotState extends State<_ChatPageSlot> {
+  @override
+  void initState() {
+    super.initState();
+    widget.onMount();
+  }
+
+  @override
+  void dispose() {
+    widget.onUnmount();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
