@@ -456,7 +456,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsHideMessageBarSubtitle =>
-      'Hide the message box and control keys under the terminal. The chat keeps its message box.';
+      'Hide the message box and control keys under the terminal. The keyboard\'s button moves to the top bar, and the keys come back while you type or an agent needs you. The chat keeps its message box.';
 
   @override
   String get settingsEnterKey => 'Enter key';
@@ -490,7 +490,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get homeAddMachine => 'Add machine';
 
   @override
-  String get homeNew => 'New Agent';
+  String get homeNew => 'New agent';
 
   @override
   String get homeNewSpace => 'New space';
@@ -551,7 +551,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get homeNoAgentsBodyOffline => 'Agents started in Herdr show up here.';
 
   @override
-  String get homeNoAgentsBodyOnline => 'Start one with New Agent.';
+  String get homeNoAgentsBodyOnline => 'Start one with New agent.';
 
   @override
   String get homeAgentClosed => 'Agent closed';
@@ -1404,6 +1404,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get chatImageAlt => 'image';
+
+  @override
+  String terminalCantOpen(String path) {
+    return 'Can\'t open $path';
+  }
 
   @override
   String terminalCantReach(String machine) {

@@ -951,7 +951,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsHideMessageBarSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Hide the message box and control keys under the terminal. The chat keeps its message box.'**
+  /// **'Hide the message box and control keys under the terminal. The keyboard\'s button moves to the top bar, and the keys come back while you type or an agent needs you. The chat keeps its message box.'**
   String get settingsHideMessageBarSubtitle;
 
   /// No description provided for @settingsEnterKey.
@@ -1017,7 +1017,7 @@ abstract class AppLocalizations {
   /// No description provided for @homeNew.
   ///
   /// In en, this message translates to:
-  /// **'New Agent'**
+  /// **'New agent'**
   String get homeNew;
 
   /// No description provided for @homeNewSpace.
@@ -1137,7 +1137,7 @@ abstract class AppLocalizations {
   /// No description provided for @homeNoAgentsBodyOnline.
   ///
   /// In en, this message translates to:
-  /// **'Start one with New Agent.'**
+  /// **'Start one with New agent.'**
   String get homeNoAgentsBodyOnline;
 
   /// No description provided for @homeAgentClosed.
@@ -2483,6 +2483,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'image'**
   String get chatImageAlt;
+
+  /// No description provided for @terminalCantOpen.
+  ///
+  /// In en, this message translates to:
+  /// **'Can\'t open {path}'**
+  String terminalCantOpen(String path);
 
   /// No description provided for @terminalCantReach.
   ///

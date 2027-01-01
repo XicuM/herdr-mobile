@@ -361,7 +361,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get settingsSizeSmall => 'Pequeño';
 
   @override
-  String get settingsSizeDefault => 'Predeterminado';
+  String get settingsSizeDefault => 'Normal';
 
   @override
   String get settingsSizeLarge => 'Grande';
@@ -457,7 +457,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get settingsHideMessageBarSubtitle =>
-      'Oculta el cuadro de mensaje y las teclas de control bajo la terminal. El chat mantiene su cuadro de mensaje.';
+      'Oculta el cuadro de mensaje y las teclas de control bajo la terminal. El botón del teclado pasa a la barra superior, y las teclas vuelven mientras escribes o cuando un agente te necesita. El chat mantiene su cuadro de mensaje.';
 
   @override
   String get settingsEnterKey => 'Tecla Intro';
@@ -554,7 +554,7 @@ class AppLocalizationsEs extends AppLocalizations {
       'Los agentes iniciados en herdr aparecen aquí.';
 
   @override
-  String get homeNoAgentsBodyOnline => 'Inicia uno con Nuevo.';
+  String get homeNoAgentsBodyOnline => 'Inicia uno con Nuevo agente.';
 
   @override
   String get homeAgentClosed => 'Agente cerrado';
@@ -1415,6 +1415,11 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get chatImageAlt => 'imagen';
+
+  @override
+  String terminalCantOpen(String path) {
+    return 'No se puede abrir $path';
+  }
 
   @override
   String terminalCantReach(String machine) {

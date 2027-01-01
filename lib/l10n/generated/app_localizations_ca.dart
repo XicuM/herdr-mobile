@@ -361,7 +361,7 @@ class AppLocalizationsCa extends AppLocalizations {
   String get settingsSizeSmall => 'Petit';
 
   @override
-  String get settingsSizeDefault => 'Per defecte';
+  String get settingsSizeDefault => 'Normal';
 
   @override
   String get settingsSizeLarge => 'Gran';
@@ -458,7 +458,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get settingsHideMessageBarSubtitle =>
-      'Amaga el quadre de missatge i les tecles de control sota el terminal. El xat manté el seu quadre de missatge.';
+      'Amaga el quadre de missatge i les tecles de control sota el terminal. El botó del teclat passa a la barra superior, i les tecles tornen mentre escrius o quan un agent et necessita. El xat manté el seu quadre de missatge.';
 
   @override
   String get settingsEnterKey => 'Tecla Retorn';
@@ -555,7 +555,7 @@ class AppLocalizationsCa extends AppLocalizations {
       'Els agents iniciats a herdr apareixen aquí.';
 
   @override
-  String get homeNoAgentsBodyOnline => 'Inicia\'n un amb Nou.';
+  String get homeNoAgentsBodyOnline => 'Inicia\'n un amb Nou agent.';
 
   @override
   String get homeAgentClosed => 'Agent tancat';
@@ -1414,6 +1414,11 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get chatImageAlt => 'imatge';
+
+  @override
+  String terminalCantOpen(String path) {
+    return 'No es pot obrir $path';
+  }
 
   @override
   String terminalCantReach(String machine) {

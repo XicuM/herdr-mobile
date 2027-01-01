@@ -152,7 +152,7 @@ void main() {
     final (client, calls) = await phone();
     client.setLastNew(m, code, installed.last);
     await show(tester, client);
-    await tester.tap(find.byTooltip('New Agent'));
+    await tester.tap(find.byTooltip('New agent'));
     await settle(tester);
     final sheet = find.byType(BottomSheet);
     expect(find.descendant(of: sheet, matching: find.text('app')), findsOneWidget); // the last space
@@ -179,7 +179,7 @@ void main() {
   testWidgets('An agent starting is waited for, and nothing can be typed at it meanwhile', (tester) async {
     final (client, _) = await phone();
     await show(tester, client);
-    await tester.tap(find.byTooltip('New Agent'));
+    await tester.tap(find.byTooltip('New agent'));
     await settle(tester);
     await tester.tap(find.text('Claude Code'));
     await settle(tester);

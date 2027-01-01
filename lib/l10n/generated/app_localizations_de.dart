@@ -361,7 +361,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get settingsSizeSmall => 'Klein';
 
   @override
-  String get settingsSizeDefault => 'Standard';
+  String get settingsSizeDefault => 'Normal';
 
   @override
   String get settingsSizeLarge => 'Groß';
@@ -458,7 +458,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get settingsHideMessageBarSubtitle =>
-      'Nachrichtenfeld und Steuertasten unter dem Terminal ausblenden. Der Chat behält sein Nachrichtenfeld.';
+      'Nachrichtenfeld und Steuertasten unter dem Terminal ausblenden. Die Tastaturtaste wandert in die obere Leiste, und die Steuertasten kommen zurück, während du tippst oder ein Agent dich braucht. Der Chat behält sein Nachrichtenfeld.';
 
   @override
   String get settingsEnterKey => 'Enter-Taste';
@@ -555,7 +555,7 @@ class AppLocalizationsDe extends AppLocalizations {
       'In herdr gestartete Agenten erscheinen hier.';
 
   @override
-  String get homeNoAgentsBodyOnline => 'Starte einen mit Neu.';
+  String get homeNoAgentsBodyOnline => 'Starte einen mit Neuer Agent.';
 
   @override
   String get homeAgentClosed => 'Agent geschlossen';
@@ -1414,6 +1414,11 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get chatImageAlt => 'Bild';
+
+  @override
+  String terminalCantOpen(String path) {
+    return '$path lässt sich nicht öffnen';
+  }
 
   @override
   String terminalCantReach(String machine) {

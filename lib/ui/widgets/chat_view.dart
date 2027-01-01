@@ -23,6 +23,27 @@ class ChatPictures {
   final Future<Uint8List?> Function(String path, String of) load;
 }
 
+/// Scrolls the chat on screen from outside it.
+class ChatScroller {
+  _ChatViewState? _chat;
+
+  /// By [n] screens, back when positive.
+  void pages(double n) {
+    final scroll = _chat?._scroll;
+    if (scroll == null || !scroll.hasClients) return;
+    final p = scroll.position;
+    scroll.jumpTo((p.pixels + n * p.viewportDimension).clamp(p.minScrollExtent, p.maxScrollExtent));
+  }
+
+  /// To the earliest loaded.
+  void toOldest() {
+    final scroll = _chat?._scroll;
+    if (scroll != null && scroll.hasClients) scroll.jumpTo(scroll.position.maxScrollExtent);
+  }
+
+  void toLatest() => _chat?._toLatest();
+}
+
 /// An agent's conversation, as chat apps for models lay it out: what the person said in bubbles on the right,
 /// and the agent's replies and commands straight on the terminal's own [background].
 class ChatView extends StatefulWidget {
@@ -36,6 +57,8 @@ class ChatView extends StatefulWidget {
   /// Why what's shown may be old, while the agent's terminal is out of reach.
   final String? offline;
   final Color background;
+
+  /// A link was tapped: an address, or a file's path on the agent's machine.
   final void Function(String url) onOpenUrl;
   final VoidCallback onTerminal;
   final void Function(String text) onRetry;
@@ -60,6 +83,9 @@ class ChatView extends StatefulWidget {
   /// The buttons under its last reply that read it aloud, given what they'd read.
   final Widget Function(String text)? readAloud;
 
+  /// Scrolls it from the keyboard's shortcuts.
+  final ChatScroller? scroller;
+
   const ChatView({
     super.key,
     required this.feed,
@@ -81,6 +107,7 @@ class ChatView extends StatefulWidget {
     this.pictures,
     this.files,
     this.readAloud,
+    this.scroller,
   });
 
   @override
@@ -109,11 +136,16 @@ class _ChatViewState extends State<ChatView> {
     super.initState();
     _lastSession = widget.feed.session;
     _scroll.addListener(_onScroll);
+    widget.scroller?._chat = this;
   }
 
   @override
   void didUpdateWidget(ChatView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.scroller != widget.scroller) {
+      if (oldWidget.scroller?._chat == this) oldWidget.scroller!._chat = null;
+      widget.scroller?._chat = this;
+    }
     if (oldWidget.feed != widget.feed) {
       _lastSession = widget.feed.session;
       _heldAt = null;
@@ -127,6 +159,7 @@ class _ChatViewState extends State<ChatView> {
 
   @override
   void dispose() {
+    if (widget.scroller?._chat == this) widget.scroller!._chat = null;
     _scroll.dispose();
     _current.dispose();
     super.dispose();
@@ -1350,7 +1383,7 @@ class ChatMarkdown extends StatelessWidget {
       softLineBreak: true,
       builders: {'pre': _CodeBlock()},
       onTapLink: (_, href, __) {
-        if (href != null && RegExp(r'^https?://', caseSensitive: false).hasMatch(href)) onOpenUrl(href);
+        if (href != null && href.isNotEmpty) onOpenUrl(href);
       },
       imageBuilder: (uri, _, alt) {
         final file = _pictureFile(uri);

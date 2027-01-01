@@ -4,6 +4,10 @@ import '../../changelog.dart';
 import '../../l10n/l10n.dart';
 import '../../services/herdr_client.dart';
 
+/// One under another with large text, where side by side their words would break.
+Axis _segments(BuildContext context) =>
+    MediaQuery.textScalerOf(context).scale(14) > 16 ? Axis.vertical : Axis.horizontal;
+
 /// Settings' menu: each opens in its place, so it works the same beside the agents on a tablet.
 enum _Page {
   appearance(Icons.palette_outlined),
@@ -167,6 +171,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: SegmentedButton<Brightness?>(
+                direction: _segments(context),
                 segments: [
                   ButtonSegment(
                     value: null,
@@ -323,6 +328,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
               child: SegmentedButton<bool>(
+                direction: _segments(context),
                 segments: [
                   ButtonSegment(
                     value: true,
@@ -343,6 +349,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: SegmentedButton<double>(
+                direction: _segments(context),
                 segments: [
                   ButtonSegment(value: 0.875, label: Text(l10n.settingsSizeSmall)),
                   ButtonSegment(value: 1, label: Text(l10n.settingsSizeDefault)),
@@ -467,6 +474,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: SegmentedButton<VolumeKeys>(
+                  direction: _segments(context),
                   segments: [
                     ButtonSegment(
                       value: VolumeKeys.fontSize,
@@ -522,6 +530,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: SegmentedButton<EnterBehavior>(
+                direction: _segments(context),
                 segments: [
                   ButtonSegment(
                     value: EnterBehavior.newline,

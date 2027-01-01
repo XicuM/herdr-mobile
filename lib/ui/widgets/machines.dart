@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../l10n/l10n.dart';
+import '../../models/agent_status.dart';
 import '../../services/herdr_client.dart';
 
 /// Some machines ([only]: all on the Machines page, a search's results), each with its icon (a
@@ -30,32 +31,14 @@ class MachineList extends StatelessWidget {
         ),
       ),
       title: Text(client.nameOf(m), maxLines: 1, overflow: TextOverflow.ellipsis),
-      // How it is: its dot (green connected, the error colour on error, hollow otherwise) and that in
-      // words, an error in the error colour; the whole error and its target are on its page.
+      // How it is: its mark ([machineStatusIcon]) and that in words, an error in the error colour; the whole
+      // error and its target are on its page.
       subtitle: Row(
         children: [
-          Container(
-            width: 8,
-            height: 8,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: client.isOff(m)
-                  ? null
-                  : client.errorOf(m) != null
-                      ? scheme.error
-                      : client.isConnected(m)
-                          ? Colors.green
-                          : null,
-              border: Border.all(
-                  color: client.errorOf(m) != null && !client.isOff(m)
-                      ? scheme.error
-                      : client.isConnected(m) && !client.isOff(m)
-                          ? Colors.green
-                          : scheme.outline,
-                  width: 1.5),
-            ),
-          ),
-          const SizedBox(width: 6),
+          if (machineStatusIcon(client, m, scheme) case final icon?) ...[
+            SizedBox.square(dimension: 16, child: FittedBox(fit: BoxFit.scaleDown, child: icon)),
+            const SizedBox(width: 6),
+          ],
           Expanded(
             child: Text(machineStatus(client, m, context.l10n),
                 maxLines: 1,
@@ -187,7 +170,7 @@ Widget? machineStatusIcon(HerdrClientService client, String m, ColorScheme schem
               width: 10,
               height: 10,
               decoration: client.isConnected(m)
-                  ? const BoxDecoration(shape: BoxShape.circle, color: Colors.green)
+                  ? BoxDecoration(shape: BoxShape.circle, color: AgentStatus.green(scheme.brightness))
                   : BoxDecoration(shape: BoxShape.circle, border: Border.all(color: scheme.onSurfaceVariant, width: 1.5)),
             ),
           );
@@ -392,6 +375,7 @@ class _MachineDialogState extends State<_MachineDialog> {
                   ],
                 if (m == null && bridges.isNotEmpty) ...[
                   DropdownButtonFormField<String?>(
+                    isExpanded: true,
                     value: effectiveVia,
                     decoration: InputDecoration(labelText: context.l10n.machineConnectFrom, border: const OutlineInputBorder()),
                     items: [
@@ -452,7 +436,7 @@ class _MachineDialogState extends State<_MachineDialog> {
                           children: [
                             Icon(Icons.key_outlined, size: 16, color: theme.colorScheme.onSurfaceVariant),
                             const SizedBox(width: 6),
-                            Text(context.l10n.machineSshKeyTitle, style: theme.textTheme.labelLarge),
+                            Expanded(child: Text(context.l10n.machineSshKeyTitle, style: theme.textTheme.labelLarge)),
                           ],
                         ),
                         const SizedBox(height: 4),
@@ -513,18 +497,29 @@ class _MachineDialogState extends State<_MachineDialog> {
               ],
             ),
             actions: [
-              Row(
-                children: [
-                  if (m != null)
-                    TextButton(
-                      style: TextButton.styleFrom(foregroundColor: theme.colorScheme.error),
-                      onPressed: busy ? null : _remove,
-                      child: Text(context.l10n.commonRemove),
+              // Remove apart, on the left; on lines of their own where they don't fit in one.
+              SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  alignment: m == null ? WrapAlignment.end : WrapAlignment.spaceBetween,
+                  children: [
+                    if (m != null)
+                      TextButton(
+                        style: TextButton.styleFrom(foregroundColor: theme.colorScheme.error),
+                        onPressed: busy ? null : _remove,
+                        child: Text(context.l10n.commonRemove),
+                      ),
+                    Wrap(
+                      alignment: WrapAlignment.end,
+                      children: [
+                        TextButton(
+                            onPressed: _close, child: Text(added == null ? context.l10n.commonCancel : context.l10n.commonClose)),
+                        TextButton(
+                            onPressed: busy ? null : _save, child: Text(m == null ? context.l10n.commonAdd : context.l10n.commonSave)),
+                      ],
                     ),
-                  const Spacer(),
-                  TextButton(onPressed: _close, child: Text(added == null ? context.l10n.commonCancel : context.l10n.commonClose)),
-                  TextButton(onPressed: busy ? null : _save, child: Text(m == null ? context.l10n.commonAdd : context.l10n.commonSave)),
-                ],
+                  ],
+                ),
               ),
             ],
           );

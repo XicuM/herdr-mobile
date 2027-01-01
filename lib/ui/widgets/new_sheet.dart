@@ -46,7 +46,7 @@ Future<bool> startNew(BuildContext context, HerdrClientService client, {(String,
 }
 
 /// Opens a folder picker sheet to create a new space on [on] (or any connected machine when null).
-/// Returns true when a new space was created.
+/// Returns true when a new space was created; its terminal is then the selected one.
 Future<bool> newSpace(BuildContext context, HerdrClientService client, {String? on}) async {
   final connected = client.machines.where((m) => !client.isHidden(m) && client.isConnected(m)).toList();
   final List<String> machines;
@@ -68,11 +68,13 @@ Future<bool> newSpace(BuildContext context, HerdrClientService client, {String? 
     builder: (context) => _NewSpaceSheet(client: client, machines: machines, initialMachine: initial),
   );
   if (picked == null) return false;
-  final beforePane = client.selectedPaneId;
-  final beforeSpaces = client.snapshotOf(picked.machine)?.workspaces.length ?? 0;
-  await client.createWorkspace(folder: picked.folder, on: picked.machine);
-  final afterSpaces = client.snapshotOf(picked.machine)?.workspaces.length ?? 0;
-  return client.selectedPaneId != beforePane || afterSpaces > beforeSpaces;
+  final made = await client.createWorkspace(folder: picked.folder, on: picked.machine);
+  if (made == null) return false;
+  if (client.machine != picked.machine) {
+    client.switchMachine(picked.machine);
+    client.selectPane(made);
+  }
+  return true;
 }
 
 class _NewSpaceSheet extends StatefulWidget {
@@ -93,6 +95,7 @@ class _NewSpaceSheetState extends State<_NewSpaceSheet> {
   List<String> _dirs = const [];
   bool _loading = true;
   String? _error;
+  String? _asked; // the folder last asked for, to retry when it failed
   bool _showHidden = false;
   int _req = 0;
   final _filter = TextEditingController();
@@ -111,6 +114,7 @@ class _NewSpaceSheetState extends State<_NewSpaceSheet> {
 
   Future<void> _load(String? path) async {
     final id = ++_req;
+    _asked = path;
     setState(() {
       _loading = true;
       _error = null;
@@ -327,7 +331,7 @@ class _NewSpaceSheetState extends State<_NewSpaceSheet> {
                                 Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    TextButton(onPressed: () => _load(_path), child: Text(context.l10n.commonRetry)),
+                                    TextButton(onPressed: () => _load(_asked), child: Text(context.l10n.commonRetry)),
                                     if (_path != null && _path != _home)
                                       TextButton(onPressed: () => _load(null), child: Text(context.l10n.newGoToHome)),
                                   ],

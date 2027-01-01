@@ -3,6 +3,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../l10n/l10n.dart';
+import '../../models/agent_status.dart';
 import '../../models/session.dart';
 import '../../services/herdr_client.dart';
 import 'machines.dart';
@@ -114,7 +115,7 @@ class WorkspaceList extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    // Requests go to the active machine, so each acts on its row's machine first.
+    // Opening one shows its machine.
     void at(String m, VoidCallback action) {
       if (client.machine != m) client.switchMachine(m);
       action();
@@ -126,7 +127,7 @@ class WorkspaceList extends StatelessWidget {
     // A worktree's row ([tree]) is nested under its repo's: a branch where its repo's name starts. [drag] is its
     // block's index to long-press and drag it by.
     Widget row(String m, WorkspaceModel ws, {bool tree = false, int? drag, Widget? trailing}) {
-      void menu(Offset p) => at(m, () => showWorkspaceContextMenu(context, client, ws, p, onShow: open));
+      void menu(Offset p) => showWorkspaceContextMenu(context, client, ws, p, on: m, onShow: open);
       final isCurrent = showCurrent && m == currentMachine && ws.id == currentWsId;
       // On the right of its name, as Herdr's, in what the name leaves: the name is what tells spaces apart.
       final git = gitTail(ws, tree, scheme, selected: isCurrent, l10n: context.l10n);
@@ -302,7 +303,9 @@ class WorkspaceList extends StatelessWidget {
                         return ListTile(
                           leading: const SizedBox.square(dimension: 40, child: Icon(Icons.add)),
                           title: Text(context.l10n.wsNewSpaceThere),
-                          onTap: () => newSpace(context, client, on: m),
+                          onTap: () async {
+                            if (await newSpace(context, client, on: m)) open();
+                          },
                         );
                       }
                       // A block per top-level space, with the linked worktrees of its repo when it's the repo's first
@@ -384,7 +387,7 @@ Widget? gitTail(WorkspaceModel ws, bool tree, ColorScheme scheme, {bool selected
                 padding: EdgeInsets.only(left: spans.isEmpty ? 0 : 2), child: Icon(icon, size: 14, color: color))),
         TextSpan(text: '$n'),
       ]));
-  if (g.ahead > 0) count(Icons.north, g.ahead, Colors.green);
+  if (g.ahead > 0) count(Icons.north, g.ahead, AgentStatus.green(scheme.brightness));
   if (g.behind > 0) count(Icons.south, g.behind, scheme.error);
   // Dimmer than the name, as Herdr's: outline, M3's border colour (below text contrast in a light theme), but
   // the selected row's own colour on its pill.
@@ -400,17 +403,19 @@ ListTileThemeData spaceTiles(ThemeData theme) => ListTileThemeData(
 
 /// A workspace's menu, from a hold or a right-click in Spaces or search ([HoldMenu]), as Herdr's own:
 /// Rename and Close, done by the Herdr app on that machine; New worktree and Open worktree in git; Remove
-/// worktree for a linked one. [onShow] runs once a new or opened worktree is selected, to show it.
+/// worktree for a linked one. [ws] is on the machine [on], which needn't be the one on screen, and only becomes it for
+/// a new or opened worktree: [onShow] runs once that is selected, to show it.
 Future<void> showWorkspaceContextMenu(
   BuildContext context,
   HerdrClientService client,
   WorkspaceModel ws,
   Offset at, {
+  required String on,
   VoidCallback? onShow,
 }) async {
   final l10n = context.l10n;
   final scheme = Theme.of(context).colorScheme;
-  final m = client.machine;
+  final m = on;
   PopupMenuItem<String> item(String value, IconData icon, String text, {Color? color}) => PopupMenuItem(
         value: value,
         child: ListTile(
@@ -455,6 +460,7 @@ Future<void> showWorkspaceContextMenu(
       final messenger = ScaffoldMessenger.maybeOf(context);
       final branch = await prompt(context, l10n.wsNewWorktree, l10n.wsBranch, hint: l10n.wsBranchHint);
       if (branch != null && branch.isNotEmpty) {
+        if (client.machine != m) client.switchMachine(m);
         final ok = await withProgress(
             messenger, l10n.wsCreatingWorktree, () => client.createWorktree(ws, branch, on: m));
         // It can take minutes: another machine may be on screen by now.
@@ -512,6 +518,7 @@ Future<void> showWorkspaceContextMenu(
         ),
       );
       if (path != null) {
+        if (client.machine != m) client.switchMachine(m);
         await client.openWorktree(path, on: m);
         if (context.mounted && client.machine == m) onShow?.call();
       }
@@ -584,9 +591,12 @@ Future<void> showWorkspaceContextMenu(
   }
 }
 
-/// Linked to the narrow home screen's bottom [NavigationBar] so undo banners sit above it whenever no
+/// Linked to the home screen's bottom [NavigationBar] so undo banners sit above it whenever no
 /// closer bar (`above`) is on screen.
 final homeBottomBarLink = LayerLink();
+
+/// Whether the home screen's button stands over that bar, for the undo banners to clear it too.
+final homeButtonShown = ValueNotifier(false);
 
 /// Shows [text] with a spinner while [run] goes. It takes the place of any SnackBar on show: queued behind one, it
 /// couldn't be closed when [run] ends first, and would come up then and stay.
@@ -671,9 +681,12 @@ Future<bool> _showUndoSnackBar(
             child: Row(
               children: [
                 Expanded(
-                  child: Text(message,
-                      style: TextStyle(
-                          color: scheme.onInverseSurface, fontSize: 14)),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(message,
+                        style: TextStyle(
+                            color: scheme.onInverseSurface, fontSize: 14)),
+                  ),
                 ),
                 TextButton(
                   style: TextButton.styleFrom(
@@ -706,13 +719,18 @@ Future<bool> _showUndoSnackBar(
           child: follower,
         );
       }
-      follower = CompositedTransformFollower(
+      final inner = follower;
+      follower = ValueListenableBuilder(
+        valueListenable: homeButtonShown,
+        builder: (_, button, __) => CompositedTransformFollower(
         link: homeBottomBarLink,
         targetAnchor: Alignment.topCenter,
         followerAnchor: Alignment.bottomCenter,
-        offset: const Offset(0, -8),
+        // Over the button too (56dp, 16dp above the bar), as M3 stacks them.
+        offset: Offset(0, button ? -80 : -8),
         showWhenUnlinked: true,
-        child: follower,
+        child: inner,
+        ),
       );
       return Stack(
         children: [
@@ -779,6 +797,7 @@ class HoldMenu extends StatefulWidget {
 class _HoldMenuState extends State<HoldMenu> {
   Offset? _down; // where the press began, until it moves away or ends
   bool _held = false;
+  bool _lifted = false; // it ended as a hold, whose menu shows: not a tap too
   Timer? _hold;
 
   void _reset() {
@@ -810,6 +829,7 @@ class _HoldMenuState extends State<HoldMenu> {
         },
         child: Listener(
           onPointerDown: (e) {
+            _lifted = false;
             if (e.buttons != kPrimaryButton) return;
             _reset();
             _down = e.position;
@@ -823,15 +843,42 @@ class _HoldMenuState extends State<HoldMenu> {
               _reset();
           },
           onPointerUp: (e) {
+            _lifted = _held;
             if (_held && mounted) widget.onMenu(e.position);
             _reset();
           },
           onPointerCancel: (_) => _reset(),
-          child: GestureDetector(
-              onSecondaryTapUp: (d) => widget.onMenu(d.globalPosition),
-              child: widget.child),
+          child: RawGestureDetector(
+            gestures: {
+              _HeldRecognizer: GestureRecognizerFactoryWithHandlers<_HeldRecognizer>(
+                  () => _HeldRecognizer(() => _lifted), (_) {}),
+            },
+            child: GestureDetector(
+                onSecondaryTapUp: (d) => widget.onMenu(d.globalPosition),
+                child: widget.child),
+          ),
         ),
       );
+}
+
+/// Wins a press that lifts after a hold ([lifted]), so the tap under it loses: where the row can be dragged the drag
+/// has won already, but one that can't would open as well as show its menu. Any other press is left to the rest.
+class _HeldRecognizer extends OneSequenceGestureRecognizer {
+  _HeldRecognizer(this.lifted);
+  final bool Function() lifted;
+
+  @override
+  void handleEvent(PointerEvent event) {
+    if (event is PointerUpEvent) resolve(lifted() ? GestureDisposition.accepted : GestureDisposition.rejected);
+    if (event is PointerCancelEvent) resolve(GestureDisposition.rejected);
+    stopTrackingIfPointerNoLongerDown(event);
+  }
+
+  @override
+  void didStopTrackingLastPointer(int pointer) {}
+
+  @override
+  String get debugDescription => 'held';
 }
 
 /// The trimmed `(name, emoji)` entered (either may be empty), or null when cancelled.

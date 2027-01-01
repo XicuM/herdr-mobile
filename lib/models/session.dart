@@ -97,7 +97,7 @@ class WorkspaceModel {
     this.icon,
   });
 
-  String get displayName => label.isNotEmpty ? label : 'workspace $number';
+  String get displayName => label.isNotEmpty ? label : 'Space $number';
 
   factory WorkspaceModel.fromJson(Map<String, dynamic> json) => WorkspaceModel(
         id: json['workspace_id'] ?? '',

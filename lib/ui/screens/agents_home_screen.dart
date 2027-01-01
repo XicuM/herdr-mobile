@@ -144,7 +144,6 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     if (wideTerminalActive) return false;
 
     final isAlt = HardwareKeyboard.instance.isAltPressed;
-    final isShift = HardwareKeyboard.instance.isShiftPressed;
     final isCtrl = HardwareKeyboard.instance.isControlPressed;
     if (!isAlt || isCtrl) return false;
 
@@ -179,12 +178,8 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     }
     if (key == LogicalKeyboardKey.keyW) {
       if (event is! KeyUpEvent) {
-        final pane = client.selectedPane;
-        if (pane != null) {
-          final m = client.machine;
-          closeWithUndo(context, client, client.snapshot?.agentOf(pane.id) != null ? context.l10n.homeAgentClosed : context.l10n.homePaneClosed,
-              ['$m/${pane.id}'], () => client.closePane(pane.id, m));
-        }
+        // Only what's seen to be picked: the pane last open isn't on screen.
+        _close(_selected.toList());
       }
       return true;
     }
@@ -208,48 +203,8 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
       }
       return true;
     }
-    if (key == LogicalKeyboardKey.arrowLeft) {
-      if (event is! KeyUpEvent) {
-        if (isShift) {
-          client.moveTabPrevious();
-        } else {
-          client.previousTab();
-        }
-      }
-      return true;
-    }
-    if (key == LogicalKeyboardKey.arrowRight) {
-      if (event is! KeyUpEvent) {
-        if (isShift) {
-          client.moveTabNext();
-        } else {
-          client.nextTab();
-        }
-      }
-      return true;
-    }
     if (key == LogicalKeyboardKey.keyT || key == LogicalKeyboardKey.keyN) {
-      if (event is! KeyUpEvent) {
-        final wsId = client.selectedPane?.workspaceId ?? client.snapshot?.workspaces.firstOrNull?.id;
-        if (wsId != null) client.createTab(wsId);
-      }
-      return true;
-    }
-
-    final digit = switch (key) {
-      LogicalKeyboardKey.digit1 || LogicalKeyboardKey.numpad1 => 1,
-      LogicalKeyboardKey.digit2 || LogicalKeyboardKey.numpad2 => 2,
-      LogicalKeyboardKey.digit3 || LogicalKeyboardKey.numpad3 => 3,
-      LogicalKeyboardKey.digit4 || LogicalKeyboardKey.numpad4 => 4,
-      LogicalKeyboardKey.digit5 || LogicalKeyboardKey.numpad5 => 5,
-      LogicalKeyboardKey.digit6 || LogicalKeyboardKey.numpad6 => 6,
-      LogicalKeyboardKey.digit7 || LogicalKeyboardKey.numpad7 => 7,
-      LogicalKeyboardKey.digit8 || LogicalKeyboardKey.numpad8 => 8,
-      LogicalKeyboardKey.digit9 || LogicalKeyboardKey.numpad9 => 9,
-      _ => null,
-    };
-    if (digit != null && !isShift) {
-      if (event is! KeyUpEvent) client.selectTabAt(digit - 1);
+      if (event is! KeyUpEvent) _new();
       return true;
     }
 
@@ -736,7 +691,10 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                       onLongPressStart: _tab == _HomeTab.agents ? (d) => _autoHibernateMenu(d.globalPosition) : null,
                       onSecondaryTapDown: _tab == _HomeTab.agents ? (d) => _autoHibernateMenu(d.globalPosition) : null,
                       child: Text(
-                        connected.isEmpty && on.isNotEmpty
+                        connected.isEmpty &&
+                                on.isNotEmpty &&
+                                _tab != _HomeTab.machines && // which says how each goes
+                                !on.any((m) => client.errorOf(m) != null)
                             ? context.l10n.commonConnecting
                             : switch (_tab) {
                                 _HomeTab.agents => context.l10n.homeAgents,
@@ -823,7 +781,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                                   for (final (j, i) in visible.indexed) ...[
                                     if (j == 0 || tree[visible[j - 1]].section != tree[i].section)
                                       _sectionTitle(context, _section(tree[i].section),
-                                          tree.where((x) => x.section == tree[i].section).length),
+                                          tree.where((x) => x.depth == 0 && x.section == tree[i].section).length),
                                     ..._treeRow(context, tree, i, showMachine),
                                   ],
                                   if (hibernatedRows.isNotEmpty)
@@ -909,10 +867,14 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
             ? null
             : switch (_tab) {
                 _HomeTab.agents => button(context.l10n.homeNew, _new),
-                _HomeTab.spaces => button(context.l10n.homeNewSpace, () => newSpace(context, client)),
+                _HomeTab.spaces => button(context.l10n.homeNewSpace, () async {
+                    if (await newSpace(context, client) && mounted) _openTerminal(this.context);
+                  }),
                 _HomeTab.machines =>
                   machines.isEmpty ? null : button(context.l10n.homeAddMachine, () => showMachinePage(context, client)),
               };
+
+        WidgetsBinding.instance.addPostFrameCallback((_) => homeButtonShown.value = fab != null);
 
         final Widget scaffold = PopScope(
           // Back leaves the selection first, then the search, then goes to Agents.
@@ -942,7 +904,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
                                 if (fab != null) Positioned(right: 16, bottom: 16, child: fab),
                               ]),
                             ),
-                            if (navBar != null) navBar,
+                            if (navBar != null) CompositedTransformTarget(link: homeBottomBarLink, child: navBar),
                           ]),
                         ),
                         const VerticalDivider(width: 1),
@@ -990,7 +952,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     }
     Widget header(String text) => Padding(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-          child: Text(text, style: theme.textTheme.titleSmall?.copyWith(color: theme.colorScheme.primary)),
+          child: Text(text, style: theme.textTheme.titleSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
         );
     // Requests and the terminal go to the active machine, so a result switches to its own first.
     void open(String m, VoidCallback select) {
@@ -1017,10 +979,8 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
               final git = gitTail(ws, false, theme.colorScheme, l10n: context.l10n);
               final subtitleText = sub(m, [shortPath(ws.folder)]);
               return HoldMenu(
-                onMenu: (at) {
-                  if (client.machine != m) client.switchMachine(m);
-                  showWorkspaceContextMenu(context, client, ws, at, onShow: () => _openTerminal(context));
-                },
+                onMenu: (at) =>
+                    showWorkspaceContextMenu(context, client, ws, at, on: m, onShow: () => _openTerminal(context)),
                 child: ListTile(
                   leading: SizedBox.square(
                     dimension: 40,
@@ -1655,14 +1615,14 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
   Widget _empty(BuildContext context, IconData icon, String title, String body, Widget? action) {
     final theme = Theme.of(context);
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(32),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(icon, size: 48, color: theme.colorScheme.onSurfaceVariant),
             const SizedBox(height: 16),
-            Text(title, style: theme.textTheme.titleLarge),
+            Text(title, textAlign: TextAlign.center, style: theme.textTheme.titleLarge),
             const SizedBox(height: 8),
             Text(body,
                 textAlign: TextAlign.center,

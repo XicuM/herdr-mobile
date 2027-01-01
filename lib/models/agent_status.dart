@@ -32,8 +32,13 @@ enum AgentStatus {
   Color on(BuildContext context) => readable(context, color);
 
   /// [on], for a colour of the palette that's no status.
-  static Color readable(BuildContext context, Color color) {
-    if (Theme.of(context).brightness == Brightness.dark) return color;
+  static Color readable(BuildContext context, Color color) => readableOn(Theme.of(context).brightness, color);
+
+  /// The green of what's connected, added or to push.
+  static Color green(Brightness brightness) => readableOn(brightness, done.color);
+
+  static Color readableOn(Brightness brightness, Color color) {
+    if (brightness == Brightness.dark) return color;
     final hct = Hct.fromInt(color.value);
     return Color(TonalPalette.of(hct.hue, hct.chroma).get(40));
   }

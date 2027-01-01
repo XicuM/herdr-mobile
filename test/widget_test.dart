@@ -623,7 +623,7 @@ void main() {
       }
 
       expect(find.byType(NavigationBar), findsOneWidget);
-      expect(find.descendant(of: find.byType(FloatingActionButton), matching: find.byTooltip('New Agent')), findsOneWidget);
+      expect(find.descendant(of: find.byType(FloatingActionButton), matching: find.byTooltip('New agent')), findsOneWidget);
       await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Spaces')));
       await settle();
       expect(find.descendant(of: find.byType(WorkspaceList), matching: find.text('backend')), findsOneWidget);
@@ -4395,7 +4395,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       // Open + New sheet on Agents and pick Terminal.
-      await tester.tap(find.byTooltip('New Agent'));
+      await tester.tap(find.byTooltip('New agent'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('Terminal'), findsOneWidget);
@@ -5489,9 +5489,10 @@ class _Phase1Client extends HerdrClientService {
   }
 
   @override
-  Future<void> createWorkspace({String? folder, String? on}) async {
+  Future<String?> createWorkspace({String? folder, String? on}) async {
     createdWorkspaceOn = on;
     createdWorkspaceFolder = folder;
+    return 'w1:p1';
   }
 
   @override

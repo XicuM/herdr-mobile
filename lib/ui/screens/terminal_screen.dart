@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -387,7 +388,8 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
       return KeyEventResult.ignored;
     }
     if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
-      if (_history.isNotEmpty) {
+      // From further down what's typed it moves the caret, as in any text.
+      if (_history.isNotEmpty && (_historyIndex != -1 || _onFirstLine())) {
         if (_historyIndex == -1) _savedDraft = _message.text;
         if (_historyIndex + 1 < _history.length) {
           setState(() {
@@ -424,6 +426,15 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
       }
     }
     return KeyEventResult.ignored;
+  }
+
+  /// Whether the message box's caret is on its first line, as wrapped on screen.
+  bool _onFirstLine() {
+    final caret = _message.selection.extentOffset;
+    final box = _messageFocus.context?.findAncestorStateOfType<EditableTextState>()?.renderEditable;
+    if (caret <= 0 || box == null) return true;
+    return box.getLocalRectForCaret(TextPosition(offset: caret)).top <=
+        box.getLocalRectForCaret(const TextPosition(offset: 0)).top + 1;
   }
 
   /// Whether a message is being written here, in front of someone.
@@ -594,7 +605,13 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
       final isZoomReset = key == LogicalKeyboardKey.digit0 || key == LogicalKeyboardKey.numpad0;
 
       if (isZoomIn || isZoomOut || isZoomReset) {
-        if (event is! KeyUpEvent) {
+        if (event is! KeyUpEvent && _chat) {
+          // The chat's own text, between the sizes Settings has: its terminal is under it.
+          const sizes = [0.875, 1.0, 1.125];
+          final at = sizes.indexOf(client.chatOptions.textScale);
+          final to = isZoomReset || at < 0 ? 1 : (at + (isZoomIn ? 1 : -1)).clamp(0, sizes.length - 1);
+          client.setChatOptions(textScale: sizes[to]);
+        } else if (event is! KeyUpEvent) {
           if (isZoomIn) {
             client.setFontSize(client.fontSize + 1);
           } else if (isZoomOut) {
@@ -626,23 +643,25 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
     final lineHeight = widget.client.fontSize * 1.1;
     final pageLines = ((_terminal.viewHeight - 2).clamp(1, 100)).toDouble();
     if (key == LogicalKeyboardKey.pageUp || (allowAltKJ && key == LogicalKeyboardKey.keyK)) {
-      if (event is! KeyUpEvent) _scrollBy(pageLines * lineHeight);
+      if (event is! KeyUpEvent) _chat ? _chatScroller.pages(0.9) : _scrollBy(pageLines * lineHeight);
       return true;
     }
     if (key == LogicalKeyboardKey.pageDown || (allowAltKJ && key == LogicalKeyboardKey.keyJ)) {
-      if (event is! KeyUpEvent) _scrollBy(-pageLines * lineHeight);
+      if (event is! KeyUpEvent) _chat ? _chatScroller.pages(-0.9) : _scrollBy(-pageLines * lineHeight);
       return true;
     }
     if (key == LogicalKeyboardKey.home) {
-      if (event is! KeyUpEvent) _toBeginning();
+      if (event is! KeyUpEvent) _chat ? _chatScroller.toOldest() : _toBeginning();
       return true;
     }
     if (key == LogicalKeyboardKey.end) {
-      if (event is! KeyUpEvent) _toLive();
+      if (event is! KeyUpEvent) _chat ? _chatScroller.toLatest() : _toLive();
       return true;
     }
     return false;
   }
+
+  final _chatScroller = ChatScroller();
 
   /// Goes to the home screen's Spaces page: beside this when embedded, else back to it.
   void _openSpaces() {
@@ -698,7 +717,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                         ],
                         Expanded(
                           child: Text(
-                            currentWs?.displayName ?? 'Workspace',
+                            currentWs?.displayName ?? context.l10n.homeTabs,
                             style: theme.textTheme.titleLarge,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -832,7 +851,9 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                                             _closeChip(t, p, split);
                                           },
                                         ),
-                                        if (tabs.length > 1 && (p == null || p == panes.first))
+                                        if (tabs.where((t) => HerdrClientService.isAppTab(t.id)).length > 1 &&
+                                            HerdrClientService.isAppTab(t.id) &&
+                                            (p == null || p == panes.first))
                                           ReorderableDragStartListener(
                                             index: j,
                                             child: Padding(
@@ -986,6 +1007,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
     if (trimmed.startsWith('/')) _rememberCommand(trimmed, wsId);
     if (command != null) return true;
     _message.clear();
+    if (_boxFor != null) setState(() => _boxFor = null);
     if (files.isNotEmpty) setState(() => TerminalScreen._attachments.remove(_draftKey));
     if (text.trim().isNotEmpty) _rememberHistory(text, wsId);
     return true;
@@ -1173,11 +1195,9 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
     final file = client.sharedFile;
     if (file == null || client.selectedPaneId == null || !client.connected) return;
     client.sharedFile = null;
-    if (!_chat && client.canChat(client.machine, client.selectedPaneId!) && client.chatByDefault) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _setChat(true));
-    } else if (client.keyBar) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => client.setKeyBar(false));
-    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _showBox();
+    });
     _upload(file, failure: 'Could not attach that file');
   }
 
@@ -1364,7 +1384,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
         final scheme = theme.colorScheme;
         final mono = theme.textTheme.bodySmall?.copyWith(fontFamily: 'MesloLGS Nerd Font Mono', height: 1.4);
         // As the ↑↓ in the git line: green what it adds, the error colour what it takes away.
-        const addColor = Colors.green;
+        final addColor = AgentStatus.green(scheme.brightness);
         final git = ws.git!;
         return StatefulBuilder(
           builder: (context, setSheet) => DraggableScrollableSheet(
@@ -1397,7 +1417,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                         TextSpan(text: [git.name, git.branch ?? context.l10n.wsDetached].join(' · ')),
                         if (snap.hasData && files.isNotEmpty) ...[
                           TextSpan(text: ' · ${context.l10n.terminalFilesCount(files.length)} '),
-                          if (added > 0) TextSpan(text: ' +$added', style: const TextStyle(color: addColor)),
+                          if (added > 0) TextSpan(text: ' +$added', style: TextStyle(color: addColor)),
                           if (removed > 0) TextSpan(text: ' −$removed', style: TextStyle(color: scheme.error)),
                         ],
                       ])),
@@ -1468,7 +1488,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                               children: [
                                 Text.rich(
                                   TextSpan(children: [
-                                    if (plus > 0) TextSpan(text: '+$plus', style: const TextStyle(color: addColor)),
+                                    if (plus > 0) TextSpan(text: '+$plus', style: TextStyle(color: addColor)),
                                     if (plus > 0 && minus > 0) const TextSpan(text: ' '),
                                     if (minus > 0) TextSpan(text: '−$minus', style: TextStyle(color: scheme.error)),
                                   ]),
@@ -1519,8 +1539,25 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
     );
   }
 
+  /// The pane (`machine/pane`) whose message box shows though Settings hides it, until what was put there is sent.
+  String? _boxFor;
+
+  /// Settings' Hide message bar, where nothing was put in the box.
+  bool get _barHidden => widget.client.hideMessageTerminal && (_boxFor == null || _boxFor != _draftKey);
+
+  /// Brings the shown pane's message box, for something about to be put in it: its chat's, where that's the place to
+  /// write, else in place of the control keys.
+  void _showBox() {
+    final client = widget.client, pane = client.selectedPaneId;
+    if (_chat || pane == null) return;
+    if (client.chatByDefault && client.canChat(client.machine, pane)) return _setChat(true);
+    if (client.keyBar) client.setKeyBar(false);
+    if (client.hideMessageTerminal) setState(() => _boxFor = _draftKey);
+  }
+
   /// Inserts `@ref ` into the message box, preserves the draft, and focuses the composer.
   void _insertReference(String ref) {
+    _showBox();
     final current = _message.text;
     final prefix = current.isNotEmpty && !RegExp(r'\s$').hasMatch(current) ? ' ' : '';
     final updated = '$current$prefix@$ref ';
@@ -2051,10 +2088,11 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
               value: 'pane', child: ListTile(leading: const Icon(Icons.edit_outlined), title: Text(l10n.terminalRenamePane))),
         PopupMenuItem(
             value: 'tab', child: ListTile(leading: const Icon(Icons.edit_outlined), title: Text(l10n.terminalRenameTab))),
-        if (index > 0)
+        // The phone's own tabs stay after the app's, in no order to change.
+        if (index > 0 && HerdrClientService.isAppTab(tab.id))
           PopupMenuItem(
               value: 'left', child: ListTile(leading: const Icon(Icons.arrow_back), title: Text(l10n.terminalMoveLeft))),
-        if (index < tabs.length - 1)
+        if (index < tabs.length - 1 && HerdrClientService.isAppTab(tab.id) && HerdrClientService.isAppTab(tabs[index + 1].id))
           PopupMenuItem(
               value: 'right', child: ListTile(leading: const Icon(Icons.arrow_forward), title: Text(l10n.terminalMoveRight))),
         if (isAgent) ...[
@@ -2222,6 +2260,12 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
     return (tabs, tabs.indexWhere((t) => t.id == pane.tabId));
   }
 
+  /// Says it was copied, where the system doesn't itself.
+  void _copied() {
+    if (widget.client.systemShowsCopies) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.l10n.commonCopied)));
+  }
+
   void _copySelection() {
     // herdr repaints every cell, blanks included, so each row ends in spaces up to the terminal's width.
     // Real soft wraps (isWrapped) join straight onto the next row with nothing between them; otherwise,
@@ -2253,6 +2297,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
     }
     Clipboard.setData(ClipboardData(text: text.toString()));
     _controller.clearSelection();
+    _copied();
   }
 
   /// Where a selection handle points, in the terminal's box: under the selection's first cell, or after its
@@ -2470,6 +2515,33 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
       fullscreenDialog: true,
       builder: (_) => _FileView(path: path, text: file.text, lines: file.lines, line: line),
     ));
+  }
+
+  /// Opens a link of the chat's: a web page, or a file by its path, as in the terminal, at the line after it
+  /// (`:42` or `#L42`).
+  Future<void> _openLink(String link) async {
+    final client = widget.client, m = client.machine;
+    if (RegExp(r'^https?://', caseSensitive: false).hasMatch(link)) return client.openUrl(link);
+    var path = link.replaceFirst(RegExp(r'^file://', caseSensitive: false), '');
+    if (path.startsWith('#') || RegExp(r'^[A-Za-z][\w+.-]+:(?!\d)').hasMatch(path)) return; // mailto: and such
+    try {
+      path = Uri.decodeFull(path);
+    } catch (_) {
+      // A name with a % of its own.
+    }
+    final at = RegExp(r'(?:#L?|:)(\d+)[^/]*$').firstMatch(path);
+    if (at != null) path = path.substring(0, at.start);
+    final file = await client.readFile(m, path, cwd: client.cwdOf(m, client.selectedPaneId ?? ''));
+    if (!mounted) return;
+    if (file != null) {
+      Navigator.of(context).push(MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => _FileView(path: path, text: file.text, lines: file.lines, line: int.tryParse(at?[1] ?? '')),
+      ));
+      return;
+    }
+    if (Delivery.isBinaryName(path) && await client.downloadIfExists(m, path, paneId: client.selectedPaneId)) return;
+    if (mounted) _attachError(context.l10n.terminalCantOpen(path));
   }
 
   /// What the agent in [paneId] sent, oldest first; not what was tapped in its terminal.
@@ -3285,21 +3357,10 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
     );
   }
 
+  /// The shown pane's own agent: none for a shell, even split beside one, since what's picked goes to this pane.
   AgentModel? _currentAgent() {
-    final snapshot = widget.client.snapshot;
-    if (snapshot == null) return null;
-    final paneId = widget.client.selectedPaneId;
-    if (paneId != null) {
-      final agent = snapshot.agentOf(paneId);
-      if (agent != null) return agent;
-      final pane = snapshot.panes.where((p) => p.id == paneId).firstOrNull;
-      if (pane != null) {
-        final tabPanes = snapshot.panes.where((p) => p.tabId == pane.tabId).map((p) => p.id).toSet();
-        final agentInTab = snapshot.agents.where((a) => tabPanes.contains(a.paneId)).firstOrNull;
-        if (agentInTab != null) return agentInTab;
-      }
-    }
-    return null;
+    final pane = widget.client.selectedPaneId;
+    return pane == null ? null : widget.client.snapshot?.agentOf(pane);
   }
 
   Widget _hibernatedBanner(BuildContext context, String machine, HibernatedAgent h) {
@@ -3385,11 +3446,11 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
     final chat = _chat && unavailable == null;
     final keysOnly = pane != null &&
         client.canChat(client.machine, pane.id) &&
-        client.chatByDefault &&
-        !client.hideMessageTerminal;
+        client.chatByDefault;
+    final barHidden = _barHidden;
     // The keys type into the terminal, which a chat covers. With the chat as the place to write, the
     // terminal opens straight onto the control keys.
-    final keyBar = keysOnly ? !chat : (client.keyBar && !chat);
+    final keyBar = !chat && (keysOnly || client.keyBar || barHidden);
 
     // An agent just started, until it's there: its terminal may be asking something first. Not where agents
     // open in their terminals, which show that themselves.
@@ -3398,13 +3459,35 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
         client.isStarting(client.machine, client.selectedPaneId ?? '') &&
         _visiting != '${client.machine}/${client.selectedPaneId}';
 
-    final title = workspace == null ? 'workspace' : snapshot?.titleOf(workspace) ?? workspace.displayName;
+    // Hidden in Settings, the keys still come with the keyboard, and when the agent asks something: a phone has no
+    // other way to answer it. The keyboard's button is in the top bar then.
+    final showKeys =
+        keyBar && !starting && (!barHidden || _keyboardUp || currentAgent?.status == 'blocked');
+
+    // A sub-agent in no tab is in no space.
+    final title = workspace != null
+        ? snapshot?.titleOf(workspace) ?? workspace.displayName
+        : [
+            if (pane != null) ...[client.agentLabel(client.machine, pane.id), pane.terminalTitle, currentAgent?.name ?? ''],
+          ].firstWhere((t) => t.isNotEmpty, orElse: () => context.l10n.commonTerminal);
     final wsTabs = _tabs()?.$1 ?? const <TabModel>[];
     final wsPanes = snapshot == null || workspace == null
         ? const <PaneModel>[]
         : snapshot.panes.where((p) => p.workspaceId == workspace.id).toList();
     final showTabStrip = wsTabs.isNotEmpty || wsPanes.isNotEmpty;
     final appBarActions = <Widget>[
+      if (pane != null &&
+          unavailable == null &&
+          barHidden &&
+          keyBar &&
+          !showKeys &&
+          !starting &&
+          defaultTargetPlatform == TargetPlatform.android)
+        IconButton(
+          tooltip: context.l10n.terminalKeyboard,
+          icon: const Icon(Icons.keyboard_outlined),
+          onPressed: _openKeyboard,
+        ),
       if (workspace?.git case final git? when git.changed > 0)
         Padding(
           padding: const EdgeInsets.only(right: 4),
@@ -3521,7 +3604,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                         ),
                         // Its repo, branch and ↑↓, as Spaces shows on its line.
                         if (workspace != null)
-                          if (gitTail(workspace, false, scheme) case final git?)
+                          if (gitTail(workspace, false, scheme, l10n: context.l10n) case final git?)
                             DefaultTextStyle.merge(style: Theme.of(context).textTheme.bodySmall, child: git),
                       ],
                     ),
@@ -3622,6 +3705,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                                   onMenu: (at) => _showTabMenu(at, t, p, split, tabs, j),
                                   child: ReorderableDelayedDragStartListener(
                                     index: j,
+                                    enabled: HerdrClientService.isAppTab(t.id),
                                     // The full line on hover (manual: hover still shows, touch doesn't fight the hold menu).
                                     child: Tooltip(
                                       message: summary,
@@ -3761,6 +3845,30 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
       body: SafeArea(
         child: Column(
           children: [
+            // Why, over what was last seen, which stays to be read.
+            if (unavailable == null && !client.connected && !client.isOff(client.machine))
+              if (client.errorOf(client.machine) case final why?)
+                Material(
+                  color: scheme.errorContainer,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+                    child: Row(children: [
+                      Expanded(
+                        child: Text(
+                          '${context.l10n.terminalCantReach(client.nameOf(client.machine))}: $why',
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onErrorContainer),
+                        ),
+                      ),
+                      TextButton(
+                        style: TextButton.styleFrom(foregroundColor: scheme.onErrorContainer),
+                        onPressed: () => client.redial(client.machine),
+                        child: Text(context.l10n.commonRetry),
+                      ),
+                    ]),
+                  ),
+                ),
             if (pane != null && unavailable == null)
               if (client.hibernatedOf(pane.id, client.machine) case final h?)
                 _hibernatedBanner(context, client.machine, h),
@@ -3784,6 +3892,9 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                             const SizedBox(height: 8),
                             SelectableText(unavailable.$3,
                                 textAlign: TextAlign.center, style: TextStyle(color: scheme.onSurfaceVariant)),
+                            const SizedBox(height: 16),
+                            FilledButton.tonal(
+                                onPressed: () => client.redial(client.machine), child: Text(context.l10n.commonRetry)),
                           ],
                         ),
                       ),
@@ -3962,7 +4073,8 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                           shells: client.shellsOf(client.machine, pane!.id),
                           offline: _stale || !client.connected ? _ended ?? context.l10n.commonReconnecting : null,
                           background: background,
-                          onOpenUrl: client.openUrl,
+                          scroller: _chatScroller,
+                          onOpenUrl: _openLink,
                           onTerminal: () => _setChat(false, visit: true),
                           onRetry: (text) => _sendChat(text),
                           onSendNow: (p) => client.sendPending(client.machine, pane.id, p),
@@ -3974,10 +4086,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                                 if (a.path case final path?) AttachedImage.formatReference(agent, path).trimRight(),
                             ].join(' '));
                           },
-                          onCopied: () {
-                            if (client.systemShowsCopies) return;
-                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.l10n.commonCopied)));
-                          },
+                          onCopied: _copied,
                           onAnswerQuestion: _answerQuestion,
                           cachedAttachment: (path) => client.cachedAttachment(client.machine, path),
                           loadAttachment: (path) => client.loadAttachment(client.machine, pane.id, path),
@@ -4058,7 +4167,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
             // box and the control keys. The keys end with the keyboard's button, which shows or hides it.
             // A keyboard that is up stays up across the swap.
             // Neither while a chat starts: what's typed could answer what its agent asks.
-            if (!client.hideMessageTerminal && keyBar && !starting)
+            if (showKeys)
               CompositedTransformTarget(
                 link: _messageBar,
                 child: Container(
@@ -4077,7 +4186,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                     compact: _keyboardUp,
                     onKey: _key,
                     onText: _send,
-                    leave: keysOnly
+                    leave: keysOnly || barHidden
                         ? null
                         : IconButton(
                             tooltip: context.l10n.terminalMessageBox,
@@ -4141,7 +4250,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                   builder: (_, __) => _taskTray(currentAgent),
                 ),
               ),
-            if (currentAgent != null && pane != null && (chat || (!client.hideMessageTerminal && !keyBar)))
+            if (currentAgent != null && pane != null && (chat || !keyBar))
               ColoredBox(
                 color: background,
                 child: ListenableBuilder(
@@ -4150,7 +4259,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                 ),
               ),
             // The chat always has its box: it's the only way to write there.
-            if (chat || (!client.hideMessageTerminal && !keyBar && !starting))
+            if (chat || (!keyBar && !starting))
               CompositedTransformTarget(
                 // The undo snackbar sits above the message bar, as Gmail's sits above its composer.
                 link: _messageBar,

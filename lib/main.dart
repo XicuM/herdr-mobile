@@ -76,7 +76,7 @@ class HerdrMobileApp extends StatelessWidget {
     return ListenableBuilder(
       listenable: client,
       builder: (_, home) {
-        final key = (client.seed, client.systemBackground, client.pickedSeed, client.systemSeed);
+        final key = (client.seed, client.systemBackground, client.pickedSeed, client.systemSeed, client.systemPalette);
         if (_themes?.$1 != key) _themes = (key, theme(Brightness.light), theme(Brightness.dark));
         return MaterialApp(
           onGenerateTitle: (context) => context.l10n.appTitle,

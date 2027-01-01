@@ -28,9 +28,9 @@
 - 💬 **Agents like chats**: every agent on every machine in one list, in Herdr's sections (Needs you, Done,
   Working, Monitoring, Idle), each with its summary and how long ago it changed. Helpers fold under the agent
   that started them. Search finds agents, spaces, tabs and machines.
-- 👆 **Swipe and select**: swipe a row to mark it read or unread, or to close it (pick what each side does in
-  Settings: read, pin, mute, close). Long-press to select several. Pins and read marks are Herdr's, so the
-  desktop sees them too. Closing is undoable.
+- 👆 **Select and act**: hold agents to select several, then pin, mute, mark read or unread, hibernate or close
+  them. Pins and read marks are Herdr's, so the desktop sees them too. Closing is undoable. Swipe sideways
+  between Agents, Spaces and Machines.
 - ⚡ **The real terminal**: each agent's terminal is streamed from herdr-core with its history, so scrolling back
   is instant. Its tabs, and the panes of a split, sit under the top bar as chips. Tap a link to open it, a file
   path to read the file at that line, or a terminal's address (`t7`) to go there. Pinch to zoom.
