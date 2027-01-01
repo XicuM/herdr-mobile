@@ -114,7 +114,15 @@ void main() {
     final link = await HcLink.local();
     final client = HerdrClientService()..setMachines(['local'], [], ['local']);
     await client.connectForTesting('local', link);
-    final claudes = [for (final a in client.snapshotOf('local')!.agents) if (client.canChat('local', a.paneId)) a.paneId];
+    // Not one made up by these tests, run from elsewhere at the same time.
+    final fake = {
+      for (final t in (await link.call('terminal.list') as Map)['terminals'] as List)
+        if ((t['labels'] as Map?)?['herdr-mobile-test'] != null) t['address']
+    };
+    final claudes = [
+      for (final a in client.snapshotOf('local')!.agents)
+        if (client.canChat('local', a.paneId) && !fake.contains(a.paneId)) a.paneId
+    ];
     for (final pane in claudes) {
       final feed = client.chatFeed('local', pane);
       await feed.poll();
@@ -157,6 +165,69 @@ void main() {
       client.dispose();
     }
   }, skip: !local || Platform.environment['HC_BLOCKED_TEST'] != '1');
+
+  test('A message whose connection is cut on the way arrives once, and a file goes on from where it was', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    SharedPreferences.setMockInitialValues({});
+    var link = await HcLink.local();
+    final client = HerdrClientService()..setMachines(['local'], [], ['local']);
+    await client.connectForTesting('local', link);
+    final run = await link.call('terminal.run', {
+      'argv': ['bash', '-c', r'''printf '\033]7501;state=idle:app=claude-code\007'; stty -echo; while read -r x; do echo "got:$x"; done'''],
+      'bg': true,
+      'labels': {'herdr-mobile-test': '1'},
+    }) as Map;
+    final address = (run['terminal'] ?? run)['address'] as String;
+    Future<void> cut() async {
+      link.dispose();
+      client.setConnectedForTesting('local', false);
+      await Future.delayed(const Duration(milliseconds: 300));
+      link = await HcLink.local();
+      await client.connectForTesting('local', link);
+    }
+
+    try {
+      for (var i = 0; i < 50 && !client.canChat('local', address); i++) {
+        await Future.delayed(const Duration(milliseconds: 100));
+      }
+      expect(client.canChat('local', address), isTrue);
+      final feed = client.chatFeed('local', address);
+      final cuts = [0, 8, 15, 25, 40, 70, 120, 400];
+      for (final ms in cuts) {
+        final p = feed.sending('cut after $ms');
+        client.sendPending('local', address, p).ignore();
+        await Future.delayed(Duration(milliseconds: ms));
+        await cut();
+        for (var i = 0; i < 300 && !p.sent && p.error == null; i++) {
+          await Future.delayed(const Duration(milliseconds: 100));
+        }
+        expect((p.sent, p.error), (true, null), reason: '$ms');
+      }
+      final bytes = Uint8List.fromList([for (var i = 0; i < 1500000; i++) (i * 7 + i ~/ 999) % 256]);
+      final up = client.uploadOnce((name: 'a b.bin', bytes: bytes), 'local', address);
+      await Future.delayed(const Duration(milliseconds: 150));
+      await cut();
+      final path = (await up)!;
+      expect(path, endsWith('a-b.bin'));
+      expect(await File(path).readAsBytes(), bytes);
+
+      await Future.delayed(const Duration(seconds: 1));
+      final screen = '${((await link.call('terminal.read', {'terminal': address})) as Map)['text']}';
+      // Never twice, whenever it was cut.
+      for (final ms in cuts) {
+        final times = RegExp('got:cut after $ms\$', multiLine: true).allMatches(screen).length;
+        // ignore: avoid_print
+        print('cut after $ms ms: arrived $times');
+        expect(times, lessThanOrEqualTo(1), reason: screen);
+      }
+      expect(RegExp('got:').allMatches(screen).length, greaterThanOrEqualTo(cuts.length - 1), reason: screen);
+      feed.dispose();
+    } finally {
+      await link.call('terminal.kill', {'terminal': address}).catchError((_) => null);
+      client.dispose();
+      link.dispose();
+    }
+  }, skip: !local, timeout: const Timeout(Duration(seconds: 90)));
 
   test('New starts an agent in its space\'s folder, and it can be named', () async {
     TestWidgetsFlutterBinding.ensureInitialized();

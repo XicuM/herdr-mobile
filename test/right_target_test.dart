@@ -382,11 +382,11 @@ void main() {
       if (method != 'machine.exec') return null;
       final argv = (p['argv'] as List).cast<String>();
       if (argv.first != 'git' && argv.first != 'sh') return null;
-      final r = Process.runSync(argv.first, argv.sublist(1));
+      final r = Process.runSync(argv.first, argv.sublist(1), stdoutEncoding: null); // it may come packed
       ran++;
       return {
         'code': r.exitCode,
-        'stdout': base64.encode(utf8.encode('${r.stdout}')),
+        'stdout': base64.encode(r.stdout as List<int>),
         'stderr': base64.encode(utf8.encode('${r.stderr}')),
       };
     });

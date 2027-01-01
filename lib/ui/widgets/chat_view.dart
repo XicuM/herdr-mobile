@@ -597,7 +597,7 @@ class _ChatViewState extends State<ChatView> {
             onEdit: p.error == null || widget.onEdit == null
                 ? null
                 : (text, attachments) {
-                    widget.feed.discard(p);
+                    widget.feed.discard(p, keepFiles: true);
                     widget.onEdit!(text, attachments);
                   },
             onCopied: widget.onCopied,
@@ -619,26 +619,38 @@ class _ChatViewState extends State<ChatView> {
       );
     }
     final scheme = Theme.of(context).colorScheme;
-    final trouble = p.error ?? (p.late ? context.l10n.chatNotConfirmed : null);
+    final trouble = p.error ?? (widget.feed.isLate(p) ? context.l10n.chatNotConfirmed : null);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
         bubble(),
         if (trouble == null)
-          Text(context.l10n.commonSending, style: Theme.of(context).textTheme.bodySmall)
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            // One waiting for a connection can still be taken back.
+            if (!p.sent && widget.offline != null)
+              TextButton(onPressed: () => widget.feed.discard(p), child: Text(context.l10n.commonDismiss)),
+            Text(
+                p.sent
+                    ? context.l10n.chatSent
+                    : widget.offline != null
+                        ? context.l10n.chatWaitingForConnection
+                        : context.l10n.commonSending,
+                style: Theme.of(context).textTheme.bodySmall),
+            const SizedBox(width: 4),
+            Icon(p.sent ? Icons.check : Icons.schedule, size: 14, color: scheme.onSurfaceVariant),
+          ])
         else ...[
           Text(trouble,
               textAlign: TextAlign.end, style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: scheme.error)),
           Wrap(children: [
             TextButton(onPressed: widget.onTerminal, child: Text(context.l10n.commonTerminal)),
-            if (p.error != null)
-              TextButton(
-                onPressed: () {
-                  widget.feed.discard(p);
-                  widget.onRetry(p.text);
-                },
-                child: Text(context.l10n.commonSendAgain),
-              ),
+            TextButton(
+              onPressed: () {
+                widget.feed.discard(p, keepFiles: true);
+                widget.onRetry(p.text);
+              },
+              child: Text(context.l10n.commonSendAgain),
+            ),
             TextButton(onPressed: () => widget.feed.discard(p), child: Text(context.l10n.commonDismiss)),
           ]),
         ],

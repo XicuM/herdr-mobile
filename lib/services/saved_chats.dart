@@ -3,6 +3,10 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import '../models/transcript.dart';
+import 'outbox.dart';
+
+/// A message not sent yet, as it's kept. One of a version that gave them no [id] has none.
+typedef KeptMessage = ({String text, bool queued, String? id, bool tried, DateTime at});
 
 /// The end of a transcript as [ChatFeed] read it: whose it is, its session, the lines from [first] to [last], and the last
 /// one's checksum, which is what a later read goes on from.
@@ -57,7 +61,9 @@ class SavedChats {
 
   String _queue(String m, String pane) => '${_machineDir(m)}/${Uri.encodeComponent(pane)}.queue';
 
-  String _attachmentPath(String m, String remotePath) => '${_machineDir(m)}/files/${hash(remotePath)}';
+  /// What's still to be uploaded is the only copy there is: it's kept apart, and no clearing nor trimming takes it.
+  String _attachmentPath(String m, String remotePath) =>
+      '${_machineDir(m)}/${Outbox.isRef(remotePath) ? 'outbox' : 'files'}/${hash(remotePath)}';
 
   /// 64-bit FNV-1a hex hash mapping any remote path to a safe filename.
   static String hash(String s) {
@@ -156,15 +162,18 @@ class SavedChats {
   void deleteChat(String m, String pane) => _delete(_chat(m, pane));
 
   /// Keeps the messages of [pane]'s chat that aren't sent yet, queued or not known to have arrived.
-  void savePending(String m, String pane, List<({String text, bool queued})> messages) {
+  void savePending(String m, String pane, List<KeptMessage> messages) {
     final path = _queue(m, pane);
     if (messages.isEmpty) return _delete(path);
-    _write(path, jsonEncode([for (final p in messages) {'text': p.text, 'queued': p.queued}]));
+    _write(path, jsonEncode([
+      for (final p in messages)
+        {'text': p.text, 'queued': p.queued, 'id': p.id, 'tried': p.tried, 'at': p.at.millisecondsSinceEpoch}
+    ]));
   }
 
   /// [m]'s messages not sent yet, by terminal.
-  Map<String, List<({String text, bool queued})>> pending(String m) {
-    final out = <String, List<({String text, bool queued})>>{};
+  Map<String, List<KeptMessage>> pending(String m) {
+    final out = <String, List<KeptMessage>>{};
     try {
       final d = Directory(_machineDir(m));
       if (!d.existsSync()) return out;
@@ -173,7 +182,16 @@ class SavedChats {
         try {
           final list = jsonDecode(_read(f.path) ?? '[]') as List;
           final pane = Uri.decodeComponent(f.uri.pathSegments.last.replaceFirst(RegExp(r'\.queue$'), ''));
-          out[pane] = [for (final p in list) (text: p['text'] as String, queued: p['queued'] == true)];
+          out[pane] = [
+            for (final p in list)
+              (
+                text: p['text'] as String,
+                queued: p['queued'] == true,
+                id: p['id'] as String?,
+                tried: p['tried'] == true,
+                at: DateTime.fromMillisecondsSinceEpoch(p['at'] as int? ?? 0),
+              )
+          ];
         } catch (e) {
           debugPrint('Reading ${f.path} failed: $e');
         }
@@ -240,6 +258,27 @@ class SavedChats {
     _run(_trimAttachments);
   }
 
+  void deleteAttachment(String m, String remotePath) {
+    final path = _attachmentPath(m, remotePath);
+    _writingBytes.remove(path);
+    _run(() async {
+      final f = File(path);
+      if (!_writingBytes.containsKey(path) && await f.exists()) await f.delete();
+    });
+  }
+
+  /// Lets go of [m]'s files to upload that no message waits for, as of one dismissed: all but [refs].
+  void keepOutbox(String m, Iterable<String> refs) {
+    final keep = {for (final r in refs) _attachmentPath(m, r)};
+    _run(() async {
+      final d = Directory('${_machineDir(m)}/outbox');
+      if (!await d.exists()) return;
+      await for (final f in d.list()) {
+        if (f is File && !keep.contains(f.path) && !_writingBytes.containsKey(f.path)) await f.delete();
+      }
+    });
+  }
+
   /// Lets go of the cached attachments read longest ago when total size exceeds [maxAttachmentBytes].
   Future<void> _trimAttachments() async {
     if (!await dir.exists()) return;
@@ -272,17 +311,18 @@ class SavedChats {
 
   /// Forgets everything.
   Future<void> clear() {
-    _deleteAll(dir);
+    _deleteAll(dir, outbox: false);
     return _io;
   }
 
-  void _deleteAll(Directory d) {
+  void _deleteAll(Directory d, {bool outbox = true}) {
+    bool spared(String path) => !outbox && path.contains('/outbox/');
     _writing.removeWhere((path, _) => path.startsWith('${d.path}/'));
-    _writingBytes.removeWhere((path, _) => path.startsWith('${d.path}/'));
+    _writingBytes.removeWhere((path, _) => path.startsWith('${d.path}/') && !spared(path));
     _run(() async {
       if (!await d.exists()) return;
       await for (final f in d.list(recursive: true)) {
-        if (f is File && !_writing.containsKey(f.path) && !_writingBytes.containsKey(f.path)) await f.delete();
+        if (f is File && !spared(f.path) && !_writing.containsKey(f.path) && !_writingBytes.containsKey(f.path)) await f.delete();
       }
     });
   }

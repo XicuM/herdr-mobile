@@ -1264,9 +1264,6 @@ class AppLocalizationsCa extends AppLocalizations {
       'Si triga molt, potser l\'agent pregunta alguna cosa abans, com ara si confiar en la carpeta.';
 
   @override
-  String get terminalNotConnected => 'Sense connexió';
-
-  @override
   String get terminalAnswerAbove => 'Respon la pregunta de dalt';
 
   @override
@@ -1317,6 +1314,18 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get chatLoadEarlier => 'Carrega missatges anteriors';
+
+  @override
+  String get chatSent => 'Enviat';
+
+  @override
+  String get chatWaitingForConnection => 'Esperant connexió';
+
+  @override
+  String get terminalSendsLater => 'Sense connexió: s\'enviarà quan torni';
+
+  @override
+  String get terminalCommandOffline => 'Les ordres necessiten connexió';
 
   @override
   String get chatNotConfirmed =>

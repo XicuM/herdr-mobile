@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import '../models/transcript.dart';
+import 'outbox.dart';
 import 'saved_chats.dart';
 
 /// What a command run on the agent's machine wrote; [truncated] when it wrote more than herdr-core keeps.
@@ -10,22 +11,55 @@ enum ChatState { loading, ready, empty, unavailable }
 
 /// A message sent from the chat, until the transcript shows the agent has it.
 class PendingMessage {
-  PendingMessage(this.text, this._known, {this.queued = false}) : at = DateTime.now();
+  PendingMessage(this.text, this._known, {this.queued = false})
+      : at = DateTime.now(),
+        id = Outbox.newId(),
+        _kept = false;
+
+  /// One kept from before the app closed.
+  PendingMessage.kept(this.text, {required this.id, required this.at, required this.queued, required this.tried})
+      : _known = {},
+        _kept = true;
+
   String text;
   DateTime at;
+
+  /// Waits for its agent's turn to end.
   bool queued;
 
+  /// What its computer knows it by, so trying it again never types it twice.
+  final String id;
+
+  /// It has been on its way once, so it may have arrived.
+  bool tried = false;
+
+  /// Something else sends it (`/new` with a prompt), and it isn't tried again by itself.
+  bool byHand = false;
+
+  /// It took its files' upload to be sent, so its agent may be at something else by then.
+  bool hadFiles = false;
+
+  /// On its way, or waiting for a connection to be.
+  bool get waiting => !queued && !sent && !byHand && error == null;
+
   /// The agent's terminal took it: only its transcript is still to show it.
-  bool sent = false;
+  bool get sent => sentAt != null;
+  set sent(bool now) => sentAt = now ? sentAt ?? DateTime.now() : null;
+  DateTime? sentAt;
 
   /// The person's messages already there, which can't be this one.
   final Set<String> _known;
 
+  /// What was there when it was written isn't known: its time says which can't be it.
+  final bool _kept;
+
+  bool _canBe(ChatMessage i) =>
+      !_known.contains(i.id) &&
+      // The two clocks may differ some.
+      (!_kept || i.time == null || i.time!.isAfter(at.subtract(const Duration(minutes: 2))));
+
   /// Why it wasn't sent, if it wasn't.
   String? error;
-
-  /// Long enough that it should have shown up.
-  bool get late => !queued && DateTime.now().difference(at) > const Duration(seconds: 12);
 }
 
 /// Follows the transcript of the agent running as [pid] on a machine, through [exec].
@@ -45,6 +79,7 @@ class ChatFeed extends ChangeNotifier {
     SavedChat? saved,
     this.save,
     this.onPending,
+    this.onDiscard,
     this.onDispose,
     this.screenModel,
   }) : pending = pending ?? [] {
@@ -70,6 +105,9 @@ class ChatFeed extends ChangeNotifier {
 
   /// Called when [pending] changes, to keep what isn't sent yet.
   final VoidCallback? onPending;
+
+  /// Called with a message let go of for good, whose files needn't be kept either.
+  final void Function(PendingMessage p)? onDiscard;
   final VoidCallback? onDispose;
 
   /// The model the agent's screen names, asked while the transcript names none.
@@ -87,6 +125,19 @@ class ChatFeed extends ChangeNotifier {
   /// are written), only one period in [restEvery] reads: what then changes with no event, as `/clear` or a
   /// rewind on the computer, shows that much later.
   static const settleTicks = 3, restEvery = 8;
+
+  /// Periods the read under way has taken, and those to leave free after it: on a slow connection reads leave it
+  /// as much time as they take, for everything else to go through.
+  int _taking = 0, _free = 0;
+
+  /// When the last read that worked began.
+  DateTime? _readAt;
+
+  /// [p] should have shown up: the transcript, read well after the terminal took it, doesn't have it.
+  bool isLate(PendingMessage p) => switch ((p.sentAt, _readAt)) {
+        (final sent?, final read?) => read.difference(sent) > const Duration(seconds: 12),
+        _ => false,
+      };
 
   /// Periods since anything new, or since a read was asked for.
   int _ticks = 0;
@@ -108,6 +159,14 @@ class ChatFeed extends ChangeNotifier {
 
   void _tick() {
     _ticks++;
+    if (_busy) {
+      _taking++; // it brings what's new
+      return;
+    }
+    if (_free > 0) {
+      _free--;
+      return;
+    }
     if (_slow && _ticks > settleTicks && (_ticks - settleTicks) % restEvery != 0) return;
     _read();
   }
@@ -257,7 +316,7 @@ class ChatFeed extends ChangeNotifier {
 
   /// Reads what's new now, and often for a while.
   Future<void> poll() {
-    _ticks = 0;
+    _ticks = _free = 0;
     return _read();
   }
 
@@ -285,9 +344,11 @@ class ChatFeed extends ChangeNotifier {
       const why = "This agent's process isn't known yet.";
       return _lines.isEmpty ? _unavailable(why) : _failed(why); // what's here can be read meanwhile
     }
+    final began = DateTime.now();
     try {
       final r = await _fetch(_args(['$p', _session, '$_last', _sum.isEmpty ? '-' : _sum, '$_page', '0']));
       if (_disposed) return;
+      if (state != ChatState.unavailable) _readAt = began;
       if (r == null) return; // said why
       final wasStale = stale;
       _failures = 0;
@@ -314,6 +375,9 @@ class ChatFeed extends ChangeNotifier {
       }
     } catch (e) {
       _failed(e);
+    } finally {
+      _free = _taking;
+      _taking = 0;
     }
   }
 
@@ -425,8 +489,10 @@ class ChatFeed extends ChangeNotifier {
   /// Moves a queued message into sending state and resets its confirmation timer.
   void markSending(PendingMessage p) {
     p.queued = false;
-    p.at = DateTime.now();
-    p._known.addAll(_mine());
+    if (!p.tried) {
+      p.at = DateTime.now();
+      p._known.addAll(_mine());
+    }
     _pendingChanged();
   }
 
@@ -441,21 +507,27 @@ class ChatFeed extends ChangeNotifier {
     _pendingChanged();
   }
 
-  void discard(PendingMessage p) {
+  /// Lets go of [p], and of its files unless it goes on somewhere else ([keepFiles]).
+  void discard(PendingMessage p, {bool keepFiles = false}) {
     pending.remove(p);
+    if (!keepFiles) onDiscard?.call(p);
     _pendingChanged();
   }
+
+  /// A message of [pending] changed outside of here.
+  void pendingChanged() => _pendingChanged();
 
   /// Lets go of each pending message the transcript now has, one for one.
   void _settle() {
     final taken = <String>{}, before = pending.length;
     pending.removeWhere((p) {
-      if (p.error != null || p.queued) return false;
+      // One kept and never tried can't be there, whatever was said before in its words.
+      if (p.error != null || p.queued || (p._kept && !p.tried)) return false;
       final text = _words(p.text);
       final pendingParsed = extractMessageAttachments(p.text);
       final pendingClean = _words(pendingParsed.text);
       for (final i in items) {
-        if (i is! ChatMessage || !i.mine || p._known.contains(i.id) || taken.contains(i.id)) continue;
+        if (i is! ChatMessage || !i.mine || !p._canBe(i) || taken.contains(i.id)) continue;
         var matched = _words(i.text).contains(text);
         if (!matched && pendingParsed.attachments.isNotEmpty) {
           final itemParsed = extractMessageAttachments(i.text, extra: i.attachments);

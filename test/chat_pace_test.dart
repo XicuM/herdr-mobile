@@ -65,6 +65,23 @@ void main() {
     });
   }
 
+  testWidgets('On a slow connection reads leave it as long as they take', (tester) async {
+    var begun = 0;
+    final feed = ChatFeed(pid: () => 7, exec: (argv) async {
+      begun++;
+      await Future.delayed(const Duration(seconds: 7));
+      return exec(argv);
+    })..agentIs('working', 1);
+    addTearDown(feed.dispose);
+    feed.start();
+    await during(tester, 60);
+    expect(begun, inInclusiveRange(4, 5)); // not one after another
+    feed.poll();
+    expect(begun, inInclusiveRange(5, 6)); // one asked for doesn't wait
+    feed.stop();
+    await during(tester, 20);
+  });
+
   testWidgets('News, a turn, a status or a read asked for bring back the 2 s', (tester) async {
     final feed = await open(tester, 'idle');
     await during(tester, 6);

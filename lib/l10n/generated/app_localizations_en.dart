@@ -1256,9 +1256,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'If this takes long, the agent may be asking something first, such as whether to trust the folder.';
 
   @override
-  String get terminalNotConnected => 'Not connected';
-
-  @override
   String get terminalAnswerAbove => 'Answer the question above';
 
   @override
@@ -1307,6 +1304,18 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get chatLoadEarlier => 'Load earlier messages';
+
+  @override
+  String get chatSent => 'Sent';
+
+  @override
+  String get chatWaitingForConnection => 'Waiting for a connection';
+
+  @override
+  String get terminalSendsLater => 'Not connected: it sends when it\'s back';
+
+  @override
+  String get terminalCommandOffline => 'Commands need a connection';
 
   @override
   String get chatNotConfirmed =>

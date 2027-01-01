@@ -20,6 +20,7 @@ import '../../services/attached_image.dart';
 import '../../services/chat_feed.dart';
 import '../../services/harness_models.dart';
 import '../../services/herdr_client.dart';
+import '../../services/outbox.dart';
 import '../../services/pty_channel.dart';
 import '../../services/question_answer.dart';
 import 'agents_home_screen.dart';
@@ -719,10 +720,17 @@ class _TerminalScreenState extends State<TerminalScreen> {
   bool _sendMessage([String? command]) {
     final typed = command ?? _message.text;
     final files = command == null ? _attached : const <Attachment>[];
-    if (files.any((a) => a.path == null)) return false; // still uploading: it would go without it
-    final text = _withReferences(typed, files);
     final fromChat = _chat;
-    if ((_ptyChannel == null && !fromChat) || !widget.client.connected) return false;
+    final slash = typed.trim().startsWith('/');
+    // A chat's message takes its files along, uploaded yet or not, and waits for a connection if there's none.
+    if (files.any((a) => a.path == null) && (!fromChat || slash)) return false;
+    if (!fromChat && (_ptyChannel == null || !widget.client.connected)) return false;
+    if (!widget.client.connected && slash) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(context.l10n.terminalCommandOffline)));
+      return false;
+    }
+    final text = _withReferences(typed, files);
     // Its Enter would answer what Claude asks about the switch; a chat message waits for it instead.
     final pane = widget.client.selectedPaneId;
     if (pane != null &&
@@ -742,7 +750,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     // Slash commands often open a menu, which only the terminal shows.
     if (_chat && typed.trim().startsWith('/') && !_isNewChatCommand(typed)) _setChat(false, visit: true);
     final chat = _chat;
-    if (chat && (text.trim().isEmpty || _currentAgent()?.status == 'blocked')) return false;
+    if (chat && (text.trim().isEmpty || (widget.client.connected && _currentAgent()?.status == 'blocked'))) return false;
     // A new conversation would take the messages meant for this one.
     if (chat && _isNewChatCommand(text) && (_feed?.pending.any((p) => p.queued || p.error != null) ?? false)) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -821,7 +829,9 @@ class _TerminalScreenState extends State<TerminalScreen> {
   String _withReferences(String text, List<Attachment> files) {
     if (files.isEmpty) return text;
     final agent = _currentAgent()?.name;
-    final refs = files.map((a) => AttachedImage.formatReference(agent, a.path!)).join().trimRight();
+    final refs = files
+        .map((a) => AttachedImage.formatReference(agent, a.path ?? widget.client.holdFile(a.file, widget.client.machine)))
+        .join().trimRight();
     return text.trim().isEmpty ? refs : '${text.trimRight()} $refs';
   }
 
@@ -966,7 +976,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
   void _takeSharedFile() {
     final client = widget.client;
     final file = client.sharedFile;
-    if (file == null || client.selectedPaneId == null || !client.connected) return;
+    if (file == null || client.selectedPaneId == null || (!client.connected && !_chat)) return;
     client.sharedFile = null;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _showBox();
@@ -981,7 +991,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
 
   bool _picking = false; // the file picker is open
 
-  /// Puts [file] beside the pane's terminal ([HerdrClientService.uploadFile]), shown above the box
+  /// Puts [file] beside the pane's terminal ([HerdrClientService.uploadOnce]), shown above the box
   /// meanwhile and until it's sent, or types its reference into the pane's own prompt when
   /// [intoTerminal]: nothing binary ever reaches a pane, the agent opens the file. [failure] starts the
   /// error shown (or returned when [reportError] is false).
@@ -995,9 +1005,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
     try {
       AttachedImage.checkSize(file.bytes.length);
       if (!intoTerminal) setState(() => (TerminalScreen._attachments[key] ??= []).add(attachment));
-      final path = attachment.path = await client.uploadFile(file);
+      final path = attachment.path = await client.uploadOnce(file, m, pane);
       if (path == null) return null; // reported through onError
-      client.cacheAttachment(m, path, file.bytes);
       if (intoTerminal && mounted) _pasteFromClipboard(AttachedImage.formatReference(_currentAgent()?.name, path));
       return null;
     } catch (e) {
@@ -1030,7 +1039,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
   /// read first, and [Clipboard.getData] is not asked at all: an image has no text to find, and that
   /// ask is a round trip through the desktop's clipboard to whoever owns it.
   void _pasteClipboardImage() {
-    if (!widget.client.connected) return;
+    if (!widget.client.connected && !_chat) return;
     () async {
       try {
         final bytes = await AttachedImage.readClipboardImage();
@@ -1343,8 +1352,20 @@ class _TerminalScreenState extends State<TerminalScreen> {
 
   /// Moves a queued message back into the composer box so the user can edit it.
   void _editQueued(PendingMessage p) {
-    _feed?.discard(p);
-    _editInBox(p.text);
+    final client = widget.client, pane = client.selectedPaneId;
+    if (pane == null) return;
+    _feed?.discard(p, keepFiles: true);
+    _editWithFiles(p.text);
+  }
+
+  /// [_editInBox], with the files [text] still waits for attached again.
+  void _editWithFiles(String text) {
+    final client = widget.client;
+    final (said, files) = client.takeBack(client.machine, client.selectedPaneId ?? '', text);
+    _editInBox(said);
+    for (final f in files) {
+      _upload(f, failure: 'Could not attach ${f.name}');
+    }
   }
 
   /// Puts [text] in the message box to edit, after what's already there.
@@ -1361,6 +1382,10 @@ class _TerminalScreenState extends State<TerminalScreen> {
     if (Platform.isAndroid) SystemChannels.textInput.invokeMethod<void>('TextInput.show').ignore();
   }
 
+  /// [text] with the files still to be uploaded by their names.
+  static String _asRead(String text) => [text, ...Outbox.refsIn(text)]
+      .reduce((said, ref) => said.replaceFirst(ref, ref.split('/').last));
+
   /// Collapsible Material 3 tonal card showing queued messages directly above the composer.
   Widget _queuedTray(AgentModel agent, String paneId) {
     final feed = _feed;
@@ -1375,7 +1400,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final client = widget.client;
-    final disabled = _stale || !client.connected || agent.status == 'blocked';
+    final disabled = !client.connected || agent.status == 'blocked';
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 4, 8, 2),
       child: Material(
@@ -1418,7 +1443,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                   ),
                                   const SizedBox(height: 1),
                                   Text(
-                                    queued.first.text,
+                                    _asRead(queued.first.text),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: theme.textTheme.bodyMedium,
@@ -1453,7 +1478,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                             Divider(height: 1, color: scheme.outlineVariant),
                             const SizedBox(height: 10),
                           ],
-                          Text(queued[i].text, style: theme.textTheme.bodyMedium),
+                          Text(_asRead(queued[i].text), style: theme.textTheme.bodyMedium),
                           const SizedBox(height: 10),
                           Wrap(
                             alignment: WrapAlignment.end,
@@ -1957,7 +1982,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
       onSendNow: (p) => client.sendPending(m, paneId, p),
       onEdit: (text, attachments) {
         final agent = client.snapshot?.agentOf(paneId)?.name;
-        _editInBox([
+        _editWithFiles([
           if (text.isNotEmpty) text,
           for (final a in attachments)
             if (a.path case final path?) AttachedImage.formatReference(agent, path).trimRight(),
@@ -2676,6 +2701,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
       _termFocus.canRequestFocus = true;
       _view.currentState?.requestKeyboard();
       _termFocus.canRequestFocus = false;
+    } else if (keyboardUp) {
+      _messageFocus.requestFocus();
     }
     _visiting = visit ? '${widget.client.machine}/$pane' : null;
     if (visit) {
@@ -2760,7 +2787,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
         ),
       );
     }
-    if (_modelsFor != null && _modelsFor == _draftKey && client.connected) {
+    if (_chat && _modelsFor != null && _modelsFor == _draftKey && client.connected) {
       final model = client.activeModelFor(m, paneId, agent.name, _feed?.model);
       final effort = client.activeEffortFor(m, paneId, agent.name, model: model, transcriptEffort: _feed?.effort);
       return TapRegion(
@@ -2877,7 +2904,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     }
     if (trimmed.startsWith('/new ')) {
       final prompt = trimmed.substring(4).trim();
-      final p = feed.sending(prompt);
+      final p = feed.sending(prompt)..byHand = true;
       final error = await client.sendChat(client.machine, pane, text);
       if (error != null) {
         p.text = text; // sending it again starts the new conversation too
@@ -2899,8 +2926,10 @@ class _TerminalScreenState extends State<TerminalScreen> {
       feed.queue(text);
       return;
     }
+    // After those already on their way, so they arrive in order.
+    final after = feed.pending.any((p) => p.waiting);
     final p = feed.sending(text);
-    await client.sendPending(client.machine, pane, p);
+    if (!after || !client.connected) await client.sendPending(client.machine, pane, p);
   }
 
   /// Answers [prompt] by pressing its keys in the terminal, only while it's what the agent is asking there: they
@@ -3458,9 +3487,9 @@ class _TerminalScreenState extends State<TerminalScreen> {
                   ),
                 ],
               ),
+              ),
             ),
           ),
-        ),
         ),
         actions: appBarActions,
         // The workspace's tabs: top-rounded tabs, the current one filled with the terminal's background so it
@@ -4007,7 +4036,10 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                   child: AttachmentPreviews(
                                     attachments: _attached,
                                     onOpen: _openAttachment,
-                                    onRemove: (a) => _detach(_draftKey, a),
+                                    onRemove: (a) {
+                                      client.dropFile(a.file);
+                                      _detach(_draftKey, a);
+                                    },
                                   ),
                                 ),
                               Row(
@@ -4108,7 +4140,10 @@ class _TerminalScreenState extends State<TerminalScreen> {
                             child: AttachmentPreviews(
                               attachments: _attached,
                               onOpen: _openAttachment,
-                              onRemove: (a) => _detach(_draftKey, a),
+                              onRemove: (a) {
+                                client.dropFile(a.file);
+                                _detach(_draftKey, a);
+                              },
                             ),
                           ),
                         TextField(
@@ -4125,7 +4160,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                           onSubmitted: client.enterBehavior == EnterBehavior.send ? (_) => _sendMessage() : null,
                           decoration: InputDecoration(
                             hintText: !client.connected
-                                ? context.l10n.terminalNotConnected
+                                ? context.l10n.terminalSendsLater
                                 : (currentAgent?.status == 'blocked'
                                     ? (_hasActiveQuestion() ? context.l10n.terminalAnswerAbove : context.l10n.terminalAnswerInTerminal)
                                     : context.l10n.terminalMessageTo(widget.client.chatAgentName(widget.client.machine, pane?.id ?? ''))),
@@ -4242,7 +4277,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                 iconSize: 20,
                                 tooltip: context.l10n.terminalAttachFile,
                                 icon: const Icon(Icons.attach_file),
-                                onPressed: _picking || !client.connected ? null : _attachFile,
+                                onPressed: _picking || (!client.connected && !chat) ? null : _attachFile,
                               ),
                               const SizedBox(width: 4),
                               ValueListenableBuilder<TextEditingValue>(
@@ -4251,9 +4286,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                   final files = _attached;
                                   final empty = val.text.isEmpty && files.isEmpty;
                                   final blocked = chat &&
-                                      (!client.connected || // kept in the box till it's back
-                                          (val.text.trim().isEmpty && files.isEmpty) ||
-                                          currentAgent?.status == 'blocked');
+                                      ((val.text.trim().isEmpty && files.isEmpty) ||
+                                          (client.connected && currentAgent?.status == 'blocked'));
                                   return IconButton.filled(
                                     style: IconButton.styleFrom(
                                       fixedSize: const Size(40, 40),
@@ -4265,7 +4299,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                     ),
                                     tooltip: empty && !chat ? context.l10n.commonEnter : context.l10n.commonSend,
                                     icon: Icon(empty && !chat ? Icons.keyboard_return : Icons.arrow_upward_rounded),
-                                    onPressed: blocked || files.any((a) => a.path == null) ? null : _sendMessage,
+                                    onPressed: blocked || (!chat && files.any((a) => a.path == null)) ? null : _sendMessage,
                                   );
                                 },
                               ),

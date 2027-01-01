@@ -2238,12 +2238,6 @@ abstract class AppLocalizations {
   /// **'If this takes long, the agent may be asking something first, such as whether to trust the folder.'**
   String get terminalStartingHint;
 
-  /// No description provided for @terminalNotConnected.
-  ///
-  /// In en, this message translates to:
-  /// **'Not connected'**
-  String get terminalNotConnected;
-
   /// No description provided for @terminalAnswerAbove.
   ///
   /// In en, this message translates to:
@@ -2333,6 +2327,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Load earlier messages'**
   String get chatLoadEarlier;
+
+  /// No description provided for @chatSent.
+  ///
+  /// In en, this message translates to:
+  /// **'Sent'**
+  String get chatSent;
+
+  /// No description provided for @chatWaitingForConnection.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for a connection'**
+  String get chatWaitingForConnection;
+
+  /// No description provided for @terminalSendsLater.
+  ///
+  /// In en, this message translates to:
+  /// **'Not connected: it sends when it\'s back'**
+  String get terminalSendsLater;
+
+  /// No description provided for @terminalCommandOffline.
+  ///
+  /// In en, this message translates to:
+  /// **'Commands need a connection'**
+  String get terminalCommandOffline;
 
   /// No description provided for @chatNotConfirmed.
   ///

@@ -589,39 +589,59 @@ void main() {
   });
 
   test('Messages not sent yet outlive the app, and go once the agent is ready', () async {
+    List<(String, bool)> kept(SavedChats s) => [for (final p in s.pending(m)['t1'] ?? const []) (p.text, p.queued)];
     final before = await client();
     before.setConnectedForTesting(m, true);
     before.resetForTesting(m, [terminal('t1', state: 'working')], {'spaces': []});
     final feed = before.chatFeed(m, 't1')..queue('First')..queue('Second');
-    feed.sending('Halfway');
+    final halfway = feed.sending('Halfway')..tried = true;
+    feed.sending('By hand').byHand = true;
     final taken = feed.sending('Taken');
     feed.accepted(taken);
     feed.dispose();
     await before.clearSaved(); // the chats, not these
     await saved.done;
-    expect(reopened().pending(m)['t1'], [
-      (text: 'First', queued: true), (text: 'Second', queued: true), (text: 'Halfway', queued: false),
-    ]);
+    expect(kept(reopened()), [('First', true), ('Second', true), ('Halfway', false), ('By hand', false)]);
 
     final after = await client(reopened());
     final sent = <String>[];
     after.chatSend = (text) async => sent.add(text);
     final again = after.chatFeed(m, 't1');
     expect([for (final p in again.pending) (p.text, p.queued, p.error != null)],
-        [('First', true, false), ('Second', true, false), ('Halfway', false, true)]);
-    again.discard(again.pending.last); // it may have arrived, so it's never sent again by itself
+        [('First', true, false), ('Second', true, false), ('Halfway', false, false), ('By hand', false, true)]);
+    expect(again.pending[2].id, halfway.id); // what its computer knows it by, so it isn't typed twice
+    again.discard(again.pending.last);
     after.setConnectedForTesting(m, true);
     after.resetForTesting(m, [terminal('t1', state: 'working')], {'spaces': []});
-    expect(sent, isEmpty);
+    await pumpEventQueue();
+    expect(sent, ['Halfway']); // it may have arrived: settled at once
     after.handleNotificationForTesting(m, status('idle'));
     await pumpEventQueue();
-    expect(sent, ['First']);
+    expect(sent, ['Halfway', 'First']);
     await after.saved!.done;
-    expect(reopened().pending(m)['t1'], [(text: 'Second', queued: true)]);
+    expect(kept(reopened()), [('Second', true)]);
     again.dispose();
     after.handleNotificationForTesting(m, event('removed', {}));
     await after.saved!.done;
     expect(reopened().pending(m), isEmpty);
+  });
+
+  test('A file still to be uploaded is kept with its message, and goes once it is dismissed', () async {
+    final c = await client();
+    final bytes = Uint8List.fromList([1, 2, 3]);
+    final ref = c.holdFile((name: 'a b.txt', bytes: bytes), m);
+    final feed = c.chatFeed(m, 't1')..queue('Look @$ref');
+    await c.clearSaved();
+    await saved.done;
+    expect(reopened().attachment(m, ref), bytes);
+    final after = await client(reopened()); // starting again lets go only of what no message needs
+    await after.saved!.done;
+    expect(reopened().attachment(m, ref), bytes);
+    expect(after.takeBack(m, 't1', 'Look @$ref').$1, 'Look');
+    feed.discard(feed.pending.single);
+    await saved.done;
+    expect(reopened().attachment(m, ref), isNull);
+    feed.dispose();
   });
 
   test("A queued message isn't typed into the shell an agent leaves", () async {

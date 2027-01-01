@@ -33,6 +33,30 @@ class PhoneKey {
   }
 }
 
+/// A socket that counts what arrives on it, whichever channel it's for: a slow connection busy with a download
+/// answers nothing else for a while, but it isn't a dead one.
+class _CountingSocket implements SSHSocket {
+  _CountingSocket(this._socket);
+  final SSHSocket _socket;
+  int heard = 0;
+
+  @override
+  late final Stream<Uint8List> stream = _socket.stream.map((b) {
+    heard++;
+    return b;
+  });
+  @override
+  StreamSink<List<int>> get sink => _socket.sink;
+  @override
+  Future<void> get done => _socket.done;
+  @override
+  Future<void> close() => _socket.close();
+  @override
+  void destroy() => _socket.destroy();
+  @override
+  Future<void> flush() => _socket.flush();
+}
+
 /// One SSH connection to a machine's herdr-core (`herdr-core connect`, as herdr-core dials its own
 /// machines), in framed mode: JSON-RPC on channel 0, and an event or terminal stream on each other.
 /// Every frame is `[channel u32 LE][kind u8][len u32 LE][payload]` (herdr-core `schema/README.md`).
@@ -95,7 +119,7 @@ class HcLink {
     final colon = hostPort.lastIndexOf(':');
     final host = colon > 0 ? hostPort.substring(0, colon) : hostPort;
     final port = colon > 0 ? int.tryParse(hostPort.substring(colon + 1)) ?? 22 : 22;
-    final socket = await SSHSocket.connect(host, port, timeout: const Duration(seconds: 10));
+    final socket = _CountingSocket(await SSHSocket.connect(host, port, timeout: const Duration(seconds: 20)));
     final ssh = SSHClient(
       socket,
       username: at > 0 ? target.substring(0, at) : '',
@@ -105,11 +129,31 @@ class HcLink {
       keepAliveInterval: null, // each link's own: [_keepAlive], or [QuietLink]'s much rarer one
       onUserauthBanner: onBanner,
     );
+    _sockets[ssh] = socket;
     try {
       return await _core(ssh);
     } catch (_) {
       ssh.close();
       rethrow;
+    }
+  }
+
+  /// The socket under each login, which every link over it shares.
+  static final _sockets = Expando<_CountingSocket>();
+
+  int _arrived = 0;
+  int get _bytesSeen => _arrived + (_ssh == null ? 0 : _sockets[_ssh]?.heard ?? 0);
+
+  /// [answer], given up on (with a [TimeoutException]) only once nothing at all has come for [silence]: on a slow
+  /// connection an answer can take long, queued behind a large one.
+  Future<T> patiently<T>(Future<T> answer, Duration silence) async {
+    while (true) {
+      final before = _bytesSeen;
+      try {
+        return await answer.timeout(silence);
+      } on TimeoutException {
+        if (_bytesSeen == before) rethrow;
+      }
     }
   }
 
@@ -143,11 +187,11 @@ class HcLink {
     });
   }
 
-  /// Asks whether the connection still stands, and lets go of it when there's no answer in [timeout]: a computer
+  /// Asks whether the connection still stands, and lets go of it when nothing comes in [timeout]: a computer
   /// that lost its power, or a network that's gone, says nothing, and TCP takes many minutes to give up.
   Future<void> check({Duration timeout = const Duration(seconds: 30)}) async {
     try {
-      await _ssh?.ping().timeout(timeout);
+      if (_ssh case final ssh?) await patiently(ssh.ping(), timeout);
     } catch (_) {
       dispose();
     }
@@ -193,6 +237,7 @@ class HcLink {
       }
     }
     final p = started ?? (throw HcError('unavailable', 'herdr-core is not installed here'));
+    p.stdin.done.ignore(); // what's written as it ends goes nowhere, and its end is heard below
     final link = HcLink(p.stdout.map(Uint8List.fromList), p.stdin.add, p.kill, errors: p.stderr.map(Uint8List.fromList));
     p.exitCode.then((_) => link._drop(null));
     try {
@@ -213,7 +258,7 @@ class HcLink {
           'method': 'hello',
           'params': {'generation': 1, 'framed': true},
         })}\n'));
-    final hello = await _calls[0]!.future.timeout(const Duration(seconds: 15));
+    final hello = await patiently(_calls[0]!.future, const Duration(seconds: 20));
     coreName = hello['core']?['name'] ?? '';
   }
 
@@ -224,6 +269,7 @@ class HcLink {
   var _need = 0;
 
   void _read(Uint8List bytes) {
+    _arrived++;
     _buf.add(bytes);
     if (_buf.length < _need) return;
     _need = 0;

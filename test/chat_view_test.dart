@@ -47,16 +47,16 @@ String said(String id, String text) => jsonEncode({
 
 /// Uploads end when the test says so.
 class UploadClient extends HerdrClientService {
-  Completer<String?> upload = Completer();
+  Completer<String?> last = Completer();
   final Map<String, Completer<String?>> uploads = {};
 
   @override
-  Future<String?> uploadFile(AttachedFile file) => uploads[file.name]?.future ?? upload.future;
+  Future<String?> uploadFile(AttachedFile file, String m, String pane) => uploads[file.name]?.future ?? last.future;
 
   Completer<String?> share(String name, List<int> bytes) {
     final c = Completer<String?>();
     uploads[name] = c;
-    upload = c;
+    last = c;
     sharedFile = (name: name, bytes: Uint8List.fromList(bytes));
     notifyListeners();
     return c;
@@ -404,11 +404,11 @@ void main() {
     await tester.tap(find.byTooltip('Send'));
     await tester.pump();
     expect(sent, ['Now lint']);
-    expect(find.text('Sending…'), findsOneWidget);
+    expect(find.text('Sent'), findsOneWidget);
     log.add(user('u2', 'Now lint'));
     await tester.pump(const Duration(seconds: 3));
     await tester.pump();
-    expect(find.text('Sending…'), findsNothing);
+    expect(find.text('Sent'), findsNothing);
     expect(find.text('Now lint'), findsOneWidget);
     await close(tester);
   });
@@ -421,17 +421,13 @@ void main() {
     await tester.pump();
     expect(find.byType(AttachmentPreviews), findsOneWidget);
     expect(find.byTooltip('Remove shot.png'), findsOneWidget);
-    // Not sent without it while it uploads.
     await tester.enterText(find.byType(TextField), 'Look');
     await tester.pump();
-    await tester.tap(find.byTooltip('Send'), warnIfMissed: false);
-    await tester.pump();
-    expect(sent, isEmpty);
-    c.upload.complete('/f/shot.png');
+    c.last.complete('/f/shot.png');
     await tester.pump();
     await tester.pump();
     c.share('notes.txt', utf8.encode('first\nsecond'));
-    c.upload.complete('/f/notes.txt');
+    c.last.complete('/f/notes.txt');
     await tester.pump();
     await tester.pump();
     expect(find.text('notes.txt'), findsOneWidget);
@@ -450,7 +446,7 @@ void main() {
     final c = UploadClient();
     await open(tester, on: c);
     c.share('notes.txt', utf8.encode('first\nsecond'));
-    c.upload.complete('/f/notes.txt');
+    c.last.complete('/f/notes.txt');
     await tester.pump();
     await tester.pump();
     await tester.tap(find.text('notes.txt'));
@@ -464,7 +460,7 @@ void main() {
     await tester.pump();
     expect(find.byType(AttachmentPreviews), findsNothing);
     c.share('shot.png', png);
-    c.upload.complete('/f/shot.png');
+    c.last.complete('/f/shot.png');
     await tester.pump();
     await tester.pump();
     await tester.tap(find.byTooltip('Send'));
@@ -478,7 +474,7 @@ void main() {
     await open(tester, on: c);
     c.share('shot.png', png);
     await tester.pump();
-    c.upload.complete(null);
+    c.last.complete(null);
     await tester.pump();
     await tester.pump();
     expect(find.byType(AttachmentPreviews), findsNothing);
@@ -500,27 +496,80 @@ void main() {
 
     await tester.enterText(find.byType(TextField), 'Check both');
     await tester.pump();
-    // Both still uploading: Send must not send yet.
-    await tester.tap(find.byTooltip('Send'), warnIfMissed: false);
+    // Both still uploading: the message leaves the box and waits for them, with their names.
+    await tester.tap(find.byTooltip('Send'));
     await tester.pump();
     expect(sent, isEmpty);
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, isEmpty);
+    expect(find.text('Sending…'), findsOneWidget);
+    expect(find.text('second.txt'), findsOneWidget);
+    expect(find.textContaining('outbox'), findsNothing);
 
-    // Finish second before first: still waiting for first.
     second.complete('/f/second.txt');
     await tester.pump();
     await tester.pump();
-    await tester.tap(find.byTooltip('Send'), warnIfMissed: false);
-    await tester.pump();
     expect(sent, isEmpty);
 
-    // Finish first: Send now sends both in original order.
     first.complete('/f/first.png');
+    for (var i = 0; i < 4; i++) {
+      await tester.pump();
+    }
+    expect(sent, ['Check both @/f/first.png @/f/second.txt ']);
+    expect(find.byType(AttachmentPreviews), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('A message written without a connection waits for it, in order, and can be taken back', (tester) async {
+    await open(tester);
+    Future<void> write(String text) async {
+      await tester.enterText(find.byType(TextField), text);
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pump();
+    }
+
+    client.setConnectedForTesting(m, false);
     await tester.pump();
+    for (final t in ['One', 'Two', 'Three']) {
+      await write(t);
+    }
+    expect(sent, isEmpty);
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, isEmpty);
+    expect(find.text('Waiting for a connection'), findsNWidgets(3));
+    await tester.tap(find.text('Dismiss').at(1));
+    await tester.pump();
+    await write('/compact'); // its menu is the terminal's
+    expect(find.text('Commands need a connection'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '');
+
+    client.setConnectedForTesting(m, true);
+    client.setSnapshotForTesting(snap());
+    for (var i = 0; i < 4; i++) {
+      await tester.pump();
+    }
+    expect(sent, ['One', 'Three']);
+    expect(find.text('Sent'), findsNWidgets(2));
+    await close(tester);
+  });
+
+  testWidgets('A message lost on the way is tried again by itself, with no error', (tester) async {
+    await open(tester);
+    var tries = 0;
+    client.chatSend = (text) async {
+      if (++tries < 3) throw HcError('unavailable', 'Connection lost');
+      sent.add(text);
+    };
+    await tester.enterText(find.byType(TextField), 'Again');
     await tester.pump();
     await tester.tap(find.byTooltip('Send'));
     await tester.pump();
-    expect(sent, ['Check both @/f/first.png @/f/second.txt ']);
-    expect(find.byType(AttachmentPreviews), findsNothing);
+    await tester.pump();
+    expect(find.text('Sending…'), findsOneWidget);
+    expect(find.text('Send again'), findsNothing);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(seconds: 4));
+    expect(sent, ['Again']);
+    expect(tries, 3);
     await close(tester);
   });
 
@@ -983,24 +1032,27 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('Without a connection nothing is sent, and what was typed waits', (tester) async {
+  testWidgets('Without a connection, what is written for a working agent waits its turn', (tester) async {
     await open(tester, status: 'working');
     expect(find.descendant(of: find.byType(AppBar), matching: find.byType(CircularProgressIndicator)), findsOneWidget);
     client.setConnectedForTesting(m, false);
     await tester.pump();
-    expect(find.text('Not connected'), findsOneWidget);
+    expect(find.text("Not connected: it sends when it's back"), findsOneWidget);
     expect(find.descendant(of: find.byType(AppBar), matching: find.byType(CircularProgressIndicator)), findsNothing);
     await tester.enterText(find.byType(TextField), 'Later');
     await tester.pump();
-    final send = find.ancestor(of: find.byIcon(Icons.arrow_upward_rounded), matching: find.byType(IconButton));
-    expect(tester.widget<IconButton>(send).onPressed, isNull);
-    await tester.testTextInput.receiveAction(TextInputAction.send);
+    await tester.tap(find.byTooltip('Send'));
     await tester.pump();
     expect(sent, isEmpty);
-    expect(find.text('Later'), findsOneWidget);
+    expect(find.text('Queued'), findsOneWidget);
     client.setConnectedForTesting(m, true);
+    client.setSnapshotForTesting(snap(status: 'working'));
     await tester.pump();
-    expect(tester.widget<IconButton>(send).onPressed, isNotNull);
+    expect(sent, isEmpty);
+    client.setSnapshotForTesting(snap());
+    await tester.pump();
+    await tester.pump();
+    expect(sent, ['Later']);
     await close(tester);
   });
 
@@ -1107,12 +1159,12 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(sent, ['Urgent']);
-    expect(find.text('Sending…'), findsOneWidget);
+    expect(find.text('Sent'), findsOneWidget);
     expect(find.text('Queued'), findsNothing);
     log.add(user('u2', 'Urgent'));
     await tester.pump(const Duration(seconds: 3));
     await tester.pump();
-    expect(find.text('Sending…'), findsNothing);
+    expect(find.text('Sent'), findsNothing);
     expect(find.text('Urgent'), findsOneWidget);
     await close(tester);
   });
@@ -1134,7 +1186,7 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(sent, ['First']);
-    expect(find.text('Sending…'), findsOneWidget);
+    expect(find.text('Sent'), findsOneWidget);
     expect(find.text('Queued'), findsOneWidget);
 
     client.setSnapshotForTesting(snap(status: 'working'));

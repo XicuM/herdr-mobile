@@ -19,6 +19,7 @@ import 'chat_feed.dart';
 import 'file_skill.dart';
 import 'harness_models.dart';
 import 'hc.dart';
+import 'outbox.dart';
 
 export '../models/delivery.dart';
 import 'saved_chats.dart';
@@ -341,7 +342,7 @@ class HerdrClientService extends ChangeNotifier {
             _close(m);
           } else if (_conns[m]?.link case final link? when parentOf(m) == null) {
             // It may have died while nothing looked: say so soon, rather than show it as live.
-            link.check(timeout: const Duration(seconds: 10)).ignore();
+            link.check(timeout: const Duration(seconds: 15)).ignore();
           }
         }
         discoverMachines();
@@ -399,7 +400,7 @@ class HerdrClientService extends ChangeNotifier {
         HcLink? next;
         try {
           final opening = old.other();
-          next = await opening.timeout(const Duration(seconds: 10), onTimeout: () {
+          next = await opening.timeout(const Duration(seconds: 30), onTimeout: () {
             opening.then((l) => l?.retire()).ignore();
             throw TimeoutException('retune');
           });
@@ -446,11 +447,11 @@ class HerdrClientService extends ChangeNotifier {
   Future<bool> _listen(String m, _Conn c, HcLink link, {bool notifyNew = false, void Function()? ready}) async {
     final feed = c.feed = Object();
     List<Map>? early = [];
-    final first = await link.subscribe((n) {
+    final first = await link.patiently(link.subscribe((n) {
       if (c.feed != feed) return;
       final waiting = early;
       waiting == null ? _onNotification(m, n) : waiting.add(n);
-    }).timeout(const Duration(seconds: 15));
+    }), const Duration(seconds: 20));
     if (c.feed != feed || _disposed) return false;
     ready?.call();
     _reset(m, first['terminals'], notifyNew: notifyNew);
@@ -941,7 +942,7 @@ class HerdrClientService extends ChangeNotifier {
     late final ChatFeed feed;
     feed = ChatFeed(
       pid: () => (_conns[m]?.terminals[paneId]?['foreground'] as Map?)?['pid'] as int?,
-      exec: chatExec ?? (argv) => _exec(m, argv, timeout: 20),
+      exec: chatExec ?? (argv) => _exec(m, argv, timeout: 20, pack: true),
       format: _chatFormat(m, paneId) ?? TranscriptFormat.claude,
       sessionHint: () => _openCodeSession(m, paneId),
       cwd: () => cwdOf(m, paneId),
@@ -959,6 +960,13 @@ class HerdrClientService extends ChangeNotifier {
               }
             },
       onPending: () => _keepPending(m, paneId),
+      onDiscard: (p) {
+        for (final ref in Outbox.refsIn(p.text)) {
+          _takenOut.add(ref);
+          _letGo(m, ref);
+        }
+        notifyListeners();
+      },
       screenModel: () async {
         final harness = snapshotOf(m)?.agentOf(paneId)?.name ?? '';
         if (!HarnessModels.showsModel(harness)) return null;
@@ -989,10 +997,18 @@ class HerdrClientService extends ChangeNotifier {
     for (final e in (saved?.pending(m) ?? const {}).entries) {
       _sending.putIfAbsent('$m/${e.key}', () => [
             for (final p in e.value)
-              PendingMessage(p.text, {}, queued: p.queued)
-                ..error = p.queued ? null : 'Not confirmed before the app closed. Check the terminal before sending it again.'
+              PendingMessage.kept(p.text, id: p.id ?? Outbox.newId(), at: p.at, queued: p.queued, tried: p.tried)
+                // With no id, its computer couldn't tell it from another.
+                ..error = p.queued || p.id != null
+                    ? null
+                    : 'Not confirmed before the app closed. Check the terminal before sending it again.'
           ]);
     }
+    saved?.keepOutbox(m, [
+      for (final e in _sending.entries)
+        if (e.key.startsWith('$m/'))
+          for (final p in e.value) ...Outbox.refsIn(p.text)
+    ]);
     final kept = saved?.agents(m);
     final terminals = kept?['terminals'];
     if (terminals is! Map || _conns[m]?.connected == true) return;
@@ -1118,6 +1134,7 @@ class HerdrClientService extends ChangeNotifier {
   /// For the local machine, reads the real file directly when it exists within [AttachedImage.maxBytes].
   Uint8List? cachedAttachment(String m, String remotePath) {
     final key = _attachmentKey(m, remotePath);
+    if (_outgoing[key] case final mine?) return mine;
     if (_attachmentCache[key] case final mem?) return mem;
     if (saved?.attachment(m, remotePath) case final disk?) {
       _attachmentCache[key] = disk;
@@ -1260,7 +1277,9 @@ class HerdrClientService extends ChangeNotifier {
   /// Keeps on the phone what [paneId]'s agent hasn't taken yet, so closing the app doesn't lose it.
   void _keepPending(String m, String paneId) => saved?.savePending(m, paneId, [
         for (final p in _sending['$m/$paneId'] ?? const <PendingMessage>[])
-          if (!p.sent) (text: p.text, queued: p.queued)
+          if (!p.sent)
+            // One sent by hand isn't tried again by itself, so it's kept without its id.
+            (text: p.text, queued: p.queued, id: p.byHand ? null : p.id, tried: p.tried, at: p.at)
       ]);
 
   /// Lets go of the messages of [m]'s terminals, but for those in [panes].
@@ -1274,26 +1293,55 @@ class HerdrClientService extends ChangeNotifier {
   final _feeds = <String, Set<ChatFeed>>{};
   final _flushing = <String, int>{};
 
-  /// Sends a pending (or queued) chat message [p] to [paneId] on [m], updating any open [ChatFeed]s.
+  void _pendingChanged(String m, String paneId) {
+    _keepPending(m, paneId);
+    for (final f in _feeds['$m/$paneId']?.toList() ?? const <ChatFeed>[]) {
+      f.pendingChanged();
+    }
+    notifyListeners();
+  }
+
+  /// Sends a pending (or queued) chat message [p] to [paneId] on [m], updating any open [ChatFeed]s. Without a
+  /// connection, or when it's lost on the way, it waits for the next one ([_drainQueues]).
   Future<void> sendPending(String m, String paneId, PendingMessage p) async {
     final key = '$m/$paneId';
     if (_sending[key]?.contains(p) != true || _switches.containsKey(key)) return;
-    final feeds = _feeds[key]?.toList();
-    if (feeds != null && feeds.isNotEmpty) {
-      for (final f in feeds) {
+    if (_onTheirWay.contains(p)) return;
+    List<ChatFeed> feeds() => _feeds[key]?.toList() ?? const [];
+    if (feeds() case final open when open.isNotEmpty) {
+      for (final f in open) {
         f.markSending(p);
       }
     } else {
       p.queued = false;
-      p.at = DateTime.now();
+      if (!p.tried) p.at = DateTime.now();
       _keepPending(m, paneId);
     }
+    if (!isConnected(m)) {
+      _dialNow(m);
+      return notifyListeners();
+    }
     _flushing[key] = (_flushing[key] ?? 0) + 1;
+    _onTheirWay.add(p);
     notifyListeners();
     String? error;
+    var again = false;
     try {
-      error = await sendChat(m, paneId, p.text);
+      error = await _uploadRefs(m, paneId, p);
+      final status = snapshotOf(m)?.agentOf(paneId)?.status;
+      if (_disposed || _sending[key]?.contains(p) != true) return; // dismissed meanwhile
+      if (error == null && !isConnected(m)) {
+        again = true;
+      } else if (error == null && p.hadFiles && !p.tried && (status == 'working' || status == 'blocked')) {
+        p.queued = true; // its files took until the agent was at something else
+        return _pendingChanged(m, paneId);
+      } else if (error == null) {
+        p.tried = true;
+        _keepPending(m, paneId);
+        (error, again) = await _handOver(m, paneId, p);
+      }
     } finally {
+      _onTheirWay.remove(p);
       final left = (_flushing[key] ?? 1) - 1;
       if (left <= 0) {
         _flushing.remove(key);
@@ -1302,9 +1350,16 @@ class HerdrClientService extends ChangeNotifier {
       }
     }
     if (_disposed) return;
-    final openFeeds = _feeds[key]?.toList();
+    if (again) {
+      // A connection lost brings it back with the next one; one that stands is asked again.
+      Timer(const Duration(seconds: 3), () {
+        if (!_disposed && p.waiting && isConnected(m)) sendPending(m, paneId, p).ignore();
+      });
+      return _pendingChanged(m, paneId);
+    }
+    final openFeeds = feeds();
     if (error != null) {
-      if (openFeeds != null && openFeeds.isNotEmpty) {
+      if (openFeeds.isNotEmpty) {
         for (final f in openFeeds) {
           f.failed(p, error);
         }
@@ -1316,28 +1371,83 @@ class HerdrClientService extends ChangeNotifier {
     } else {
       p.sent = true;
       _keepPending(m, paneId);
-      for (final f in openFeeds ?? const <ChatFeed>[]) {
+      for (final f in openFeeds) {
         f.poll();
       }
     }
     notifyListeners();
+    // The next one written without a connection, now rather than with the next news.
+    if (snapshotOf(m) case final now? when isConnected(m)) _drainQueues(m, now, now);
   }
 
-  /// Auto-sends the next queued message in FIFO order when its agent is no longer working or blocked. Never
-  /// where the agent is gone: the shell it leaves would run the message.
+  final _onTheirWay = <PendingMessage>{};
+
+  /// Hands [p] to its computer: why it was refused, if it was, and whether to try again.
+  Future<(String?, bool)> _handOver(String m, String paneId, PendingMessage p) async {
+    final text = AttachedImage.closeReference(p.text);
+    try {
+      if (chatSend != null) {
+        await chatSend!(text);
+        return (null, false);
+      }
+      Handed how;
+      try {
+        how = Outbox.handed(
+            await _exec(m, Outbox.sendArgv(p.id), input: Outbox.sendInput(paneId, text), timeout: 100));
+      } on HcError catch (e) {
+        if (!const {'spawn_failed', 'needs_update'}.contains(e.kind)) rethrow;
+        how = Handed.unable;
+      }
+      if (how == Handed.unable) return (await sendChat(m, paneId, p.text), false);
+      return (null, how == Handed.again);
+    } on HcError catch (e) {
+      if (e.kind == 'unavailable') return (null, true);
+      return (_notSent(e), false);
+    } catch (e) {
+      debugPrint('Handing over a message to $m failed: $e');
+      return (null, true);
+    }
+  }
+
+  /// Dials [m] now if it waits for its next retry: the person is waiting too.
+  void _dialNow(String m) {
+    final root = parentOf(m) ?? m;
+    final c = _conns[root];
+    if (!_started || _off.contains(root) || c == null || c.retry == null || c.dialing || c.link != null) return;
+    _close(root);
+  }
+
+  /// Sends the messages that waited for a connection, in order, and then the next queued one in FIFO order when its
+  /// agent is no longer working or blocked. Never where the agent is gone: the shell it leaves would run the message.
   void _drainQueues(String m, SessionSnapshot? before, SessionSnapshot now) {
     for (final entry in _sending.entries.toList()) {
       final cut = entry.key.lastIndexOf('/');
       if (cut < 0 || entry.key.substring(0, cut) != m || _switches.containsKey(entry.key)) continue;
       final list = entry.value;
-      if ((_flushing[entry.key] ?? 0) > 0 || list.any((p) => p.error != null)) continue;
-      final next = list.where((p) => p.queued).firstOrNull;
-      if (next == null) continue;
+      if ((_flushing[entry.key] ?? 0) > 0) continue;
       final paneId = entry.key.substring(cut + 1);
       final pane = now.panes.where((p) => p.id == paneId).firstOrNull;
       if (pane == null || !canChat(m, paneId)) continue;
       final status = now.agents.where((a) => a.paneId == paneId).firstOrNull?.status ?? pane.agentStatus;
-      if (status == 'working' || status == 'blocked') continue;
+      final busy = status == 'working' || status == 'blocked';
+      final waiting = list.where((p) => p.waiting).firstOrNull;
+      if (waiting != null) {
+        // One that may have arrived is settled first, whatever its agent does: it isn't typed twice.
+        if (waiting.tried || !busy) {
+          sendPending(m, paneId, waiting).ignore();
+          continue;
+        }
+        for (final p in list) {
+          if (p.waiting && !p.tried) p.queued = true;
+        }
+        _keepPending(m, paneId);
+        for (final f in _feeds[entry.key]?.toList() ?? const <ChatFeed>[]) {
+          f.pendingChanged();
+        }
+      }
+      if (busy || list.any((p) => p.error != null)) continue;
+      final next = list.where((p) => p.queued).firstOrNull;
+      if (next == null) continue;
       final wasWorking = (before?.agents.where((a) => a.paneId == paneId).firstOrNull?.status ??
               before?.panes.where((p) => p.id == paneId).firstOrNull?.agentStatus) ==
           'working';
@@ -1365,16 +1475,18 @@ class HerdrClientService extends ChangeNotifier {
       await link.call('terminal.send', {'terminal': addressOf(m, paneId), 'text': text}).timeout(const Duration(seconds: 90));
       return null;
     } on HcError catch (e) {
-      return switch (e.kind) {
+      return _notSent(e);
+    } on TimeoutException {
+      return 'No answer. Check the terminal before sending it again.';
+    }
+  }
+
+  static String _notSent(HcError e) => switch (e.kind) {
         'blocked' => 'Not sent: the agent is waiting for an answer in its terminal.',
         // The connection dropped with the request out: it may have arrived.
         'unavailable' => 'Connection lost. Check the terminal before sending it again.',
         _ => 'Not sent: ${e.message}',
       };
-    } on TimeoutException {
-      return 'No answer. Check the terminal before sending it again.';
-    }
-  }
 
   @visibleForTesting
   Future<void> Function(String text)? chatSend;
@@ -1423,7 +1535,7 @@ class HerdrClientService extends ChangeNotifier {
         final listing = await HarnessModels.discover(
           harness,
           cwdOf(m, paneId) ?? '.',
-          chatExec ?? (argv) => _exec(m, argv, timeout: 20),
+          chatExec ?? (argv) => _exec(m, argv, timeout: 20, pack: true),
         );
         _listings[key] = (at: DateTime.now(), listing: listing);
         _listingFailed.remove(key);
@@ -2554,10 +2666,10 @@ exec opencode api "$1" "$2"
       // A login held for approval gets 10 minutes for it.
       HcLink giveUp() {
         opening.then((l) => l.dispose()).ignore();
-        throw TimeoutException('connect', const Duration(seconds: 30));
+        throw TimeoutException('connect', const Duration(seconds: 60));
       }
 
-      link = await opening.timeout(const Duration(seconds: 30),
+      link = await opening.timeout(const Duration(seconds: 60),
           onTimeout: () => c.approve == null ? giveUp() : opening.timeout(const Duration(minutes: 10), onTimeout: giveUp));
       c.approve = null;
       if (c.attempt != attempt) return link.dispose(); // closed or redialed meanwhile
@@ -2613,7 +2725,7 @@ exec opencode api "$1" "$2"
     return "Can't reach $host: $text";
   }
 
-  /// Retries in 3 s, doubling with each failure in a row up to about 3 min, so a machine that's asleep or
+  /// Retries in 3 s, doubling with each failure in a row up to about 3 min (24 s while the app is on screen), so a machine that's asleep or
   /// off the network doesn't keep the phone awake; unless [m] was closed or reopened meanwhile. Out of sight
   /// (alerts on), one that has failed three times in a row waits instead for a network ([networkBack]), for a
   /// try every 15 min, or for the app to be back.
@@ -2628,7 +2740,8 @@ exec opencode api "$1" "$2"
     for (final x in _machines.where((x) => parentOf(x) == m)) {
       _conns[x]?.connected = false;
     }
-    c.retry = Timer(Duration(seconds: 3 << c.fails.clamp(0, 6)), () {
+    final seen = WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    c.retry = Timer(Duration(seconds: 3 << c.fails.clamp(0, seen ? 3 : 6)), () {
       c.fails++;
       // Left set, so [_sync] passes it by until something closes it and dials again.
       if (c.fails >= 3 && WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return _retryLater();
@@ -3185,7 +3298,7 @@ done''';
     c.asking.addAll(ask);
     var changed = false;
     try {
-      final lines = (await _exec(m, ['sh', '-c', _gitScript, 'sh', ...ask])).out.split('\n');
+      final lines = (await _exec(m, ['sh', '-c', _gitScript, 'sh', ...ask], pack: true)).out.split('\n');
       for (final (i, folder) in ask.indexed) {
         final f = i < lines.length ? lines[i].split('\t') : const <String>[];
         final next = f.length < 3 || f[0].isEmpty
@@ -4481,22 +4594,34 @@ fi
   }
 
   /// Runs [argv] (no shell) on [m], through the herdr-core of the machine the phone dials: its exit code and
-  /// what it wrote. Throws when it can't run.
-  Future<ExecResult> _exec(String m, List<String> argv, {int timeout = 60}) async {
+  /// what it wrote. Throws when it can't run. [input] is its stdin; with [pack], what it writes comes compressed.
+  Future<ExecResult> _exec(String m, List<String> argv,
+      {int timeout = 60, Uint8List? input, bool pack = false}) async {
     final root = parentOf(m) ?? m;
     final link = _conns[root]?.link;
     if (link == null) throw '${nameOf(root)} is not connected';
     final res = await link.call('machine.exec', {
-      'argv': argv,
+      'argv': pack ? Packed.argv(argv) : argv,
       if (root != m) 'on': m.substring(m.lastIndexOf('/') + 1),
+      if (input != null) 'input': base64.encode(input),
       'timeout': timeout,
     }) as Map;
-    String text(Object? b) => utf8.decode(base64.decode('${b ?? ''}'), allowMalformed: true);
+    List<int> bytes(Object? b) => base64.decode('${b ?? ''}');
+    final cut = res['truncated'] == true || res['timed_out'] == true;
+    var (out, code) = (bytes(res['stdout']), res['code'] as int? ?? -1);
+    if (pack) {
+      // Cut short, it can't be unpacked: nobody reads a truncated answer.
+      if (cut) {
+        out = const [];
+      } else {
+        (out, code) = Packed.open(out, code);
+      }
+    }
     return (
-      code: res['code'] as int? ?? -1,
-      out: text(res['stdout']),
-      err: text(res['stderr']),
-      truncated: res['truncated'] == true || res['timed_out'] == true,
+      code: code,
+      out: utf8.decode(out, allowMalformed: true),
+      err: utf8.decode(bytes(res['stderr']), allowMalformed: true),
+      truncated: cut,
     );
   }
 
@@ -4767,21 +4892,151 @@ fi
     return _attached(raw.first)?.bytes;
   }
 
-  /// Puts [file] beside the selected terminal, on its machine, for its agent to read. Returns the
-  /// path for `@`-references, or null (already reported to [onError]).
-  Future<String?> uploadFile(AttachedFile file) async {
-    final m = machine;
-    final pane = selectedPaneId;
-    if (pane == null) return null;
-    final (_, prefix) = _route(m);
+  final _uploads = <String, Future<String?>>{};
+  final _outgoing = <String, Uint8List>{}; // by `machine\0ref`: what a message waits for
+
+  /// Puts [file] beside [pane] on [m], for its agent to read: once, however many ask. Returns its path for
+  /// `@`-references, or null (already reported to [onError]). Without a connection it waits for one and goes on.
+  Future<String?> uploadOnce(AttachedFile file, String m, String pane) =>
+      _uploads.putIfAbsent(Outbox.refOf(file), () async {
+        final ref = Outbox.refOf(file);
+        String? path;
+        try {
+          path = await uploadFile(file, m, pane);
+          if (path != null) cacheAttachment(m, path, file.bytes);
+          return path;
+        } finally {
+          if (path == null) _uploads.remove(ref)?.ignore(); // it can be tried again
+        }
+      });
+
+  /// What a message says in place of [file]'s path until it's uploaded; the file is kept with the message.
+  String holdFile(AttachedFile file, String m) {
+    final ref = Outbox.refOf(file);
+    _outgoing['$m\u0000$ref'] = file.bytes;
+    saved?.saveAttachment(m, ref, file.bytes);
+    return ref;
+  }
+
+  void _letGo(String m, String ref) {
+    _outgoing.remove('$m\u0000$ref');
+    saved?.deleteAttachment(m, ref);
+  }
+
+  final _takenOut = <String>{};
+
+  /// [file] was taken out of its message before it was sent: it needn't be uploaded any more.
+  void dropFile(AttachedFile file) {
+    _takenOut.add(Outbox.refOf(file));
+    notifyListeners();
+  }
+
+  /// [text] without the files it still waits for, and those, to edit it again.
+  (String, List<AttachedFile>) takeBack(String m, String paneId, String text) {
+    final agent = snapshotOf(m)?.agentOf(paneId)?.name;
+    final files = <AttachedFile>[];
+    for (final ref in Outbox.refsIn(text)) {
+      final bytes = _outgoing['$m\u0000$ref'] ?? saved?.attachment(m, ref);
+      text = text.replaceFirst(AttachedImage.formatReference(agent, ref).trimRight(), '').replaceFirst(ref, '').trimRight();
+      if (bytes != null) files.add(Outbox.fileOf(ref, bytes));
+    }
+    return (text, files);
+  }
+
+  /// Uploads the files [p] still waits for and puts their paths in it; why it can't be sent, if one can't.
+  Future<String?> _uploadRefs(String m, String paneId, PendingMessage p) async {
+    final refs = Outbox.refsIn(p.text);
+    if (refs.isEmpty) return null;
+    p.hadFiles = true;
+    final agent = snapshotOf(m)?.agentOf(paneId)?.name;
+    for (final ref in refs) {
+      final bytes = _outgoing['$m\u0000$ref'] ?? saved?.attachment(m, ref);
+      final name = ref.split('/').last;
+      if (bytes == null) return 'Not sent: $name is no longer on this device.';
+      final path = await uploadOnce(Outbox.fileOf(ref, bytes), m, paneId);
+      if (path == null) return 'Not sent: $name could not be uploaded.';
+      String as(String path) => AttachedImage.formatReference(agent, path).trimRight();
+      p.text = p.text.contains(as(ref)) ? p.text.replaceFirst(as(ref), as(path)) : p.text.replaceFirst(ref, path);
+      _keepPending(m, paneId);
+      _letGo(m, ref);
+    }
+    return null;
+  }
+
+  /// Does [uploadOnce]'s work, in pieces that let everything else through between them, each once whatever the connection.
+  @visibleForTesting
+  Future<String?> uploadFile(AttachedFile file, String m, String pane) async {
+    final ref = Outbox.refOf(file), id = Outbox.idOf(ref), name = AttachedImage.safeName(file.name);
+    final total = file.bytes.length;
+    var at = 0, size = Outbox.firstPiece, failures = 0;
+    while (!_disposed) {
+      if (_takenOut.contains(ref)) return null;
+      if (!isConnected(m)) {
+        await _reconnected(m, ref);
+        continue;
+      }
+      try {
+        final end = math.min(at + size, total);
+        final clock = Stopwatch()..start();
+        final r = await _exec(m, Outbox.putArgv(id, name, at, total, pane),
+            input: Uint8List.sublistView(file.bytes, at, end), timeout: 100);
+        size = Outbox.nextPiece(size, clock.elapsed);
+        final out = r.out.trim(), nl = out.indexOf('\n');
+        if (out.startsWith('more ')) {
+          final has = int.parse(out.substring(5));
+          if (has <= at && ++failures > 5) throw 'it stopped at $has of $total bytes';
+          if (has > at) failures = 0;
+          at = has;
+        } else if (out.startsWith('done') && nl > 0) {
+          return (jsonDecode(out.substring(nl + 1)) as Map)['path'] as String;
+        } else if (r.code == 3 || r.code == 127) {
+          return await _putWhole(file, m, pane);
+        } else if (r.truncated || r.code < 0) {
+          throw HcError('unavailable', 'No answer');
+        } else {
+          throw out.isEmpty ? r.err.trim() : out;
+        }
+      } on HcError catch (e) {
+        if (const {'spawn_failed', 'needs_update'}.contains(e.kind)) return _putWhole(file, m, pane);
+        if (e.kind != 'unavailable' || ++failures > 20) return _uploadFailed(e);
+        await Future.delayed(const Duration(seconds: 1));
+      } catch (e) {
+        if (!isConnected(m)) continue;
+        return _uploadFailed(e);
+      }
+    }
+    return null;
+  }
+
+  Null _uploadFailed(Object e) {
+    debugPrint('Uploading failed: $e');
+    onError?.call('Could not attach file: $e');
+  }
+
+  /// Where the computer can't take a file in pieces: herdr-core's own way, all at once.
+  Future<String?> _putWhole(AttachedFile file, String m, String pane) async {
     final res = await _core('attach file', m, 'terminal.put', {
-      'terminal': '$prefix$pane',
+      'terminal': addressOf(m, pane),
       'name': AttachedImage.safeName(file.name),
       'data': base64Encode(file.bytes),
     });
-    final path = res is Map ? res['path'] as String? : null;
-    if (path != null) cacheAttachment(m, path, file.bytes);
-    return path;
+    return res is Map ? res['path'] as String? : null;
+  }
+
+  /// Once [m] is connected, or [ref] isn't wanted any more.
+  Future<void> _reconnected(String m, String ref) async {
+    final back = Completer<void>();
+    void look() {
+      if (!back.isCompleted && (isConnected(m) || _takenOut.contains(ref))) back.complete();
+    }
+
+    addListener(look);
+    try {
+      look();
+      await back.future;
+    } finally {
+      if (!_disposed) removeListener(look);
+    }
   }
 
   /// Closes a tab and ends its terminals; one of the phone's own ([termTab]), or any without the Herdr app,
