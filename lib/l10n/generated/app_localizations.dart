@@ -1890,6 +1890,30 @@ abstract class AppLocalizations {
   /// **'Show whole plan'**
   String get chatShowWholePlan;
 
+  /// No description provided for @chatFromPeer.
+  ///
+  /// In en, this message translates to:
+  /// **'From {peer}'**
+  String chatFromPeer(String peer);
+
+  /// No description provided for @chatFromAnotherAgent.
+  ///
+  /// In en, this message translates to:
+  /// **'From another agent'**
+  String get chatFromAnotherAgent;
+
+  /// No description provided for @chatToPeer.
+  ///
+  /// In en, this message translates to:
+  /// **'To {peer}'**
+  String chatToPeer(String peer);
+
+  /// No description provided for @chatToAnotherAgent.
+  ///
+  /// In en, this message translates to:
+  /// **'To another agent'**
+  String get chatToAnotherAgent;
+
   /// No description provided for @chatReadFiles.
   ///
   /// In en, this message translates to:

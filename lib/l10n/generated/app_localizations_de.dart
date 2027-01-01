@@ -995,6 +995,22 @@ class AppLocalizationsDe extends AppLocalizations {
   String get chatShowWholePlan => 'Gesamten Plan anzeigen';
 
   @override
+  String chatFromPeer(String peer) {
+    return 'Von $peer';
+  }
+
+  @override
+  String get chatFromAnotherAgent => 'Von einem anderen Agenten';
+
+  @override
+  String chatToPeer(String peer) {
+    return 'An $peer';
+  }
+
+  @override
+  String get chatToAnotherAgent => 'An einen anderen Agenten';
+
+  @override
   String chatReadFiles(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

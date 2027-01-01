@@ -155,6 +155,20 @@ class ChatMessage extends ChatItem {
   final List<ChatAttachment> attachments;
 }
 
+/// A message sent to this agent by another session, sub-agent, or teammate.
+class ChatPeerMessage extends ChatItem {
+  ChatPeerMessage(
+    super.id,
+    super.time,
+    this.text, {
+    this.from = '',
+    this.queued = false,
+  });
+  final String from;
+  final String text;
+  final bool queued;
+}
+
 /// What the agent said last, after the person's last message, for a notification: its Markdown as plain text,
 /// cut at [max] characters. Null when it said nothing since.
 String? lastSaid(List<ChatItem> items, {int max = 300}) {
@@ -386,7 +400,7 @@ class ChatOptions {
     for (final i in items) {
       if (i is ChatNote && ((!thinking && i.kind == NoteKind.thinking) || (!events && i.kind == NoteKind.event))) continue;
       if (i is ChatCommand && isTaskCommand(i)) continue;
-      if (i is ChatCommand && (isQuestionCommand(i) || planOf(i) != null)) {
+      if (i is ChatCommand && (isQuestionCommand(i) || planOf(i) != null || peerMessageOf(i) != null)) {
         flush();
         out.add(i);
       } else if (i is ChatCommand) {
@@ -559,13 +573,13 @@ List<ChatItem> parseTranscript(Iterable<String> lines, {int first = 1}) {
     c.taskEnd = ended[c.task];
   }
   for (final (id, time, text) in queue) {
-    out.add(_automatic.hasMatch(text) ? _event(id, time, text) : ChatMessage(id, time, text, mine: true, queued: true));
+    out.add(_automatic.hasMatch(text) ? _event(id, time, text, queued: true) : ChatMessage(id, time, text, mine: true, queued: true));
   }
   return out;
 }
 
 /// What's queued without the person typing it: the queue's entries have no origin, only these tags.
-final _automatic = RegExp(r'^\s*(?:<(?:task-notification|cross-session-message|agent-message)[\s>]|\[Cross-session idle notice\])');
+final _automatic = RegExp(r'^\s*(?:<(?:task-notification|cross-session-message|agent-message|teammate-message)[\s>]|\[Cross-session idle notice\])');
 
 /// Another session's message is queued with this in its tag, and removed without it.
 final _hopChain = RegExp(r'(?<=^<cross-session-message[^>]*) hop-chain="[^"]*"');
@@ -788,9 +802,44 @@ ChatItem? _command(String id, DateTime? time, String text) {
   return null;
 }
 
-/// What reached the agent without the person typing it: a background task's end, another agent's message.
-ChatNote _event(String id, DateTime? time, String text) =>
+/// What reached the agent without the person typing it: another agent's message, or a background task's end.
+ChatItem _event(String id, DateTime? time, String text, {bool queued = false}) =>
+    _peerMessage(id, time, text, queued: queued) ??
     ChatNote(id, time, NoteKind.event, _tag(text, 'summary') ?? 'Sent to the agent automatically', text);
+
+final _peerTag = RegExp(
+  r'<(cross-session-message|agent-message|teammate-message)(\s[^>]*)?>(.*?)</\1>',
+  dotAll: true,
+);
+final _xmlAttr = RegExp(r'([\w-]+)="([^"]*)"');
+
+String _xmlUnescape(String s) => s
+    .replaceAll('&quot;', '"')
+    .replaceAll('&apos;', "'")
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&amp;', '&');
+
+/// Another session's, sub-agent's or teammate's message, stripped of its XML wrapper and boilerplate.
+ChatPeerMessage? _peerMessage(String id, DateTime? time, String text, {bool queued = false}) {
+  final match = _peerTag.firstMatch(text);
+  if (match == null) return null;
+  final body = match.group(3)!.trim();
+  if (body.isEmpty) return null;
+  final attrs = <String, String>{
+    if (match.group(2) case final raw?)
+      for (final a in _xmlAttr.allMatches(raw)) a.group(1)!: _xmlUnescape(a.group(2)!).trim(),
+  };
+  String from = '';
+  if (attrs['from-name'] case final name? when name.isNotEmpty) {
+    from = name;
+  } else if (attrs['teammate_id'] case final teammate? when teammate.isNotEmpty) {
+    from = teammate;
+  } else if (attrs['from'] case final raw? when raw.isNotEmpty && !raw.startsWith('uds:') && !raw.endsWith('.sock')) {
+    from = raw;
+  }
+  return ChatPeerMessage(id, time, body, from: from, queued: queued);
+}
 
 /// The words and pictures of a message's content, and a note for each block that's neither.
 (String, int, List<ChatItem>) _content(Object? content, String id, DateTime? time) {
@@ -1702,6 +1751,17 @@ String? planOf(ChatCommand c) {
     final String s when s.trim().isNotEmpty => s.trim(),
     _ => null,
   };
+}
+
+/// The recipient and message body of an outgoing `SendMessage` / `send_message` tool call.
+/// Null when it's another command or has no non-empty string body.
+({String to, String text})? peerMessageOf(ChatCommand c) {
+  if (!const {'SendMessage', 'send_message'}.contains(c.name)) return null;
+  final raw = c.input['message'] ?? c.input['Message'] ?? c.input['content'];
+  if (raw is! String || raw.trim().isEmpty) return null;
+  final recipient = c.input['to'] ?? c.input['recipient'] ?? c.input['Recipient'];
+  final to = recipient is String ? recipient.trim() : '';
+  return (to: to, text: raw.trim());
 }
 
 /// One replacement of an edit.

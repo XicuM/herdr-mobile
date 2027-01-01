@@ -1301,11 +1301,31 @@ class _Item extends StatelessWidget {
         );
       case ChatMessage(:final text):
         return Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: ChatMarkdown(text, onOpenUrl: onOpenUrl));
+      case final ChatPeerMessage peer:
+        return _PeerMessageCard(
+          peer: peer.from,
+          text: peer.text,
+          incoming: true,
+          queued: peer.queued,
+          agentName: agentName,
+          onOpenUrl: onOpenUrl,
+        );
       case final ChatCommand command:
         if (parseQuestionPrompt(command) case final prompt?) {
           return _AnsweredQuestionCard(prompt: prompt);
         }
         if (planOf(command) case final plan?) return _PlanCard(command, plan, onOpenUrl: onOpenUrl);
+        if (peerMessageOf(command) case final sent?) {
+          return _PeerMessageCard(
+            peer: sent.to,
+            text: sent.text,
+            incoming: false,
+            failed: command.failed,
+            error: command.failed ? command.output?.trim() : null,
+            agentName: agentName,
+            onOpenUrl: onOpenUrl,
+          );
+        }
         return _Command(command, follows: follows, followed: followed);
       case final ChatCommands group:
         return _Group(group);
@@ -1762,6 +1782,153 @@ const _toolNames = {
   'invoke_subagent': 'Agent',
   'send_message': 'SendMessage',
 };
+
+/// A message from or to another agent session, sub-agent, or teammate.
+class _PeerMessageCard extends StatefulWidget {
+  const _PeerMessageCard({
+    required this.peer,
+    required this.text,
+    required this.incoming,
+    this.queued = false,
+    this.failed = false,
+    this.error,
+    required this.agentName,
+    required this.onOpenUrl,
+  });
+
+  final String peer;
+  final String text;
+  final bool incoming;
+  final bool queued;
+  final bool failed;
+  final String? error;
+  final String agentName;
+  final void Function(String url) onOpenUrl;
+
+  @override
+  State<_PeerMessageCard> createState() => _PeerMessageCardState();
+}
+
+class _PeerMessageCardState extends State<_PeerMessageCard> with AutomaticKeepAliveClientMixin {
+  bool _open = false;
+
+  @override
+  bool get wantKeepAlive => _open;
+
+  void _setOpen(bool open) => setState(() {
+        _open = open;
+        updateKeepAlive();
+      });
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final theme = Theme.of(context), scheme = theme.colorScheme;
+    final l10n = context.l10n;
+    final text = widget.text;
+    final long = text.length > 220 || '\n'.allMatches(text).length >= 3;
+    final label = widget.incoming
+        ? (widget.peer.isEmpty ? l10n.chatFromAnotherAgent : l10n.chatFromPeer(widget.peer))
+        : (widget.peer.isEmpty ? l10n.chatToAnotherAgent : l10n.chatToPeer(widget.peer));
+    final header = Row(children: [
+      Icon(widget.incoming ? Icons.call_received : Icons.call_made, size: 16, color: scheme.onSurfaceVariant),
+      const SizedBox(width: 8),
+      Expanded(
+        child: Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant),
+        ),
+      ),
+      if (widget.failed) ...[
+        const SizedBox(width: 6),
+        Icon(Icons.error_outline, size: 16, color: scheme.error),
+      ],
+      if (long) ...[
+        const SizedBox(width: 4),
+        Icon(_open ? Icons.expand_less : Icons.expand_more, size: 18, color: scheme.onSurfaceVariant),
+      ],
+    ]);
+    final error = widget.error;
+    final card = Material(
+      color: scheme.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.6)),
+      ),
+      child: long && !_open
+          ? InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () => _setOpen(true),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    header,
+                    const SizedBox(height: 6),
+                    Text(
+                      text,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurface),
+                    ),
+                    if (widget.failed && error != null && error.isNotEmpty) ...[
+                      const Divider(height: 16),
+                      Text(error, style: theme.textTheme.bodySmall?.copyWith(color: scheme.error)),
+                    ],
+                  ],
+                ),
+              ),
+            )
+          : Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (long)
+                    InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () => _setOpen(false),
+                      child: Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: header),
+                    )
+                  else
+                    header,
+                  const SizedBox(height: 4),
+                  ChatMarkdown(text, onOpenUrl: widget.onOpenUrl),
+                  if (widget.failed && error != null && error.isNotEmpty) ...[
+                    const Divider(height: 16),
+                    Text(error, style: theme.textTheme.bodySmall?.copyWith(color: scheme.error)),
+                  ],
+                  if (long)
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton.icon(
+                        onPressed: () => _setOpen(false),
+                        icon: const Icon(Icons.expand_less, size: 18),
+                        label: Text(l10n.commonCollapse),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: widget.queued
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                card,
+                const SizedBox(height: 2),
+                Text(l10n.chatWaitingToRead(widget.agentName), style: theme.textTheme.bodySmall),
+              ],
+            )
+          : card,
+    );
+  }
+}
 
 /// A plan the agent put to the person: read as a reply is, cut short until opened when it's long. It's answered
 /// in the terminal.

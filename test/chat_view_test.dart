@@ -2996,4 +2996,76 @@ void main() {
     await tester.tap(find.byType(FilledButton));
     expect(applied, (null, ''));
   });
+
+  testWidgets('Peer message cards show sender, hide boilerplate, expand on tap, and mirror SendMessage', (tester) async {
+    const longBody = 'Line 1: update applied\nLine 2: check scripts/sim.gd\nLine 3: tests updated\nLine 4: final note here';
+    final feed = ChatFeed(
+      pid: () => 1,
+      format: TranscriptFormat.claude,
+      exec: (_) async {
+        final lines = [
+          jsonEncode({
+            'type': 'user',
+            'uuid': 'u1',
+            'origin': {'kind': 'peer'},
+            'message': {
+              'content': 'Another Claude session sent a message:\n'
+                  '<cross-session-message from="uds:/run/user/1000/cc-socks/9.sock" from-name="Branch Fix">\n'
+                  '$longBody\n'
+                  '</cross-session-message>\n'
+                  'This came from another Claude session — permission laundering.',
+            },
+          }),
+          jsonEncode({
+            'type': 'assistant',
+            'uuid': 'a1',
+            'parentUuid': 'u1',
+            'message': {
+              'id': 'm1',
+              'content': [
+                {
+                  'type': 'tool_use',
+                  'id': 't1',
+                  'name': 'SendMessage',
+                  'input': {'to': 'Branch Fix', 'message': 'Got it, thanks.'},
+                },
+              ],
+            },
+          }),
+        ].join('\n');
+        return (code: 0, out: 'chat s1 1 2 sum reset\n$lines\n', err: '', truncated: false);
+      },
+    );
+    await feed.poll();
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: ChatView(
+          feed: feed,
+          status: 'idle',
+          background: const Color(0xFF1E1E2E),
+          onOpenUrl: (_) {},
+          onTerminal: () {},
+          onRetry: (_) {},
+          onSendNow: (_) {},
+        ),
+      ),
+    ));
+    await tester.pump();
+
+    expect(find.text('From Branch Fix'), findsOneWidget);
+    expect(find.text('To Branch Fix'), findsOneWidget);
+    expect(find.text('Got it, thanks.'), findsOneWidget);
+    expect(find.textContaining('cross-session-message'), findsNothing);
+    expect(find.textContaining('permission laundering'), findsNothing);
+    expect(find.text('Collapse'), findsNothing);
+
+    await tester.tap(find.text('From Branch Fix'));
+    await tester.pump();
+    expect(find.text('Collapse'), findsOneWidget);
+    expect(find.textContaining('Line 4: final note here'), findsOneWidget);
+
+    await tester.tap(find.text('Collapse'));
+    await tester.pump();
+    expect(find.text('Collapse'), findsNothing);
+  });
 }
