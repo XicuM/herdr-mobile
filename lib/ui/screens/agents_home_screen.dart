@@ -1051,7 +1051,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
   }
 
   /// Agents grouped by space (ordered by machine and each machine's workspace order), with agents inside each
-  /// group already sorted by priority.
+  /// group already sorted by priority, followed by any hibernated agents in that space.
   Widget _agentsBySpaceList(
     BuildContext context,
     List<({(String, SessionSnapshot, AgentModel, PaneModel?) row, int depth, String section})> tree,
@@ -1068,6 +1068,11 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
       if (n.depth == 0) currentKey = (n.row.$1, n.row.$4?.workspaceId ?? '');
       if (currentKey != null) (groups[currentKey] ??= []).add(i);
     }
+    final hibernatedGroups = <(String, String), List<(String, SessionSnapshot, HibernatedAgent)>>{};
+    for (final r in hibernatedRows) {
+      (hibernatedGroups[(r.$1, r.$3.workspaceId)] ??= []).add(r);
+    }
+    final allKeys = {...groups.keys, ...hibernatedGroups.keys};
     final orderedKeys = <(String, String)>[];
     final seen = <(String, String)>{};
     for (final m in on) {
@@ -1075,10 +1080,10 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
       if (s == null) continue;
       for (final ws in s.workspaces) {
         final key = (m, ws.id);
-        if (groups.containsKey(key) && seen.add(key)) orderedKeys.add(key);
+        if (allKeys.contains(key) && seen.add(key)) orderedKeys.add(key);
       }
     }
-    for (final key in groups.keys) {
+    for (final key in allKeys) {
       if (seen.add(key)) orderedKeys.add(key);
     }
     return ListView(
@@ -1088,13 +1093,15 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
           Builder(builder: (context) {
             final (m, wsId) = key;
             final ws = client.snapshotOf(m)?.workspaces.where((w) => w.id == wsId).firstOrNull;
-            final indices = groups[key]!;
-            final count = indices.where((i) => tree[i].depth == 0).length;
+            final indices = groups[key] ?? const [];
+            final hib = hibernatedGroups[key] ?? const [];
+            final count = indices.where((i) => tree[i].depth == 0).length + hib.length;
             return _spaceSectionTitle(context, m, ws, count, showMachine);
           }),
-          for (final i in groups[key]!) ..._treeRow(context, tree, i, showMachine, bySpace: true),
+          for (final i in groups[key] ?? const <int>[]) ..._treeRow(context, tree, i, showMachine, bySpace: true),
+          for (final (m, _, h) in hibernatedGroups[key] ?? const <(String, SessionSnapshot, HibernatedAgent)>[])
+            _hibernatedTile(context, m, h, showMachine, bySpace: true),
         ],
-        if (hibernatedRows.isNotEmpty) ..._hibernatedSection(context, hibernatedRows, showMachine),
       ],
     );
   }
@@ -1202,84 +1209,98 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
           style: theme.textTheme.titleSmall?.copyWith(color: scheme.onSurfaceVariant),
         ),
       ),
-      for (final (m, _, h) in rows)
-        Builder(builder: (context) {
-          final key = (m, h.paneId);
-          final selected = _selected.contains(key);
-          final selecting = _selected.isNotEmpty;
-          final waking = client.isWaking(h.paneId, m);
-          final offline = !client.isConnected(m);
-          final label = client.agentLabel(m, h.paneId);
-          final emoji = client.agentEmoji(m, h.paneId);
-          final baseTitle = h.title?.isNotEmpty == true ? h.title! : h.agentName;
-          final title = label.isNotEmpty ? label : baseTitle;
-          final parts = [
+      for (final (m, _, h) in rows) _hibernatedTile(context, m, h, showMachine),
+    ];
+  }
+
+  Widget _hibernatedTile(
+    BuildContext context,
+    String m,
+    HibernatedAgent h,
+    bool showMachine, {
+    bool bySpace = false,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
+    final key = (m, h.paneId);
+    final selected = _selected.contains(key);
+    final selecting = _selected.isNotEmpty;
+    final waking = client.isWaking(h.paneId, m);
+    final offline = !client.isConnected(m);
+    final label = client.agentLabel(m, h.paneId);
+    final emoji = client.agentEmoji(m, h.paneId);
+    final baseTitle = h.title?.isNotEmpty == true ? h.title! : h.agentName;
+    final title = label.isNotEmpty ? label : baseTitle;
+    final parts = bySpace
+        ? [
+            if (waking) l10n.hibernateWaking else l10n.hibernateAgo(hibernateAgoText(l10n, h.sleepAt)),
+            if (label.isNotEmpty && baseTitle != label) baseTitle,
+          ]
+        : [
             if (h.placeName.isNotEmpty) h.placeName,
             if (label.isNotEmpty && baseTitle != label) baseTitle,
             if (showMachine) client.nameOf(m),
             if (waking) l10n.hibernateWaking else hibernateAgoText(l10n, h.sleepAt),
           ];
-          return GestureDetector(
-            onSecondaryTapUp: (d) => _hibernatedMenu(d.globalPosition, m, h),
-            onLongPressStart: (_) {
-              HapticFeedback.selectionClick();
-              _toggle(key);
-            },
-            child: Opacity(
-              opacity: offline ? 0.6 : 1,
-              child: ListTile(
-                tileColor: selected ? scheme.secondaryContainer : null,
-                leading: GestureDetector(
-                  onTap: () => _toggle(key),
-                  child: SizedBox.square(
-                    dimension: 40,
-                    child: Center(
-                      child: selected
-                          ? CircleAvatar(
-                              radius: 20,
-                              backgroundColor: scheme.primary,
-                              child: Icon(Icons.check, color: scheme.onPrimary),
-                            )
-                          : waking
-                              ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                              : Opacity(
-                                  opacity: 0.55,
-                                  child: AgentIcon(name: h.agentKey, emoji: emoji, size: 28),
-                                ),
-                    ),
-                  ),
-                ),
-                title: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: scheme.onSurfaceVariant),
-                ),
-                subtitle: Text(
-                  parts.join(' · '),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: scheme.outline),
-                ),
-                trailing: waking || selecting
-                    ? null
-                    : IconButton(
-                        icon: const Icon(Icons.wb_sunny_outlined, size: 18),
-                        tooltip: l10n.hibernateWake,
-                        onPressed: offline ? null : () => client.wakeAgent(h.paneId, m),
-                      ),
-                onTap: selecting
-                    ? () => _toggle(key)
-                    : () {
-                        // Shown as it wakes, as a tap on any other agent does; its button wakes it from here.
-                        _openAgent(context, m, h.paneId);
-                        if (!waking && !offline) client.wakeAgent(h.paneId, m);
-                      },
+    return GestureDetector(
+      onSecondaryTapUp: (d) => _hibernatedMenu(d.globalPosition, m, h),
+      onLongPressStart: (_) {
+        HapticFeedback.selectionClick();
+        _toggle(key);
+      },
+      child: Opacity(
+        opacity: offline ? 0.6 : 1,
+        child: ListTile(
+          tileColor: selected ? scheme.secondaryContainer : null,
+          leading: GestureDetector(
+            onTap: () => _toggle(key),
+            child: SizedBox.square(
+              dimension: 40,
+              child: Center(
+                child: selected
+                    ? CircleAvatar(
+                        radius: 20,
+                        backgroundColor: scheme.primary,
+                        child: Icon(Icons.check, color: scheme.onPrimary),
+                      )
+                    : waking
+                        ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                        : Opacity(
+                            opacity: 0.55,
+                            child: AgentIcon(name: h.agentKey, emoji: emoji, size: 28),
+                          ),
               ),
             ),
-          );
-        }),
-    ];
+          ),
+          title: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: scheme.onSurfaceVariant),
+          ),
+          subtitle: Text(
+            parts.join(' · '),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: scheme.outline),
+          ),
+          trailing: waking || selecting
+              ? null
+              : IconButton(
+                  icon: const Icon(Icons.wb_sunny_outlined, size: 18),
+                  tooltip: l10n.hibernateWake,
+                  onPressed: offline ? null : () => client.wakeAgent(h.paneId, m),
+                ),
+          onTap: selecting
+              ? () => _toggle(key)
+              : () {
+                  // Shown as it wakes, as a tap on any other agent does; its button wakes it from here.
+                  _openAgent(context, m, h.paneId);
+                  if (!waking && !offline) client.wakeAgent(h.paneId, m);
+                },
+        ),
+      ),
+    );
   }
 
   /// A space group header for the Agents tab: its icon, name, optional machine name, and agent count.

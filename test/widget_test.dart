@@ -5209,6 +5209,82 @@ void main() {
       expect(find.text('Working…'), findsOneWidget);
     });
 
+    testWidgets('Group-by-space view places hibernated agents inside their own spaces', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = HerdrClientService()
+        ..setMachines(['m1'], ['m1=box'])
+        ..switchMachine('m1')
+        ..setSnapshotForTesting(SessionSnapshot(
+          workspaces: [
+            WorkspaceModel(id: 'w1', number: 1, label: 'backend', agentStatus: 'working', folder: '/home/u/Projects/backend'),
+            WorkspaceModel(id: 'w2', number: 2, label: 'frontend', agentStatus: 'idle', folder: '/home/u/Projects/frontend'),
+          ],
+          tabs: [
+            TabModel(id: 't1', workspaceId: 'w1', number: 1, label: '', agentStatus: 'working'),
+            TabModel(id: 't2', workspaceId: 'w1', number: 2, label: '', agentStatus: 'idle'),
+            TabModel(id: 't3', workspaceId: 'w2', number: 1, label: '', agentStatus: 'idle'),
+          ],
+          panes: [
+            PaneModel(id: 'p1', workspaceId: 'w1', tabId: 't1', focused: true, terminalTitle: 'Fix API', agentStatus: 'working'),
+            PaneModel(id: 'p2', workspaceId: 'w1', tabId: 't2', focused: false, terminalTitle: 'Old backend', agentStatus: 'idle'),
+            PaneModel(id: 'p3', workspaceId: 'w2', tabId: 't3', focused: false, terminalTitle: 'Old frontend', agentStatus: 'idle'),
+          ],
+          agents: [
+            AgentModel(name: 'claude', paneId: 'p1', status: 'working'),
+          ],
+          hibernated: const [
+            HibernatedAgent(
+              paneId: 'p2',
+              agentKey: 'claude',
+              agentName: 'Claude',
+              command: 'claude --resume s1',
+              title: 'Sleeping API task',
+              workspaceId: 'w1',
+              tabId: 't2',
+              placeName: 'backend',
+            ),
+            HibernatedAgent(
+              paneId: 'p3',
+              agentKey: 'claude',
+              agentName: 'Claude',
+              command: 'claude --resume s2',
+              title: 'Sleeping UI task',
+              workspaceId: 'w2',
+              tabId: 't3',
+              placeName: 'frontend',
+            ),
+          ],
+        ))
+        ..setConnectedForTesting('m1', true);
+      await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: client)));
+      await tester.pump();
+
+      // Priority view keeps a separate Hibernated section.
+      expect(find.text('Hibernated  2'), findsOneWidget);
+
+      // Toggle to group by space.
+      await tester.tap(find.byTooltip('Group by space'));
+      await tester.pump();
+
+      // No separate Hibernated section header; both spaces show with combined counts.
+      expect(find.text('Hibernated  2'), findsNothing);
+      expect(find.text('backend  2'), findsOneWidget);
+      expect(find.text('frontend  1'), findsOneWidget);
+
+      // Hibernated rows are labeled explicitly and ordered under their own space headers.
+      expect(find.textContaining('Hibernated before restart'), findsNWidgets(2));
+      final backendY = tester.getTopLeft(find.text('backend  2')).dy;
+      final activeApiY = tester.getTopLeft(find.text('Fix API')).dy;
+      final hibernatedApiY = tester.getTopLeft(find.text('Sleeping API task')).dy;
+      final frontendY = tester.getTopLeft(find.text('frontend  1')).dy;
+      final hibernatedUiY = tester.getTopLeft(find.text('Sleeping UI task')).dy;
+
+      expect(backendY, lessThan(activeApiY));
+      expect(activeApiY, lessThan(hibernatedApiY));
+      expect(hibernatedApiY, lessThan(frontendY));
+      expect(frontendY, lessThan(hibernatedUiY));
+    });
+
     testWidgets('Spaces tab shows formatted paths and no nested agent rows', (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
       final client = HerdrClientService()
