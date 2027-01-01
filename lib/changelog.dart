@@ -3,6 +3,15 @@ import 'package:flutter/material.dart';
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
+    '3.5.0',
+    [
+      'Write messages offline: they wait on the phone and send in order once connected, with resumable chunked file uploads and better handling of slow links.',
+      'One compact message box and control keys bar under the terminal, with a hidden message bar option and fixes for menus, split shells and text overflows.',
+      'New Space info page to rename a space and set a local image or emoji icon.',
+      'Chats change tabs with a smooth page swipe, and machine setup shows the SSH login command in a clearer card.',
+    ]
+  ),
+  (
     '3.4.0',
     [
       'Multi-language support (English, Spanish, German, Catalan) across the UI and Android notifications, with a language selector in Settings.',
