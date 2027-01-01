@@ -374,16 +374,20 @@ class WorkspaceList extends StatelessWidget {
 /// it or it's nested under it ([tree]); its branch, unless the name says it (a worktree is named after its
 /// branch); then ↑ the commits to push in green and ↓ to pull in red. Null when
 /// there's nothing to say.
-Widget? gitTail(WorkspaceModel ws, bool tree, ColorScheme scheme, {bool selected = false, AppLocalizations? l10n}) {
+/// The inline spans for a space's git summary: its repo and branch (skipping
+/// whichever matches the space's name, and the repo on a worktree's row, which
+/// sits under it); then ↑ the commits to push in green and ↓ to pull in red.
+/// Empty when there's nothing to say.
+List<InlineSpan> gitTailSpans(WorkspaceModel ws, bool tree, ColorScheme scheme, {AppLocalizations? l10n}) {
   final g = ws.git;
-  if (g == null) return null;
+  if (g == null) return const [];
   final name = ws.displayName.toLowerCase();
   final branch = g.branch ?? (l10n?.wsDetached ?? '(detached)');
   final where = [
     if (!tree && g.name.toLowerCase() != name) g.name,
     if (branch.toLowerCase() != name) branch,
   ].join(' · ');
-  if (where.isEmpty && g.ahead == 0 && g.behind == 0) return null;
+  if (where.isEmpty && g.ahead == 0 && g.behind == 0) return const [];
   // Each count a gap after what comes before it on the line.
   final spans = <InlineSpan>[if (where.isNotEmpty) TextSpan(text: where)];
   void count(IconData icon, int n, Color color) => spans.add(TextSpan(style: TextStyle(color: color), children: [
@@ -395,6 +399,12 @@ Widget? gitTail(WorkspaceModel ws, bool tree, ColorScheme scheme, {bool selected
       ]));
   if (g.ahead > 0) count(Icons.north, g.ahead, AgentStatus.green(scheme.brightness));
   if (g.behind > 0) count(Icons.south, g.behind, scheme.error);
+  return spans;
+}
+
+Widget? gitTail(WorkspaceModel ws, bool tree, ColorScheme scheme, {bool selected = false, AppLocalizations? l10n}) {
+  final spans = gitTailSpans(ws, tree, scheme, l10n: l10n);
+  if (spans.isEmpty) return null;
   // Dimmer than the name, as Herdr's: outline, M3's border colour (below text contrast in a light theme), but
   // the selected row's own colour on its pill.
   return Text.rich(TextSpan(children: spans),

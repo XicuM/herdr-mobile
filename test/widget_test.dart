@@ -272,6 +272,167 @@ void main() {
       expect(find.descendant(of: chip, matching: ring), findsOneWidget);
     });
 
+    testWidgets('AppBar shows machine name before git summary when multiple machines are configured', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = HerdrClientService()
+        ..setMachines(['m1', 'm2'], ['m1=vps', 'm2=laptop'])
+        ..setSnapshotForTesting(
+          SessionSnapshot(
+            workspaces: [
+              WorkspaceModel(
+                id: 'w1',
+                number: 1,
+                label: 'backend',
+                agentStatus: 'idle',
+                git: (
+                  top: '/home/u/backend',
+                  repo: '/home/u/backend/.git',
+                  name: 'backend',
+                  branch: 'main',
+                  ahead: 0,
+                  behind: 0,
+                  linked: false,
+                  changed: 0,
+                ),
+              ),
+            ],
+            tabs: [
+              TabModel(id: 'w1:t1', workspaceId: 'w1', number: 1, label: 'claude', agentStatus: 'idle'),
+            ],
+            panes: [
+              PaneModel(
+                id: 'p1',
+                workspaceId: 'w1',
+                tabId: 'w1:t1',
+                agentStatus: 'idle',
+                focused: true,
+                terminalTitle: '',
+              ),
+            ],
+            agents: const [],
+          ),
+        )
+        ..setConnectedForTesting('m1', true)
+        ..selectPane('p1');
+      await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
+      await tester.pump();
+
+      final appBar = find.byType(AppBar);
+      expect(
+        find.descendant(of: appBar, matching: find.text('vps · main', findRichText: true)),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('AppBar shows machine name alone without git info or workspace when multiple machines are configured',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = HerdrClientService()
+        ..setMachines(['m1', 'm2'], ['m1=vps', 'm2=laptop'])
+        ..setSnapshotForTesting(
+          SessionSnapshot(
+            workspaces: [
+              WorkspaceModel(id: 'w1', number: 1, label: 'notes', agentStatus: 'idle'),
+            ],
+            tabs: [
+              TabModel(id: 'w1:t1', workspaceId: 'w1', number: 1, label: 'shell', agentStatus: 'idle'),
+            ],
+            panes: [
+              PaneModel(
+                id: 'p1',
+                workspaceId: 'w1',
+                tabId: 'w1:t1',
+                agentStatus: 'idle',
+                focused: true,
+                terminalTitle: '',
+              ),
+              PaneModel(
+                id: 'p2',
+                workspaceId: '',
+                tabId: '',
+                agentStatus: 'idle',
+                focused: false,
+                terminalTitle: 'sub-agent',
+              ),
+            ],
+            agents: const [],
+          ),
+        )
+        ..setConnectedForTesting('m1', true)
+        ..selectPane('p1');
+      await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
+      await tester.pump();
+
+      final appBar = find.byType(AppBar);
+      expect(
+        find.descendant(of: appBar, matching: find.text('vps', findRichText: true)),
+        findsOneWidget,
+      );
+
+      client.selectPane('p2');
+      await tester.pump();
+      expect(
+        find.descendant(of: appBar, matching: find.text('vps', findRichText: true)),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('AppBar omits machine name when only one machine is configured', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final client = HerdrClientService()
+        ..setMachines(['m1'], ['m1=vps'])
+        ..setSnapshotForTesting(
+          SessionSnapshot(
+            workspaces: [
+              WorkspaceModel(
+                id: 'w1',
+                number: 1,
+                label: 'backend',
+                agentStatus: 'idle',
+                git: (
+                  top: '/home/u/backend',
+                  repo: '/home/u/backend/.git',
+                  name: 'backend',
+                  branch: 'main',
+                  ahead: 0,
+                  behind: 0,
+                  linked: false,
+                  changed: 0,
+                ),
+              ),
+            ],
+            tabs: [
+              TabModel(id: 'w1:t1', workspaceId: 'w1', number: 1, label: 'claude', agentStatus: 'idle'),
+            ],
+            panes: [
+              PaneModel(
+                id: 'p1',
+                workspaceId: 'w1',
+                tabId: 'w1:t1',
+                agentStatus: 'idle',
+                focused: true,
+                terminalTitle: '',
+              ),
+            ],
+            agents: const [],
+          ),
+        )
+        ..setConnectedForTesting('m1', true)
+        ..selectPane('p1');
+      await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
+      await tester.pump();
+
+      final appBar = find.byType(AppBar);
+      expect(
+        find.descendant(of: appBar, matching: find.textContaining('vps', findRichText: true)),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: appBar, matching: find.text('main', findRichText: true)),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('A tap on the terminal never shows the control keys nor the keyboard', (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
       final client = HerdrClientService()

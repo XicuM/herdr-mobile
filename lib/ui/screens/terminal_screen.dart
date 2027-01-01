@@ -3341,6 +3341,15 @@ class _TerminalScreenState extends State<TerminalScreen> {
         ? const <PaneModel>[]
         : snapshot.panes.where((p) => p.workspaceId == workspace.id).toList();
     final showTabStrip = wsTabs.isNotEmpty || wsPanes.isNotEmpty;
+    final machineLabel =
+        client.machines.length > 1 && client.machine.isNotEmpty ? client.nameOf(client.machine) : null;
+    final gitSpans =
+        workspace != null ? gitTailSpans(workspace, false, scheme, l10n: context.l10n) : const <InlineSpan>[];
+    final subtitleSpans = <InlineSpan>[
+      if (machineLabel != null) TextSpan(text: machineLabel),
+      if (machineLabel != null && gitSpans.isNotEmpty) const TextSpan(text: ' · '),
+      ...gitSpans,
+    ];
     final appBarActions = <Widget>[
       if (pane != null &&
           unavailable == null &&
@@ -3478,10 +3487,17 @@ class _TerminalScreenState extends State<TerminalScreen> {
                             ],
                           ],
                         ),
-                        // Its repo, branch and ↑↓, as Spaces shows on its line.
-                        if (workspace != null)
-                          if (gitTail(workspace, false, scheme, l10n: context.l10n) case final git?)
-                            DefaultTextStyle.merge(style: Theme.of(context).textTheme.bodySmall, child: git),
+                        // The machine name (when more than one is configured) and its repo, branch and ↑↓.
+                        if (subtitleSpans.isNotEmpty)
+                          DefaultTextStyle.merge(
+                            style: Theme.of(context).textTheme.bodySmall,
+                            child: Text.rich(
+                              TextSpan(children: subtitleSpans),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: scheme.outline),
+                            ),
+                          ),
                       ],
                     ),
                   ),
