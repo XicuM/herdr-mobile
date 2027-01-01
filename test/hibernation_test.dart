@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:herdr_mobile/changelog.dart';
 import 'package:herdr_mobile/l10n/generated/app_localizations_en.dart';
@@ -370,6 +371,163 @@ void main() {
       expect(hibernateAgoText(l10n, now - 5 * 60000), '5m ago');
       expect(hibernateAgoText(l10n, now - 3 * 3600000), '3h ago');
       expect(hibernateAgoText(l10n, now - 2 * 86400000), '2d ago');
+    });
+  });
+
+  group('wake alert suppression', () {
+    const android = MethodChannel('herdr/android');
+    late List<MethodCall> alerts;
+
+    Map hibernatedTerminal({String address = 't1', int turn = 1}) => {
+          ...claude(address: address),
+          'turn': turn,
+          'status': null,
+          'foreground': {'pid': 1, 'name': 'bash'},
+          'labels': {
+            'hibernate.cmd': 'claude --resume abc',
+            'hibernate.title': 'Fix login',
+            'hibernate.at': '1000',
+          },
+        };
+
+    Map statusEvent(String state, {String terminal = 't1'}) => {
+          'method': 'event',
+          'params': {
+            'terminal': terminal,
+            'type': 'status',
+            'data': {
+              'status': {'app': 'claude-code', 'state': state},
+              'records': const {},
+              'reported': true,
+            },
+          },
+        };
+
+    Map turnEvent(int turn, {String terminal = 't1'}) => {
+          'method': 'event',
+          'params': {
+            'terminal': terminal,
+            'type': 'turn',
+            'data': {'turn': turn},
+          },
+        };
+
+    Future<HerdrClientService> setup(WidgetTester tester, List<Map> terminals, {IdleClaude? core}) async {
+      alerts = [];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(android, (call) async {
+        if (call.method == 'alert' || call.method == 'sound') alerts.add(call);
+        return null;
+      });
+      final link = core ??
+          IdleClaude(
+            onCall: (method, params) async {
+              if (method == 'terminal.get') {
+                final t = terminals.firstWhere((e) => e['address'] == params['terminal'], orElse: () => terminals.first);
+                return {'pid': 1, 'foreground': {'pid': 1, 'name': 'bash'}, 'labels': t['labels']};
+              }
+              return _fallthrough;
+            },
+          );
+      final client = await connected(link, terminals);
+      client
+        ..setAlerts(true)
+        ..setAlertDesktop(false)
+        ..setAlertSound(false);
+      return client;
+    }
+
+    testWidgets('wakeAgent suppresses wake status/turn alerts and absorbs turn', (tester) async {
+      var now = DateTime(2027, 1, 1, 12, 0, 0);
+      final client = await setup(tester, [hibernatedTerminal(turn: 1)]);
+      client.clock = () => now;
+
+      expect(await client.wakeAgent('t1', m), isNull);
+      client.handleNotificationForTesting(m, statusEvent('working'));
+      client.handleNotificationForTesting(m, statusEvent('idle'));
+      client.handleNotificationForTesting(m, turnEvent(2));
+      expect(alerts, isEmpty);
+
+      // After the 15s grace period, an unrelated event does NOT fire a delayed alert for turn 2.
+      now = now.add(const Duration(seconds: 16));
+      client.handleNotificationForTesting(m, statusEvent('working'));
+      client.handleNotificationForTesting(m, statusEvent('idle'));
+      expect(alerts, isEmpty);
+
+      // Pump past wakeAgent's 15s spinner timer before disposing.
+      await tester.pump(const Duration(seconds: 16));
+      client.dispose();
+    });
+
+    testWidgets('external wake suppresses working->idle turn and blocked alerts', (tester) async {
+      var now = DateTime(2027, 1, 1, 12, 0, 0);
+      final client = await setup(tester, [hibernatedTerminal(turn: 1)]);
+      client.clock = () => now;
+
+      // Without calling wakeAgent, the agent transitions straight out of hibernation.
+      client.handleNotificationForTesting(m, statusEvent('working'));
+      client.handleNotificationForTesting(m, statusEvent('idle'));
+      client.handleNotificationForTesting(m, turnEvent(2));
+      expect(alerts, isEmpty);
+
+      // A blocked state arriving during the wake grace window is also suppressed.
+      client.handleNotificationForTesting(m, statusEvent('blocked'));
+      expect(alerts, isEmpty);
+
+      // After advancing past the 15s grace window, real alerts fire again.
+      now = now.add(const Duration(seconds: 16));
+      client.handleNotificationForTesting(m, statusEvent('working'));
+      client.handleNotificationForTesting(m, statusEvent('idle'));
+      client.handleNotificationForTesting(m, turnEvent(3));
+      expect(alerts, hasLength(1));
+      expect(alerts.single.arguments['title'], 'Claude finished');
+
+      client.dispose();
+    });
+
+    testWidgets('sending a chat message clears the wake grace period', (tester) async {
+      final now = DateTime(2027, 1, 1, 12, 0, 0);
+      final client = await setup(tester, [hibernatedTerminal(turn: 1)]);
+      client.clock = () => now;
+
+      // Wake externally (starts the 15s grace window).
+      client.handleNotificationForTesting(m, statusEvent('idle'));
+      expect(alerts, isEmpty);
+
+      // User immediately sends a real prompt within the 15s window.
+      expect(await client.sendChat(m, 't1', 'hello'), isNull);
+
+      client.handleNotificationForTesting(m, statusEvent('working'));
+      client.handleNotificationForTesting(m, statusEvent('idle'));
+      client.handleNotificationForTesting(m, turnEvent(2));
+      expect(alerts, hasLength(1));
+      expect(alerts.single.arguments['title'], 'Claude finished');
+
+      client.dispose();
+    });
+
+    testWidgets('waking one hibernated pane does not suppress alerts on another', (tester) async {
+      final now = DateTime(2027, 1, 1, 12, 0, 0);
+      final client = await setup(tester, [
+        hibernatedTerminal(address: 't1', turn: 1),
+        claude(address: 't2'),
+      ]);
+      client.clock = () => now;
+
+      expect(await client.wakeAgent('t1', m), isNull);
+      client.handleNotificationForTesting(m, statusEvent('working', terminal: 't1'));
+      client.handleNotificationForTesting(m, statusEvent('idle', terminal: 't1'));
+      client.handleNotificationForTesting(m, turnEvent(2, terminal: 't1'));
+      expect(alerts, isEmpty);
+
+      // Another pane finishing still alerts normally.
+      client.handleNotificationForTesting(m, statusEvent('working', terminal: 't2'));
+      client.handleNotificationForTesting(m, statusEvent('idle', terminal: 't2'));
+      client.handleNotificationForTesting(m, turnEvent(2, terminal: 't2'));
+      expect(alerts, hasLength(1));
+      expect(alerts.single.arguments['pane'], 't2');
+
+      await tester.pump(const Duration(seconds: 16));
+      client.dispose();
     });
   });
 }

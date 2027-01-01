@@ -75,6 +75,9 @@ class _Conn {
   /// The highest `turn` seen per terminal, so going back and forth never alerts twice.
   final completions = <String, int>{};
 
+  /// When each terminal last woke from hibernation, so its startup status/turn doesn't alert.
+  final wokeAt = <String, DateTime>{};
+
   /// Its live terminals by local address (`t7`), as herdr-core's records, and the Herdr app's layout
   /// (its `herdr-app` document: spaces, tabs, panes), null without the app.
   final terminals = <String, Map>{};
@@ -1468,11 +1471,13 @@ class HerdrClientService extends ChangeNotifier {
     try {
       if (chatSend != null) {
         await chatSend!(text);
+        _conns[m]?.wokeAt.remove(paneId);
         return null;
       }
       final link = linkOf(m);
       if (link == null) return 'Not sent: ${nameOf(m)} is not connected.';
       await link.call('terminal.send', {'terminal': addressOf(m, paneId), 'text': text}).timeout(const Duration(seconds: 90));
+      _conns[m]?.wokeAt.remove(paneId);
       return null;
     } on HcError catch (e) {
       return _notSent(e);
@@ -2043,6 +2048,21 @@ exec opencode api "$1" "$2"
   bool _hibernateBusy = false;
   final _waking = <String, DateTime>{};
   final Set<String> _hibernating = {};
+  static const _wakeAlertGrace = Duration(seconds: 15);
+
+  @visibleForTesting
+  DateTime Function() clock = DateTime.now;
+
+  bool _justWoke(String m, String paneId) {
+    final wokeAt = _conns[m]?.wokeAt;
+    final at = wokeAt?[paneId];
+    if (at == null) return false;
+    if (clock().difference(at) >= _wakeAlertGrace) {
+      wokeAt!.remove(paneId);
+      return false;
+    }
+    return true;
+  }
 
   void setHibernateHours(int hours) {
     if (!hibernateHourSteps.contains(hours) || _hibernateHours == hours) return;
@@ -2185,6 +2205,7 @@ exec opencode api "$1" "$2"
         if (link == null) {
           why = '${nameOf(m)} is not connected';
         } else {
+          _conns[m]?.wokeAt[paneId] = clock();
           await link.call('terminal.send', {'terminal': addressOf(m, paneId), 'text': cmd});
         }
       }
@@ -2192,6 +2213,7 @@ exec opencode api "$1" "$2"
       why = _parseError(e);
     }
     if (why != null) {
+      _conns[m]?.wokeAt.remove(paneId);
       if (_waking[key] == started) {
         _waking.remove(key);
         notifyListeners();
@@ -4287,6 +4309,13 @@ fi
         _tellFeed(f, m, e.key.substring(slash + 1));
       }
     }
+    if (before != null && !c.restored) {
+      for (final h in before.hibernated) {
+        if (snapshot.hibernatedOf(h.paneId) == null && snapshot.panes.any((p) => p.id == h.paneId)) {
+          c.wokeAt[h.paneId] = clock();
+        }
+      }
+    }
     // After a dropout [before] is the last snapshot seen, so what changed meanwhile still alerts.
     // Since the agents were kept, too much may have: the list says it.
     if (before != null && (_alerts || _aloud.isNotEmpty) && !c.restored) _alertChanges(m, before, snapshot);
@@ -4304,6 +4333,7 @@ fi
     }
     // A pane gone mustn't leave its completion count, nor its mute, to a later one.
     c.completions.removeWhere((id, _) => !snapshot.panes.any((p) => p.id == id));
+    c.wokeAt.removeWhere((id, _) => !snapshot.panes.any((p) => p.id == id));
     if (c.connected && !c.restored) _drainQueues(m, before, snapshot);
     // Until the layout is in, tabbed panes without a running agent are missing, not gone.
     if (c.layout == null || c.restored) return notifyListeners();
@@ -4439,6 +4469,7 @@ fi
       // A turn also ends when the agent stops to ask: that's the needs-you alert, not a second one.
       final finished = wasAgent != null && seq > seen && agent?.status != 'blocked' && pane.agentStatus != 'blocked';
       if (!blocked && !finished) continue;
+      if (_justWoke(m, pane.id)) continue;
       final aloud = canSpeak && isReadAloud(m, pane.id);
       if (!_alerts && !aloud) continue;
       final said = _keepChat(m, pane.id, aloud: aloud)..ignore();
