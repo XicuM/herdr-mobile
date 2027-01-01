@@ -625,14 +625,14 @@ class AppLocalizationsEn extends AppLocalizations {
       'user@host, :port if not 22; \"local\" is this computer';
 
   @override
+  String get machineSshKeyTitle => 'SSH key';
+
+  @override
   String get machineCopyLoginCommand => 'Copy login command';
 
   @override
-  String get machineSendItThere => 'Send it there';
-
-  @override
   String get machineLoginHint =>
-      'Run it on that computer once so it lets this phone log in: it adds this phone\'s key to ~/.ssh/authorized_keys. Not needed with Tailscale SSH.';
+      'Run this command once on that computer to add this phone\'s key to ~/.ssh/authorized_keys.';
 
   @override
   String get machineFileSkillToggle => 'Agents can send files here';

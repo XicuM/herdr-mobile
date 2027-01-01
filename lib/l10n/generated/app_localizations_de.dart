@@ -629,14 +629,14 @@ class AppLocalizationsDe extends AppLocalizations {
       'user@host, :port falls nicht 22; \"local\" ist dieser Computer';
 
   @override
+  String get machineSshKeyTitle => 'SSH-Schlüssel';
+
+  @override
   String get machineCopyLoginCommand => 'Anmeldebefehl kopieren';
 
   @override
-  String get machineSendItThere => 'Dorthin senden';
-
-  @override
   String get machineLoginHint =>
-      'Einmal auf diesem Computer ausführen, damit dieses Telefon sich anmelden darf: Es fügt den Schlüssel dieses Telefons zu ~/.ssh/authorized_keys hinzu. Bei Tailscale SSH nicht nötig.';
+      'Führe diesen Befehl einmal auf dem Computer aus, um den Schlüssel dieses Telefons zu ~/.ssh/authorized_keys hinzuzufügen.';
 
   @override
   String get machineFileSkillToggle => 'Agenten können Dateien hierher senden';

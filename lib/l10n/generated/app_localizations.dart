@@ -1248,22 +1248,22 @@ abstract class AppLocalizations {
   /// **'user@host, :port if not 22; \"local\" is this computer'**
   String get machineHelperPhoneLinux;
 
+  /// No description provided for @machineSshKeyTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'SSH key'**
+  String get machineSshKeyTitle;
+
   /// No description provided for @machineCopyLoginCommand.
   ///
   /// In en, this message translates to:
   /// **'Copy login command'**
   String get machineCopyLoginCommand;
 
-  /// No description provided for @machineSendItThere.
-  ///
-  /// In en, this message translates to:
-  /// **'Send it there'**
-  String get machineSendItThere;
-
   /// No description provided for @machineLoginHint.
   ///
   /// In en, this message translates to:
-  /// **'Run it on that computer once so it lets this phone log in: it adds this phone\'s key to ~/.ssh/authorized_keys. Not needed with Tailscale SSH.'**
+  /// **'Run this command once on that computer to add this phone\'s key to ~/.ssh/authorized_keys.'**
   String get machineLoginHint;
 
   /// No description provided for @machineFileSkillToggle.

@@ -628,14 +628,14 @@ class AppLocalizationsEs extends AppLocalizations {
       'user@host, :port si no es 22; \"local\" es este equipo';
 
   @override
+  String get machineSshKeyTitle => 'Clave SSH';
+
+  @override
   String get machineCopyLoginCommand => 'Copiar comando de acceso';
 
   @override
-  String get machineSendItThere => 'Enviarlo allí';
-
-  @override
   String get machineLoginHint =>
-      'Ejecútalo en ese equipo una vez para que permita acceder a este teléfono: añade la clave de este teléfono a ~/.ssh/authorized_keys. No hace falta con Tailscale SSH.';
+      'Ejecuta este comando una vez en ese equipo para añadir la clave de este teléfono a ~/.ssh/authorized_keys.';
 
   @override
   String get machineFileSkillToggle =>

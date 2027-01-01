@@ -433,27 +433,55 @@ class _MachineDialogState extends State<_MachineDialog> {
                   ),
                   onSubmitted: (_) => _save(),
                 ),
-                // Dialed from this phone, it needs this key in its ~/.ssh/authorized_keys (unless Tailscale SSH).
+                // Dialed from this phone, show the command that adds this phone's key to ~/.ssh/authorized_keys.
                 if (parent == null && m != 'local' && target.text.trim() != 'local') ...[
-                  const SizedBox(height: 8),
-                  Wrap(children: [
-                    TextButton.icon(
-                      icon: const Icon(Icons.copy),
-                      label: Text(context.l10n.machineCopyLoginCommand),
-                      onPressed: () => _copy(client.loginCommand),
+                  const SizedBox(height: 16),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5)),
                     ),
-                    if (Platform.isAndroid)
-                      TextButton.icon(
-                        icon: const Icon(Icons.share_outlined),
-                        label: Text(context.l10n.machineSendItThere),
-                        onPressed: () => client.shareText(client.loginCommand),
-                      ),
-                  ]),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: Text(
-                        context.l10n.machineLoginHint,
-                        style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(Icons.key_outlined, size: 16, color: theme.colorScheme.onSurfaceVariant),
+                            const SizedBox(width: 6),
+                            Text(context.l10n.machineSshKeyTitle, style: theme.textTheme.labelLarge),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          context.l10n.machineLoginHint,
+                          style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                        ),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: [
+                            FilledButton.tonalIcon(
+                              style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
+                              icon: const Icon(Icons.copy, size: 18),
+                              label: Text(context.l10n.machineCopyLoginCommand),
+                              onPressed: () => _copy(client.loginCommand),
+                            ),
+                            if (Platform.isAndroid)
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
+                                icon: const Icon(Icons.share_outlined, size: 18),
+                                label: Text(context.l10n.commonShare),
+                                onPressed: () => client.shareText(client.loginCommand),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ],
                 if (m == null) ...[

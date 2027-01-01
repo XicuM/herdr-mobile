@@ -629,14 +629,14 @@ class AppLocalizationsCa extends AppLocalizations {
       'user@host, :port si no és 22; \"local\" és aquest equip';
 
   @override
+  String get machineSshKeyTitle => 'Clau SSH';
+
+  @override
   String get machineCopyLoginCommand => 'Copia l\'ordre d\'accés';
 
   @override
-  String get machineSendItThere => 'Envia-la allà';
-
-  @override
   String get machineLoginHint =>
-      'Executa-la a aquell equip una vegada perquè deixi entrar aquest telèfon: afegeix la clau d\'aquest telèfon a ~/.ssh/authorized_keys. No cal amb Tailscale SSH.';
+      'Executa aquesta ordre una vegada en aquell equip per afegir la clau d\'aquest telèfon a ~/.ssh/authorized_keys.';
 
   @override
   String get machineFileSkillToggle => 'Els agents poden enviar fitxers aquí';
