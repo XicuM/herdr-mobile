@@ -178,9 +178,6 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
   bool _ctrl = false;
   bool _ctrlLocked = false; // it stays armed after a key
   Timer? _ctrlTap; // runs while a second tap on CTRL would lock it
-  bool _shift = false;
-  bool _shiftLocked = false; // it stays armed after a key
-  Timer? _shiftTap; // runs while a second tap on SHIFT would lock it
   SharedPreferences? _prefs;
   List<String> _history = []; // sent messages, newest first, shared by every pane
   List<String> _recentCommands = []; // sent slash commands (`/models`…), newest first, for one-tap resend
@@ -904,7 +901,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
     );
   }
 
-  /// Everything typed or tapped reaches the pane here, with an armed CTRL or SHIFT applied once, or to every
+  /// Everything typed or tapped reaches the pane here, with an armed CTRL applied once, or to every
   /// key while locked. Typing while scrolled back returns to the live screen first, so you see what you
   /// type.
   void _send(String data) {
@@ -912,31 +909,21 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
     if (_ctrl) {
       final c = data.length == 1 ? data.codeUnitAt(0) : -1;
       if (c == 0x20 || (c >= 0x40 && c < 0x7f)) data = String.fromCharCode(c & 0x1f);
-      setState(() {
-        _ctrl = _ctrlLocked;
-        _shift = _shiftLocked;
-      });
-    } else if (_shift) {
-      if (data.length == 1) data = data.toUpperCase();
-      setState(() => _shift = _shiftLocked);
+      setState(() => _ctrl = _ctrlLocked);
     }
     _ptyChannel?.sendInput(data);
   }
 
   /// Special keys go through xterm so they follow the pane's cursor-key mode.
   void _key(TerminalKey key, {bool shift = false}) {
-    final useShift = shift || _shift;
     final ctrl = _ctrl;
     _toLive();
-    setState(() {
-      _ctrl = _ctrlLocked;
-      _shift = _shiftLocked;
-    });
-    if (key == TerminalKey.enter && useShift && !ctrl) {
+    setState(() => _ctrl = _ctrlLocked);
+    if (key == TerminalKey.enter && shift && !ctrl) {
       _terminal.onOutput?.call('\x1b\r');
       return;
     }
-    _terminal.keyInput(key, shift: useShift, ctrl: ctrl);
+    _terminal.keyInput(key, shift: shift, ctrl: ctrl);
   }
 
   /// Sends the message box as one paste (so multi-line text doesn't submit line by line), then Enter.
@@ -1546,12 +1533,11 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
   bool get _barHidden => widget.client.hideMessageTerminal && (_boxFor == null || _boxFor != _draftKey);
 
   /// Brings the shown pane's message box, for something about to be put in it: its chat's, where that's the place to
-  /// write, else in place of the control keys.
+  /// write, else showing the terminal bar if Settings hides it.
   void _showBox() {
     final client = widget.client, pane = client.selectedPaneId;
     if (_chat || pane == null) return;
     if (client.chatByDefault && client.canChat(client.machine, pane)) return _setChat(true);
-    if (client.keyBar) client.setKeyBar(false);
     if (client.hideMessageTerminal) setState(() => _boxFor = _draftKey);
   }
 
@@ -2712,17 +2698,18 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
     ]);
   }
 
-  bool get _keyboardUp => _termFocus.hasFocus && MediaQuery.viewInsetsOf(context).bottom > 0;
+  bool get _keyboardUp => (_termFocus.hasFocus || _messageFocus.hasFocus) && MediaQuery.viewInsetsOf(context).bottom > 0;
 
-  /// Arms CTRL for the next key, or lets go of it; a double tap locks it. It opens the keyboard, which has the
-  /// letters it's for, but only once no second tap can come, since the keys move up with it.
+  bool get _termKeyboardUp => _termFocus.hasFocus && MediaQuery.viewInsetsOf(context).bottom > 0;
+
+  /// Arms CTRL for the next key, or lets go of it; a double tap locks it. It opens the keyboard into the
+  /// terminal, which has the letters it's for, but only once no second tap can come, since the keys move up with it.
   void _tapCtrl() {
     final second = _ctrl && (_ctrlTap?.isActive ?? false); // not once a key has used it
     _ctrlTap?.cancel();
-    _shiftTap?.cancel();
     if (second) {
       setState(() => _ctrl = _ctrlLocked = true);
-      if (!_keyboardUp) _openKeyboard();
+      if (!_termKeyboardUp) _openKeyboard();
       return;
     }
     setState(() {
@@ -2732,27 +2719,8 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
     if (!_ctrl) return;
     _ctrlTap = Timer(kDoubleTapTimeout, () {
       // Not when an arrow has used it already, or the keys are gone.
-      if (mounted && _ctrl && !_keyboardUp) _openKeyboard();
+      if (mounted && _ctrl && !_termKeyboardUp) _openKeyboard();
     });
-  }
-
-  /// Arms SHIFT for the next key, or lets go of it; a double tap locks it. Unlike CTRL, it doesn't open the
-  /// soft keyboard since it's mostly used with the bar's own keys (Enter, Tab, arrows).
-  void _tapShift() {
-    _ctrlTap?.cancel();
-    _ctrlTap = null;
-    final second = _shift && (_shiftTap?.isActive ?? false); // not once a key has used it
-    _shiftTap?.cancel();
-    if (second) {
-      setState(() => _shift = _shiftLocked = true);
-      return;
-    }
-    setState(() {
-      _shift = !_shift;
-      _shiftLocked = false;
-    });
-    if (!_shift) return;
-    _shiftTap = Timer(kDoubleTapTimeout, () {});
   }
 
   /// Opens the soft keyboard into the terminal, from the keyboard button among the control keys, or CTRL.
@@ -2838,10 +2806,9 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
       } else {
         _termFocus.unfocus();
       }
-      // A CTRL or SHIFT armed for the terminal's next key isn't for later.
+      // A CTRL armed for the terminal's next key isn't for later.
       _ctrl = _ctrlLocked = false;
-      _shift = _shiftLocked = false;
-    } else if (keyboardUp) {
+    } else if (keyboardUp && _barHidden) {
       // Lift the chat wrapper's focus exclusion before requesting focus so the hand-off completes
       // before the message TextField unmounts on the rebuild.
       _termFocusGate.descendantsAreFocusable = true;
@@ -2921,7 +2888,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
     final client = widget.client, m = client.machine;
     final height = MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom;
     final maxHeight = (height * 0.4).clamp(96.0, 280.0);
-    if (client.modelSwitch(m, paneId) case ModelSwitch(:final prompt?, :final answering)) {
+    if (client.modelSwitch(m, paneId) case ModelSwitch(:final prompt?, :final answering) when _chat) {
       return ComposerPanel(
         maxHeight: maxHeight,
         child: ModelPromptCard(
@@ -3185,7 +3152,6 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
     });
     client.viewing(false);
     _ctrlTap?.cancel();
-    _shiftTap?.cancel();
     _termScroll.dispose();
     _onMessageChanged();
     _message.removeListener(_onMessageChanged);
@@ -3444,13 +3410,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
     }
 
     final chat = _chat && unavailable == null;
-    final keysOnly = pane != null &&
-        client.canChat(client.machine, pane.id) &&
-        client.chatByDefault;
     final barHidden = _barHidden;
-    // The keys type into the terminal, which a chat covers. With the chat as the place to write, the
-    // terminal opens straight onto the control keys.
-    final keyBar = !chat && (keysOnly || client.keyBar || barHidden);
 
     // An agent just started, until it's there: its terminal may be asking something first. Not where agents
     // open in their terminals, which show that themselves.
@@ -3459,10 +3419,10 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
         client.isStarting(client.machine, client.selectedPaneId ?? '') &&
         _visiting != '${client.machine}/${client.selectedPaneId}';
 
-    // Hidden in Settings, the keys still come with the keyboard, and when the agent asks something: a phone has no
-    // other way to answer it. The keyboard's button is in the top bar then.
-    final showKeys =
-        keyBar && !starting && (!barHidden || _keyboardUp || currentAgent?.status == 'blocked');
+    // Hidden in Settings, the unified terminal bar still comes with the keyboard, and when the agent asks
+    // something: a phone has no other way to answer it. The keyboard's button is in the top bar then.
+    final showTerminalBar =
+        !chat && !starting && (!barHidden || _keyboardUp || currentAgent?.status == 'blocked');
 
     // A sub-agent in no tab is in no space.
     final title = workspace != null
@@ -3479,15 +3439,24 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
       if (pane != null &&
           unavailable == null &&
           barHidden &&
-          keyBar &&
-          !showKeys &&
+          !chat &&
           !starting &&
           defaultTargetPlatform == TargetPlatform.android)
-        IconButton(
-          tooltip: context.l10n.terminalKeyboard,
-          icon: const Icon(Icons.keyboard_outlined),
-          onPressed: _openKeyboard,
-        ),
+        if (_keyboardUp)
+          IconButton(
+            tooltip: context.l10n.terminalHideKeyboard,
+            icon: const Icon(Icons.keyboard_hide_outlined),
+            onPressed: () {
+              _termFocus.unfocus();
+              _messageFocus.unfocus();
+            },
+          )
+        else if (!showTerminalBar)
+          IconButton(
+            tooltip: context.l10n.terminalKeyboard,
+            icon: const Icon(Icons.keyboard_outlined),
+            onPressed: _openKeyboard,
+          ),
       if (workspace?.git case final git? when git.changed > 0)
         Padding(
           padding: const EdgeInsets.only(right: 4),
@@ -4161,77 +4130,6 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                 );
               },
             ),
-            // Two places to type: the message box, or the terminal itself with the control keys in the
-            // box's place. On a chat-capable pane with chat as the default, the terminal has only the keys, and
-            // the top bar's button goes back to the chat. Otherwise the left button swaps between the message
-            // box and the control keys. The keys end with the keyboard's button, which shows or hides it.
-            // A keyboard that is up stays up across the swap.
-            // Neither while a chat starts: what's typed could answer what its agent asks.
-            if (showKeys)
-              CompositedTransformTarget(
-                link: _messageBar,
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainerLow,
-                    border: Border(top: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.45))),
-                  ),
-                  padding: const EdgeInsets.fromLTRB(6, 6, 6, 8),
-                  child: KeyboardAccessoryBar(
-                    ctrl: _ctrl,
-                    ctrlLocked: _ctrlLocked,
-                    onCtrl: _tapCtrl,
-                    shift: _shift,
-                    shiftLocked: _shiftLocked,
-                    onShift: _tapShift,
-                    compact: _keyboardUp,
-                    onKey: _key,
-                    onText: _send,
-                    leave: keysOnly || barHidden
-                        ? null
-                        : IconButton(
-                            tooltip: context.l10n.terminalMessageBox,
-                            color: scheme.onSurfaceVariant,
-                            style: IconButton.styleFrom(
-                              minimumSize: Size.zero,
-                              padding: EdgeInsets.zero,
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
-                            icon: const Icon(Icons.chat_bubble_outline),
-                            onPressed: () {
-                              // Focus moves before the swap, in one frame.
-                              if (MediaQuery.viewInsetsOf(context).bottom > 0) _messageFocus.requestFocus();
-                              // A CTRL or SHIFT armed for the terminal's next key isn't for later.
-                              _ctrl = _ctrlLocked = false;
-                              _shift = _shiftLocked = false;
-                              client.setKeyBar(false);
-                            },
-                          ),
-                    keyboard: _keyboardUp
-                        ? IconButton(
-                            tooltip: context.l10n.terminalHideKeyboard,
-                            color: scheme.onSurfaceVariant,
-                            style: IconButton.styleFrom(
-                              minimumSize: Size.zero,
-                              padding: EdgeInsets.zero,
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
-                            icon: const Icon(Icons.keyboard_hide_outlined),
-                            onPressed: _termFocus.unfocus,
-                          )
-                        : IconButton(
-                            tooltip: context.l10n.terminalKeyboard,
-                            color: scheme.onSurfaceVariant,
-                            style: IconButton.styleFrom(
-                              minimumSize: Size.zero,
-                              padding: EdgeInsets.zero,
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
-                            icon: const Icon(Icons.keyboard_outlined),
-                            onPressed: _openKeyboard,
-                          ),
-                  ),
-                ),
-              ),
             if (chat && _feed != null && currentAgent != null && pane != null)
               ColoredBox(
                 color: background,
@@ -4250,7 +4148,7 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                   builder: (_, __) => _taskTray(currentAgent),
                 ),
               ),
-            if (currentAgent != null && pane != null && (chat || !keyBar))
+            if (currentAgent != null && pane != null && (chat || showTerminalBar))
               ColoredBox(
                 color: background,
                 child: ListenableBuilder(
@@ -4258,8 +4156,126 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                   builder: (_, __) => _composerPanel(currentAgent, pane.id),
                 ),
               ),
+            // Unified terminal composer: compact 1-row control strip above a single-row message pill.
+            if (showTerminalBar)
+              CompositedTransformTarget(
+                link: _messageBar,
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: background,
+                    border: Border(top: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.35))),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
+                        child: KeyboardAccessoryBar(
+                          ctrl: _ctrl,
+                          ctrlLocked: _ctrlLocked,
+                          onCtrl: _tapCtrl,
+                          compact: _keyboardUp,
+                          onKey: _key,
+                          onText: _send,
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                        child: Material(
+                          color: scheme.surfaceContainerHigh,
+                          borderRadius: BorderRadius.circular(24),
+                          clipBehavior: Clip.antiAlias,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (_attached.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+                                  child: AttachmentPreviews(
+                                    attachments: _attached,
+                                    onOpen: _openAttachment,
+                                    onRemove: (a) => _detach(_draftKey, a),
+                                  ),
+                                ),
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Expanded(
+                                    child: TextField(
+                                      controller: _message,
+                                      focusNode: _messageFocus,
+                                      onTap: client.stopSpeaking, // the keyboard's microphone would hear it
+                                      minLines: 1,
+                                      maxLines: 5,
+                                      textCapitalization: TextCapitalization.sentences,
+                                      contentInsertionConfiguration: _contentInsertion,
+                                      textInputAction: client.enterBehavior == EnterBehavior.send
+                                          ? TextInputAction.send
+                                          : TextInputAction.newline,
+                                      onSubmitted:
+                                          client.enterBehavior == EnterBehavior.send ? (_) => _sendMessage() : null,
+                                      decoration: InputDecoration(
+                                        hintText: context.l10n.terminalMessageTerminal,
+                                        hintMaxLines: 1,
+                                        border: InputBorder.none,
+                                        isDense: true,
+                                        contentPadding: const EdgeInsets.fromLTRB(16, 12, 4, 12),
+                                      ),
+                                    ),
+                                  ),
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(0, 4, 4, 4),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        IconButton(
+                                          style: IconButton.styleFrom(
+                                            fixedSize: const Size(36, 36),
+                                            padding: EdgeInsets.zero,
+                                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                          ),
+                                          iconSize: 20,
+                                          tooltip: context.l10n.terminalAttachFile,
+                                          icon: const Icon(Icons.attach_file),
+                                          onPressed: _picking || !client.connected ? null : _attachFile,
+                                        ),
+                                        const SizedBox(width: 4),
+                                        ValueListenableBuilder<TextEditingValue>(
+                                          valueListenable: _message,
+                                          builder: (context, val, _) {
+                                            final empty = val.text.isEmpty && _attached.isEmpty;
+                                            return IconButton.filled(
+                                              style: IconButton.styleFrom(
+                                                fixedSize: const Size(38, 38),
+                                                iconSize: 20,
+                                                padding: EdgeInsets.zero,
+                                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                                backgroundColor: scheme.primary,
+                                                foregroundColor: scheme.onPrimary,
+                                              ),
+                                              tooltip: empty ? context.l10n.commonEnter : context.l10n.commonSend,
+                                              icon: Icon(empty ? Icons.keyboard_return : Icons.arrow_upward_rounded),
+                                              onPressed: _attached.any((a) => a.path == null) ? null : _sendMessage,
+                                            );
+                                          },
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             // The chat always has its box: it's the only way to write there.
-            if (chat || (!keyBar && !starting))
+            if (chat)
               CompositedTransformTarget(
                 // The undo snackbar sits above the message bar, as Gmail's sits above its composer.
                 link: _messageBar,
@@ -4297,13 +4313,11 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                               : TextInputAction.newline,
                           onSubmitted: client.enterBehavior == EnterBehavior.send ? (_) => _sendMessage() : null,
                           decoration: InputDecoration(
-                            hintText: chat
-                                ? !client.connected
-                                    ? context.l10n.terminalNotConnected
-                                    : (currentAgent?.status == 'blocked'
+                            hintText: !client.connected
+                                ? context.l10n.terminalSendsLater
+                                : (currentAgent?.status == 'blocked'
                                     ? (_hasActiveQuestion() ? context.l10n.terminalAnswerAbove : context.l10n.terminalAnswerInTerminal)
-                                    : context.l10n.terminalMessageTo(widget.client.chatAgentName(widget.client.machine, pane?.id ?? '')))
-                                : context.l10n.terminalMessageTerminal,
+                                    : context.l10n.terminalMessageTo(widget.client.chatAgentName(widget.client.machine, pane?.id ?? ''))),
                             hintMaxLines: 1,
                             border: InputBorder.none,
                             isDense: true,
@@ -4317,25 +4331,6 @@ class _TerminalScreenState extends State<TerminalScreen> with SingleTickerProvid
                               Expanded(
                                 child: Row(
                                   children: [
-                                    if (!chat)
-                                      IconButton(
-                                        visualDensity: VisualDensity.compact,
-                                        iconSize: 20,
-                                        tooltip: context.l10n.terminalControlKeys,
-                                        icon: const Icon(Icons.keyboard_command_key),
-                                        onPressed: () {
-                                          // Focus moves before the swap, in one frame, mirroring the message box
-                                          // button: a keyboard that is up stays up, now into the terminal. The gate
-                                          // relocks in the same block (see [_gateKeyboard]): split these apart and a
-                                          // stray focus could summon the keyboard uninvited.
-                                          if (MediaQuery.viewInsetsOf(context).bottom > 0) {
-                                            _termFocus.canRequestFocus = true;
-                                            _view.currentState?.requestKeyboard();
-                                            _termFocus.canRequestFocus = false;
-                                          }
-                                          client.setKeyBar(true);
-                                        },
-                                      ),
                                     if (currentAgent != null && currentUsage != null) ...[
                                       _usageButton(currentAgent, currentUsage),
                                       const SizedBox(width: 4),

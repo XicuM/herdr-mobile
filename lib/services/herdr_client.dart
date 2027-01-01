@@ -163,7 +163,6 @@ class HerdrClientService extends ChangeNotifier {
   Set<String> _otherView = {};
 
 
-  bool _keyBar = false;
   VolumeKeys _volumeKeys = VolumeKeys.fontSize;
   bool _pinchZoom = true;
   bool _hideMessageTerminal = false;
@@ -2331,15 +2330,6 @@ exec opencode api "$1" "$2"
     }
   }
 
-  /// Whether the bottom bar shows the control keys in place of the message box.
-  bool get keyBar => _keyBar;
-
-  void setKeyBar(bool on) {
-    _keyBar = on;
-    SharedPreferences.getInstance().then((p) => p.setBool('show_keys', on));
-    notifyListeners();
-  }
-
   VolumeKeys get volumeKeys => _volumeKeys;
 
   void setVolumeKeys(VolumeKeys v) {
@@ -2386,7 +2376,6 @@ exec opencode api "$1" "$2"
         ? Locale(savedLocale)
         : null;
     _sendLabels();
-    _keyBar = p.getBool('show_keys') ?? false;
     _volumeKeys = VolumeKeys.values.asNameMap()[p.getString('volume_keys')] ?? VolumeKeys.fontSize;
     _pinchZoom = p.getBool('pinch_zoom') ?? true;
     _hideMessageTerminal = p.getBool('hide_message_terminal') ?? false;

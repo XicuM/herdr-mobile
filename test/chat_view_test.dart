@@ -1017,13 +1017,16 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('With chat as the default, the top bar toggles chat and control keys', (tester) async {
+  testWidgets('With chat as the default, the top bar toggles chat and unified terminal bar', (tester) async {
     await open(tester);
     expect(find.byType(ChatView), findsOneWidget);
     expect(find.byTooltip('Control keys'), findsNothing);
     await tapMoreItem(tester, 'Show terminal');
     expect(find.byType(ChatView), findsNothing);
     expect(find.byType(KeyboardAccessoryBar), findsOneWidget);
+    expect(find.byType(TextField), findsOneWidget);
+    expect(find.byTooltip('Model'), findsNothing);
+    expect(find.byTooltip('Usage and quotas'), findsNothing);
     expect(find.byTooltip('Message box'), findsNothing);
     await tapMoreItem(tester, 'Show as chat');
     await tester.pump();
@@ -1044,10 +1047,7 @@ void main() {
     await tapMoreItem(tester, 'Show terminal');
     expect(find.byType(ChatView), findsNothing);
     expect(find.byType(KeyboardAccessoryBar), findsOneWidget);
-    expect(find.byTooltip('Hide keyboard'), findsOneWidget);
-    final termFocus = FocusManager.instance.primaryFocus;
-    expect(termFocus, isNotNull);
-    expect(termFocus, isNot(equals(field.focusNode)));
+    expect(tester.widget<TextField>(find.byType(TextField)).focusNode!.hasFocus, isTrue);
 
     await tapMoreItem(tester, 'Show as chat');
     await tester.pump();
@@ -2555,10 +2555,9 @@ void main() {
       await close(tester);
     });
 
-    testWidgets('An agent whose models are not known opens its own picker', (tester) async {
+    testWidgets('An agent in terminal mode has no model selector', (tester) async {
       await open(tester, agent: 'copilot', chat: false);
-      await tester.tap(find.byTooltip('Model'));
-      await tester.pumpAndSettle();
+      expect(find.byTooltip('Model'), findsNothing);
       expect(find.byType(ModelList), findsNothing);
       await close(tester);
     });

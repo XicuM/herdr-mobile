@@ -210,7 +210,10 @@ void main() {
     expect(find.textContaining('/model'), findsNothing);
     c.selectPane('p2');
     await settle(t);
-    expect(find.byTooltip('Model'), findsOneWidget);
+    expect(find.byTooltip('Model'), findsNothing);
+    await t.enterText(find.byType(TextField), '/mod');
+    await settle(t);
+    expect(find.textContaining('/model'), findsOneWidget);
   });
 
   testWidgets('With the message bar hidden the keyboard and its keys can still be reached', (t) async {
@@ -225,12 +228,12 @@ void main() {
     expect(find.byType(TextField), findsNothing);
     expect(find.byType(KeyboardAccessoryBar), findsNothing);
 
-    // Its button, in the top bar, opens the keyboard, which brings the keys.
+    // Its button, in the top bar, opens the keyboard, which brings the unified terminal bar.
     await t.tap(find.byTooltip('Keyboard'));
     t.view.viewInsets = const FakeViewPadding(bottom: 300);
     await settle(t);
     expect(find.byType(KeyboardAccessoryBar), findsOneWidget);
-    expect(find.byTooltip('Message box'), findsNothing);
+    expect(find.byType(TextField), findsOneWidget);
     expect(find.byTooltip('Keyboard'), findsNothing);
     await t.tap(find.byTooltip('Hide keyboard'));
     t.view.viewInsets = FakeViewPadding.zero;
@@ -244,7 +247,6 @@ void main() {
   });
 
   for (final (what, name, prefs, chats) in [
-    ('the control keys are up', 'grok', {'show_keys': true}, false),
     ('the bar is hidden', 'grok', {'hide_message_terminal': true}, false),
     ('a chat agent shows its terminal', 'claude', <String, Object>{}, true),
   ]) {
@@ -258,7 +260,7 @@ void main() {
       if (chats) c.setChat(m, 'p1', false);
       await t.pumpWidget(MaterialApp(home: TerminalScreen(client: c)));
       await settle(t);
-      expect(find.byType(TextField), findsNothing);
+      if (!chats) expect(find.byType(TextField), findsNothing);
       await t.tap(find.byTooltip('Changes').first);
       await settle(t);
       await t.tap(find.byIcon(Icons.add_comment_outlined).first);

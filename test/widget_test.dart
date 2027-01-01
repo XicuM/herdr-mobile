@@ -298,26 +298,13 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       expect(tester.testTextInput.isVisible, isFalse);
 
-      // A tap sends a click to the pane but leaves the message box alone, and never the keyboard.
+      // A tap sends a click to the pane but leaves the unified bar alone, and never the keyboard.
       await tester.tap(terminal);
       await tester.pump();
       expect(tester.testTextInput.isVisible, isFalse);
-      expect(client.keyBar, isFalse);
-      expect(find.text('Esc'), findsNothing);
-      expect(find.byType(TextField), findsOneWidget);
-
-      // The control keys come only from their button.
-      await tester.tap(find.byTooltip('Control keys'));
-      await tester.pump();
-      expect(client.keyBar, isTrue);
       expect(find.text('Esc'), findsOneWidget);
       expect(find.text('Ctrl'), findsOneWidget);
-      expect(find.byType(TextField), findsNothing);
-
-      // Only the keyboard button beside the keys opens it.
-      await tester.tap(find.byTooltip('Keyboard'));
-      await tester.pump();
-      expect(tester.testTextInput.isVisible, isTrue);
+      expect(find.byType(TextField), findsOneWidget);
 
       // A double-tap selects nothing.
       await tester.tapAt(hello);
@@ -325,12 +312,6 @@ void main() {
       await tester.tapAt(hello);
       await tester.pump();
       expect(find.text('Copy'), findsNothing);
-
-      // The message box button goes back to the box.
-      await tester.tap(find.byTooltip('Message box'));
-      await tester.pump();
-      expect(client.keyBar, isFalse);
-      expect(find.byType(TextField), findsOneWidget);
       await tester.pump(const Duration(seconds: 1)); // xterm's double-tap timer
     });
 
@@ -582,14 +563,10 @@ void main() {
       await tester.tap(inBar('db'));
       expect(client.selectedPaneId, 'w1:p3');
 
-      // The control keys' button swaps the message box for the control keys, and the message box button back.
-      await tester.tap(find.byTooltip('Control keys'));
-      await tester.pump();
-      expect(find.byType(TextField), findsNothing);
-      expect(find.text('Esc'), findsOneWidget);
-      await tester.tap(find.byTooltip('Message box'));
-      await tester.pump();
+      // The unified terminal bar shows both the control keys and the message box together.
       expect(find.byType(TextField), findsOneWidget);
+      expect(find.text('Esc'), findsOneWidget);
+      expect(find.text('Ctrl'), findsOneWidget);
 
       // The header only names the workspace: its actions are in the workspaces panel.
       await tester.tap(inBar('backend'));
@@ -2233,14 +2210,14 @@ void main() {
       await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.byType(TextField), findsNothing);
-      expect(find.byTooltip('Control keys'), findsNothing);
+      expect(find.text('Esc'), findsNothing);
 
       // Toggle back in client
       client.setHideMessageTerminal(false);
       await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.byType(TextField), findsOneWidget);
-      expect(find.byTooltip('Control keys'), findsOneWidget);
+      expect(find.text('Esc'), findsOneWidget);
     });
 
     testWidgets('SettingsScreen shows the app version in its top bar and opens What\'s new on tap', (tester) async {
@@ -2596,7 +2573,7 @@ void main() {
       expect(find.text('Recent messages'), findsNothing);
       expect(find.byTooltip('Model'), findsNothing);
       expect(find.byTooltip('Attach file'), findsOneWidget);
-      expect(find.byTooltip('Control keys'), findsOneWidget);
+      expect(find.text('Esc'), findsOneWidget);
       TerminalScreen.clearDraftsForTesting();
     });
 
@@ -2827,10 +2804,10 @@ void main() {
       final terminalView = find.byType(TerminalView);
       await tester.tap(terminalView);
       await tester.pump(const Duration(milliseconds: 350));
-      // A tap never brings up the keys nor the keyboard: open the keys from their button.
-      await tester.tap(find.byTooltip('Control keys'));
-      await tester.pump(const Duration(milliseconds: 350));
-      await tester.tap(find.byTooltip('Keyboard'));
+      // Focus the terminal directly to exercise its hardware key handler.
+      final termFocus = tester.widget<TerminalView>(terminalView).focusNode!;
+      termFocus.canRequestFocus = true;
+      termFocus.requestFocus();
       await tester.pump(const Duration(milliseconds: 350));
 
       // What xterm itself would type: Shift+Enter is the screen's newline, never xterm's Enter (\r).
