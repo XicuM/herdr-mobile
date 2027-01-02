@@ -964,6 +964,7 @@ class HerdrClientService extends ChangeNotifier {
             },
       onPending: () => _keepPending(m, paneId),
       onDiscard: (p) {
+        _handOverRetries.remove(p);
         for (final ref in Outbox.refsIn(p.text)) {
           _takenOut.add(ref);
           _letGo(m, ref);
@@ -1354,11 +1355,23 @@ class HerdrClientService extends ChangeNotifier {
     }
     if (_disposed) return;
     if (again) {
-      // A connection lost brings it back with the next one; one that stands is asked again.
-      Timer(const Duration(seconds: 3), () {
-        if (!_disposed && p.waiting && isConnected(m)) sendPending(m, paneId, p).ignore();
-      });
-      return _pendingChanged(m, paneId);
+      if (!isConnected(m)) {
+        _handOverRetries.remove(p);
+        return _pendingChanged(m, paneId);
+      }
+      final tries = (_handOverRetries[p] ?? 0) + 1;
+      _handOverRetries[p] = tries;
+      if (tries < 6) {
+        // A connection lost brings it back with the next one; one that stands is asked again.
+        Timer(const Duration(seconds: 3), () {
+          if (!_disposed && p.waiting && isConnected(m)) sendPending(m, paneId, p).ignore();
+        });
+        return _pendingChanged(m, paneId);
+      }
+      _handOverRetries.remove(p);
+      error = 'Not sent: no answer from ${nameOf(m)}. Check the terminal before sending it again.';
+    } else {
+      _handOverRetries.remove(p);
     }
     final openFeeds = feeds();
     if (error != null) {
@@ -1384,6 +1397,7 @@ class HerdrClientService extends ChangeNotifier {
   }
 
   final _onTheirWay = <PendingMessage>{};
+  final _handOverRetries = <PendingMessage, int>{};
 
   /// Hands [p] to its computer: why it was refused, if it was, and whether to try again.
   Future<(String?, bool)> _handOver(String m, String paneId, PendingMessage p) async {
@@ -4631,12 +4645,17 @@ fi
     final root = parentOf(m) ?? m;
     final link = _conns[root]?.link;
     if (link == null) throw '${nameOf(root)} is not connected';
-    final res = await link.call('machine.exec', {
-      'argv': pack ? Packed.argv(argv) : argv,
-      if (root != m) 'on': m.substring(m.lastIndexOf('/') + 1),
-      if (input != null) 'input': base64.encode(input),
-      'timeout': timeout,
-    }) as Map;
+    final Map res;
+    try {
+      res = await link.call('machine.exec', {
+        'argv': pack ? Packed.argv(argv) : argv,
+        if (root != m) 'on': m.substring(m.lastIndexOf('/') + 1),
+        if (input != null) 'input': base64.encode(input),
+        'timeout': timeout,
+      }).timeout(Duration(seconds: timeout + 30)) as Map;
+    } on TimeoutException {
+      throw HcError('unavailable', 'No answer');
+    }
     List<int> bytes(Object? b) => base64.decode('${b ?? ''}');
     final cut = res['truncated'] == true || res['timed_out'] == true;
     var (out, code) = (bytes(res['stdout']), res['code'] as int? ?? -1);
@@ -4924,21 +4943,32 @@ fi
   }
 
   final _uploads = <String, Future<String?>>{};
+  final _uploadQueues = <String, Future<void>>{};
   final _outgoing = <String, Uint8List>{}; // by `machine\0ref`: what a message waits for
 
   /// Puts [file] beside [pane] on [m], for its agent to read: once, however many ask. Returns its path for
   /// `@`-references, or null (already reported to [onError]). Without a connection it waits for one and goes on.
   Future<String?> uploadOnce(AttachedFile file, String m, String pane) =>
-      _uploads.putIfAbsent(Outbox.refOf(file), () async {
+      _uploads.putIfAbsent(Outbox.refOf(file), () {
         final ref = Outbox.refOf(file);
-        String? path;
-        try {
-          path = await uploadFile(file, m, pane);
-          if (path != null) cacheAttachment(m, path, file.bytes);
-          return path;
-        } finally {
-          if (path == null) _uploads.remove(ref)?.ignore(); // it can be tried again
-        }
+        final root = parentOf(m) ?? m;
+        final prev = _uploadQueues[root] ?? Future<void>.value();
+        final done = Completer<void>();
+        _uploadQueues[root] = done.future;
+        return () async {
+          String? path;
+          try {
+            await prev;
+            if (_disposed || _takenOut.contains(ref)) return null;
+            path = await uploadFile(file, m, pane);
+            if (path != null) cacheAttachment(m, path, file.bytes);
+            return path;
+          } finally {
+            if (_uploadQueues[root] == done.future) _uploadQueues.remove(root);
+            done.complete();
+            if (path == null) _uploads.remove(ref)?.ignore(); // it can be tried again
+          }
+        }();
       });
 
   /// What a message says in place of [file]'s path until it's uploaded; the file is kept with the message.
@@ -5010,7 +5040,7 @@ fi
         final end = math.min(at + size, total);
         final clock = Stopwatch()..start();
         final r = await _exec(m, Outbox.putArgv(id, name, at, total, pane),
-            input: Uint8List.sublistView(file.bytes, at, end), timeout: 100);
+            input: Uint8List.sublistView(file.bytes, at, end), timeout: 60);
         size = Outbox.nextPiece(size, clock.elapsed);
         final out = r.out.trim(), nl = out.indexOf('\n');
         if (out.startsWith('more ')) {
@@ -5029,7 +5059,9 @@ fi
         }
       } on HcError catch (e) {
         if (const {'spawn_failed', 'needs_update'}.contains(e.kind)) return _putWhole(file, m, pane);
-        if (e.kind != 'unavailable' || ++failures > 20) return _uploadFailed(e);
+        if (e.kind != 'unavailable') return _uploadFailed(e);
+        if (!isConnected(m)) continue;
+        if (++failures > 5) return _uploadFailed(e);
         await Future.delayed(const Duration(seconds: 1));
       } catch (e) {
         if (!isConnected(m)) continue;

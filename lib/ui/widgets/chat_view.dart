@@ -10,6 +10,7 @@ import '../../models/agent_status.dart';
 import '../../models/transcript.dart';
 import '../../services/attached_image.dart';
 import '../../services/chat_feed.dart';
+import '../../services/outbox.dart';
 import '../../services/question_answer.dart';
 import 'agent_avatar.dart';
 import 'file_card.dart';
@@ -626,8 +627,8 @@ class _ChatViewState extends State<ChatView> {
         bubble(),
         if (trouble == null)
           Row(mainAxisSize: MainAxisSize.min, children: [
-            // One waiting for a connection can still be taken back.
-            if (!p.sent && widget.offline != null)
+            // One waiting for a connection or still uploading its files can still be taken back.
+            if (!p.sent && (widget.offline != null || (!p.tried && Outbox.refsIn(p.text).isNotEmpty)))
               TextButton(onPressed: () => widget.feed.discard(p), child: Text(context.l10n.commonDismiss)),
             Text(
                 p.sent

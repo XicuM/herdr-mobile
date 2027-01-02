@@ -49,9 +49,13 @@ String said(String id, String text) => jsonEncode({
 class UploadClient extends HerdrClientService {
   Completer<String?> last = Completer();
   final Map<String, Completer<String?>> uploads = {};
+  final List<String> startedUploads = [];
 
   @override
-  Future<String?> uploadFile(AttachedFile file, String m, String pane) => uploads[file.name]?.future ?? last.future;
+  Future<String?> uploadFile(AttachedFile file, String m, String pane) {
+    startedUploads.add(file.name);
+    return uploads[file.name]?.future ?? last.future;
+  }
 
   Completer<String?> share(String name, List<int> bytes) {
     final c = Completer<String?>();
@@ -570,6 +574,66 @@ void main() {
     await tester.pump(const Duration(seconds: 4));
     expect(sent, ['Again']);
     expect(tries, 3);
+    await close(tester);
+  });
+
+  testWidgets('Multiple file uploads run sequentially and a pending upload can be dismissed', (tester) async {
+    final c = UploadClient();
+    await open(tester, on: c);
+    final first = c.share('first.png', png);
+    await tester.pump();
+    final second = c.share('second.txt', utf8.encode('hello'));
+    await tester.pump();
+
+    expect(c.startedUploads, ['first.png']);
+
+    await tester.enterText(find.byType(TextField), 'Two files');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump();
+
+    expect(find.text('Sending…'), findsOneWidget);
+    expect(find.text('Dismiss'), findsOneWidget);
+
+    await tester.tap(find.text('Dismiss'));
+    await tester.pump();
+    expect(find.text('Two files'), findsNothing);
+    expect(find.text('Sending…'), findsNothing);
+
+    first.complete('/f/first.png');
+    await tester.pump();
+    await tester.pump();
+    // Second was dropped when the pending message was dismissed, so it never starts uploading.
+    expect(c.startedUploads, ['first.png']);
+    expect(sent, isEmpty);
+    second.complete('/f/second.txt');
+    await tester.pump();
+    await close(tester);
+  });
+
+  testWidgets('Repeated unavailable hand-over errors stop retrying after 6 tries', (tester) async {
+    await open(tester);
+    var tries = 0;
+    client.chatSend = (text) async {
+      tries++;
+      throw HcError('unavailable', 'Connection lost');
+    };
+    await tester.enterText(find.byType(TextField), 'Stuck');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump();
+    await tester.pump();
+    expect(tries, 1);
+    expect(find.text('Sending…'), findsOneWidget);
+    expect(find.text('Send again'), findsNothing);
+
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(seconds: 4));
+    }
+    expect(tries, 6);
+    expect(find.textContaining('Not sent: no answer from'), findsOneWidget);
+    expect(find.text('Send again'), findsOneWidget);
+    expect(find.text('Dismiss'), findsOneWidget);
     await close(tester);
   });
 
