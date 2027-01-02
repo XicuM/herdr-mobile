@@ -1471,11 +1471,11 @@ class HerdrClientService extends ChangeNotifier {
       if (busy || list.any((p) => p.error != null)) continue;
       final next = list.where((p) => p.queued).firstOrNull;
       if (next == null) continue;
-      final wasWorking = (before?.agents.where((a) => a.paneId == paneId).firstOrNull?.status ??
-              before?.panes.where((p) => p.id == paneId).firstOrNull?.agentStatus) ==
-          'working';
+      final prevStatus = before?.agents.where((a) => a.paneId == paneId).firstOrNull?.status ??
+          before?.panes.where((p) => p.id == paneId).firstOrNull?.agentStatus;
+      final wasBusy = prevStatus == 'working' || prevStatus == 'blocked';
       final inFlight = list.any((p) => !p.queued && p.error == null);
-      if (!wasWorking && inFlight) continue;
+      if (!wasBusy && inFlight) continue;
       sendPending(m, paneId, next).ignore();
     }
   }

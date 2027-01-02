@@ -1283,7 +1283,12 @@ class AppLocalizationsDe extends AppLocalizations {
       'Dauert es lange, fragt der Agent vielleicht zuerst etwas, etwa ob dem Ordner vertraut werden soll.';
 
   @override
-  String get terminalAnswerAbove => 'Beantworte die Frage oben';
+  String get terminalAnswerAbove =>
+      'Oben antworten oder stattdessen eine Nachricht senden';
+
+  @override
+  String get terminalQuestionDismissFailed =>
+      'Frage konnte nicht geschlossen werden — in der Warteschlange, bis du im Terminal antwortest oder abbrichst';
 
   @override
   String get terminalAnswerInTerminal => 'Antworte zuerst im Terminal';

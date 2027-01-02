@@ -1285,7 +1285,11 @@ class AppLocalizationsEs extends AppLocalizations {
       'Si tarda mucho, puede que el agente esté preguntando algo antes, como si confiar en la carpeta.';
 
   @override
-  String get terminalAnswerAbove => 'Responde a la pregunta de arriba';
+  String get terminalAnswerAbove => 'Responde arriba o envía un mensaje';
+
+  @override
+  String get terminalQuestionDismissFailed =>
+      'No se pudo cerrar la pregunta — en cola hasta que la respondas o canceles en la terminal';
 
   @override
   String get terminalAnswerInTerminal => 'Responde antes en la terminal';

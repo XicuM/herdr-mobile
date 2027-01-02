@@ -1275,7 +1275,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'If this takes long, the agent may be asking something first, such as whether to trust the folder.';
 
   @override
-  String get terminalAnswerAbove => 'Answer the question above';
+  String get terminalAnswerAbove => 'Answer above, or send a message instead';
+
+  @override
+  String get terminalQuestionDismissFailed =>
+      'Couldn\'t close the question — queued until you answer or cancel it in the terminal';
 
   @override
   String get terminalAnswerInTerminal => 'Answer in the terminal first';

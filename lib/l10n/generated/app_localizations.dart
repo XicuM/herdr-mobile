@@ -2271,8 +2271,14 @@ abstract class AppLocalizations {
   /// No description provided for @terminalAnswerAbove.
   ///
   /// In en, this message translates to:
-  /// **'Answer the question above'**
+  /// **'Answer above, or send a message instead'**
   String get terminalAnswerAbove;
+
+  /// No description provided for @terminalQuestionDismissFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t close the question — queued until you answer or cancel it in the terminal'**
+  String get terminalQuestionDismissFailed;
 
   /// No description provided for @terminalAnswerInTerminal.
   ///

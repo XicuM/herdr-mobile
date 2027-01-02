@@ -1283,7 +1283,11 @@ class AppLocalizationsCa extends AppLocalizations {
       'Si triga molt, potser l\'agent pregunta alguna cosa abans, com ara si confiar en la carpeta.';
 
   @override
-  String get terminalAnswerAbove => 'Respon la pregunta de dalt';
+  String get terminalAnswerAbove => 'Respon a dalt o envia un missatge';
+
+  @override
+  String get terminalQuestionDismissFailed =>
+      'No s\'ha pogut tancar la pregunta — en cua fins que la responguis o la cancel·lis al terminal';
 
   @override
   String get terminalAnswerInTerminal => 'Respon abans al terminal';

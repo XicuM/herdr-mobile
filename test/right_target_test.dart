@@ -176,6 +176,94 @@ void main() {
       expect(core.keys, isEmpty);
       await close(tester);
     });
+
+    void setStatus(HerdrClientService client, String status) {
+      client.resetForTesting(m, [
+        {
+          'address': 't1', 'state': 'live', 'cwd': '/x', 'title': 'Agent', 'turn': 1, 'status_ms': 2000,
+          'labels': const {}, 'status': {'app': 'claude-code', 'state': status},
+          'foreground': {'pid': 7, 'name': 'claude', 'cwd': '/x'},
+        }
+      ]);
+    }
+
+    testWidgets('sending a message while a question is active sends Esc and delivers once idle', (tester) async {
+      final client = await open(tester, [user('u1', 'Go'), question('q1')]);
+      final sent = <String>[];
+      client.chatSend = (text) async => sent.add(text);
+
+      await tester.enterText(find.byType(TextField).last, 'Use something else');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(core.keys, ['\x1b']);
+      expect(sent, isEmpty);
+
+      setStatus(client, 'idle');
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(sent, ['Use something else']);
+      await close(tester);
+    });
+
+    testWidgets('sending a message when the question was already answered on desktop sends no Esc', (tester) async {
+      final client = await open(tester, [user('u1', 'Go'), question('q1')]);
+      final sent = <String>[];
+      client.chatSend = (text) async => sent.add(text);
+
+      await tester.enterText(find.byType(TextField).last, 'Actually wait');
+      await tester.pump();
+      log = [...log, result('q1')];
+      await tester.tap(find.byTooltip('Send'));
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(core.keys, isEmpty);
+      expect(sent, isEmpty);
+
+      setStatus(client, 'idle');
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(sent, ['Actually wait']);
+      await close(tester);
+    });
+
+    testWidgets('send button stays disabled when blocked on a non-question tool', (tester) async {
+      final client = await open(tester, [user('u1', 'Go'), tool('c1', 'Bash', {'command': 'rm x'})]);
+      final sent = <String>[];
+      client.chatSend = (text) async => sent.add(text);
+
+      await tester.enterText(find.byType(TextField).last, 'hello');
+      await tester.pump();
+      final btn = tester.widget<IconButton>(find.byWidgetPredicate((w) => w is IconButton && w.tooltip == 'Send'));
+      expect(btn.onPressed, isNull);
+      expect(core.keys, isEmpty);
+      expect(sent, isEmpty);
+      await close(tester);
+    });
+
+    testWidgets('if the TUI stays blocked after Esc retries, sends at most two Esc and keeps message queued',
+        (tester) async {
+      final client = await open(tester, [user('u1', 'Go'), question('q1')]);
+      final sent = <String>[];
+      client.chatSend = (text) async => sent.add(text);
+
+      await tester.enterText(find.byType(TextField).last, 'Still here');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(core.keys, ['\x1b', '\x1b']);
+      expect(sent, isEmpty);
+      expect(find.text("Couldn't close the question — queued until you answer or cancel it in the terminal"),
+          findsOneWidget);
+      await close(tester);
+    });
   });
 
   group('Keys typed while the terminal is away', () {

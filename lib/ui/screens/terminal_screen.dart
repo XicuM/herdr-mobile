@@ -182,6 +182,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
   final _mountedChatCounts = <String, int>{}; // mounted PageView slots per `machine/pane`
   ChatFeed? get _feed => _feedKey == null ? null : _chatFeeds[_feedKey];
   String? _feedKey; // whose it is, as `machine/pane`
+  String? _busyQuestionId; // question currently being answered or dismissed
+  bool _hadActiveQuestion = false;
   PageController? _chatPages;
   String? _chatPagesScope; // `machine/workspaceId` for the current PageView
   int _chatPageCount = 0;
@@ -750,7 +752,13 @@ class _TerminalScreenState extends State<TerminalScreen> {
     // Slash commands often open a menu, which only the terminal shows.
     if (_chat && typed.trim().startsWith('/') && !_isNewChatCommand(typed)) _setChat(false, visit: true);
     final chat = _chat;
-    if (chat && (text.trim().isEmpty || (widget.client.connected && _currentAgent()?.status == 'blocked'))) return false;
+    if (chat && text.trim().isEmpty) return false;
+    if (chat &&
+        widget.client.connected &&
+        _currentAgent()?.status == 'blocked' &&
+        (!_hasActiveQuestion() || _busyQuestionId != null)) {
+      return false;
+    }
     // A new conversation would take the messages meant for this one.
     if (chat && _isNewChatCommand(text) && (_feed?.pending.any((p) => p.queued || p.error != null) ?? false)) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1992,7 +2000,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
         ].join(' '));
       },
       onCopied: _copied,
-      onAnswerQuestion: _answerQuestion,
+      onAnswerQuestion: _busyQuestionId != null ? null : _answerQuestion,
       cachedAttachment: (path) => client.cachedAttachment(m, path),
       loadAttachment: (path) => client.loadAttachment(m, paneId, path),
       onOpenAttachment: _openChatAttachment,
@@ -2866,7 +2874,12 @@ class _TerminalScreenState extends State<TerminalScreen> {
 
   /// A question that shows up or goes changes whether the terminal is needed.
   void _onFeed() {
-    if (mounted && _needsTerminal != (_ptyChannel != null)) _connectTerminal();
+    if (!mounted) return;
+    final hasQ = _hasActiveQuestion();
+    if (hasQ != _hadActiveQuestion) {
+      setState(() => _hadActiveQuestion = hasQ);
+    }
+    if (_needsTerminal != (_ptyChannel != null)) _connectTerminal();
   }
 
   /// Whether the terminal is attached: in its own view, and under a chat only while its agent asks a question,
@@ -2923,6 +2936,14 @@ class _TerminalScreenState extends State<TerminalScreen> {
       }
       return;
     }
+    final activeQ = client.connected && _currentAgent()?.status == 'blocked'
+        ? activeQuestionIn(feed.items)
+        : null;
+    if (activeQ != null) {
+      final p = feed.queue(text);
+      _dismissQuestionAndSend(activeQ, p, client.machine, pane);
+      return;
+    }
     if (_currentAgent()?.status == 'working' ||
         client.modelSwitch(client.machine, pane) != null ||
         feed.pending.any((p) => p.queued)) {
@@ -2938,40 +2959,127 @@ class _TerminalScreenState extends State<TerminalScreen> {
   /// Answers [prompt] by pressing its keys in the terminal, only while it's what the agent is asking there: they
   /// would answer anything else too. False when none were pressed, so it can be tried again.
   Future<bool> _answerQuestion(QuestionPrompt prompt, List<QuestionAnswer> answers) async {
+    if (_busyQuestionId != null) return false;
     final channel = _ptyChannel, feed = _feed;
     if (channel == null || feed == null) return false;
-    // Attached when the question came up, so it may still be on its way.
-    for (var i = 0; i < 100 && mounted && _ptyChannel == channel && !channel.attached.value; i++) {
-      await Future.delayed(const Duration(milliseconds: 50));
-    }
-    bool asking() =>
-        mounted &&
-        _ptyChannel == channel &&
-        channel.attached.value &&
-        widget.client.connected &&
-        _currentAgent()?.status == 'blocked' &&
-        activeQuestionIn(feed.items)?.command.id == prompt.command.id;
-    await feed.poll(); // it may have been answered on the computer since the last read
-    if (!asking()) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(context.l10n.terminalQuestionNotSent)));
+    setState(() => _busyQuestionId = prompt.command.id);
+    try {
+      // Attached when the question came up, so it may still be on its way.
+      for (var i = 0; i < 100 && mounted && _ptyChannel == channel && !channel.attached.value; i++) {
+        await Future.delayed(const Duration(milliseconds: 50));
       }
-      return false;
+      bool asking() =>
+          mounted &&
+          _ptyChannel == channel &&
+          channel.attached.value &&
+          widget.client.connected &&
+          _currentAgent()?.status == 'blocked' &&
+          activeQuestionIn(feed.items)?.command.id == prompt.command.id;
+      await feed.poll(); // it may have been answered on the computer since the last read
+      if (!asking()) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text(context.l10n.terminalQuestionNotSent)));
+        }
+        return false;
+      }
+      final steps = buildQuestionKeystrokes(feed.format, prompt, answers);
+      for (final step in steps) {
+        if (!asking()) break;
+        channel.sendInput(step.data);
+        await Future.delayed(step.delay);
+      }
+      if (mounted && _feed == feed) {
+        feed.poll();
+        Future.delayed(const Duration(seconds: 1), () {
+          if (mounted && _feed == feed) feed.poll();
+        });
+      }
+      return true;
+    } finally {
+      if (mounted && _busyQuestionId == prompt.command.id) {
+        setState(() => _busyQuestionId = null);
+      }
     }
-    final steps = buildQuestionKeystrokes(feed.format, prompt, answers);
-    for (final step in steps) {
-      if (!asking()) break;
-      channel.sendInput(step.data);
-      await Future.delayed(step.delay);
+  }
+
+  /// Closes an active structured question prompt with `Esc` so the queued free-text [pending] message can be
+  /// delivered cleanly once the agent leaves `blocked`.
+  Future<void> _dismissQuestionAndSend(
+    QuestionPrompt prompt,
+    PendingMessage pending,
+    String machine,
+    String pane,
+  ) async {
+    if (_busyQuestionId != null) return;
+    setState(() => _busyQuestionId = prompt.command.id);
+    try {
+      for (var i = 0;
+          i < 100 &&
+              mounted &&
+              widget.client.machine == machine &&
+              widget.client.selectedPaneId == pane &&
+              _ptyChannel?.attached.value != true;
+          i++) {
+        await Future.delayed(const Duration(milliseconds: 50));
+      }
+      final channel = _ptyChannel, feed = _feed;
+      bool stillAsking() =>
+          mounted &&
+          channel != null &&
+          _ptyChannel == channel &&
+          channel.attached.value &&
+          widget.client.connected &&
+          widget.client.machine == machine &&
+          widget.client.selectedPaneId == pane &&
+          _currentAgent()?.status == 'blocked' &&
+          activeQuestionIn(feed?.items ?? const [])?.command.id == prompt.command.id;
+      await feed?.poll();
+      if (!stillAsking()) {
+        if (mounted && widget.client.connected && pending.queued) {
+          final status = widget.client.snapshotOf(machine)?.agentOf(pane)?.status;
+          if (status != 'blocked' && status != 'working') {
+            widget.client.sendPending(machine, pane, pending).ignore();
+          }
+        }
+        return;
+      }
+      channel!.sendInput('\x1b');
+      for (var i = 0; i < 7; i++) {
+        await Future.delayed(const Duration(milliseconds: 100));
+        if (!stillAsking()) break;
+        if (widget.client.snapshotOf(machine)?.agentOf(pane)?.status != 'blocked') break;
+      }
+      if (stillAsking()) {
+        channel.sendInput('\x1b');
+      }
+      for (var i = 0; i < 20; i++) {
+        if (widget.client.snapshotOf(machine)?.agentOf(pane)?.status != 'blocked') break;
+        await Future.delayed(const Duration(milliseconds: 100));
+        if (i == 10 && widget.client.snapshotOf(machine)?.agentOf(pane)?.status == 'blocked') {
+          await feed?.poll();
+        }
+      }
+      final status = widget.client.snapshotOf(machine)?.agentOf(pane)?.status;
+      if (status != 'blocked') {
+        if (mounted && _feed == feed) feed?.poll();
+        if (pending.queued && status != 'working' && widget.client.connected) {
+          widget.client.sendPending(machine, pane, pending).ignore();
+        }
+      } else if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(context.l10n.terminalQuestionDismissFailed),
+          action: SnackBarAction(
+            label: context.l10n.commonTerminal,
+            onPressed: () => _setChat(false, visit: true),
+          ),
+        ));
+      }
+    } finally {
+      if (mounted && _busyQuestionId == prompt.command.id) {
+        setState(() => _busyQuestionId = null);
+      }
     }
-    if (mounted && _feed == feed) {
-      feed.poll();
-      Future.delayed(const Duration(seconds: 1), () {
-        if (mounted && _feed == feed) feed.poll();
-      });
-    }
-    return true;
   }
 
   bool _hasActiveQuestion() => activeQuestionIn(_feed?.items ?? const []) != null;
@@ -4332,9 +4440,11 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                       onPressed: stopping ? null : () => client.stopAgent(client.machine, pane.id),
                                     );
                                   }
+                                  final blockedByPrompt = client.connected &&
+                                      currentAgent?.status == 'blocked' &&
+                                      (!_hasActiveQuestion() || _busyQuestionId != null);
                                   final blocked = chat &&
-                                      ((val.text.trim().isEmpty && files.isEmpty) ||
-                                          (client.connected && currentAgent?.status == 'blocked'));
+                                      ((val.text.trim().isEmpty && files.isEmpty) || blockedByPrompt);
                                   return IconButton.filled(
                                     style: IconButton.styleFrom(
                                       fixedSize: const Size(40, 40),
