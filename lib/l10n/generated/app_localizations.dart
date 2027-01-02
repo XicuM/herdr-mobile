@@ -210,6 +210,12 @@ abstract class AppLocalizations {
   /// **'Download'**
   String get commonDownload;
 
+  /// No description provided for @commonStop.
+  ///
+  /// In en, this message translates to:
+  /// **'Stop'**
+  String get commonStop;
+
   /// No description provided for @commonStopDownload.
   ///
   /// In en, this message translates to:
@@ -2411,6 +2417,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Stopped'**
   String get chatStopped;
+
+  /// No description provided for @chatStopping.
+  ///
+  /// In en, this message translates to:
+  /// **'Stopping…'**
+  String get chatStopping;
 
   /// No description provided for @chatWentToBackground.
   ///

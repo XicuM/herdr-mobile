@@ -63,6 +63,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get commonDownload => 'Descargar';
 
   @override
+  String get commonStop => 'Detener';
+
+  @override
   String get commonStopDownload => 'Detener descarga';
 
   @override
@@ -1362,6 +1365,9 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get chatStopped => 'Detenido';
+
+  @override
+  String get chatStopping => 'Deteniendo…';
 
   @override
   String get chatWentToBackground => 'Pasó a segundo plano';

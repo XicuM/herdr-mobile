@@ -78,6 +78,9 @@ class _Conn {
   /// When each terminal last woke from hibernation, so its startup status/turn doesn't alert.
   final wokeAt = <String, DateTime>{};
 
+  /// When the user last tapped Stop on each terminal, so the aborted turn doesn't alert as finished.
+  final stoppedAt = <String, DateTime>{};
+
   /// Its live terminals by local address (`t7`), as herdr-core's records, and the Herdr app's layout
   /// (its `herdr-app` document: spaces, tabs, panes), null without the app.
   final terminals = <String, Map>{};
@@ -1311,6 +1314,7 @@ class HerdrClientService extends ChangeNotifier {
     final key = '$m/$paneId';
     if (_sending[key]?.contains(p) != true || _switches.containsKey(key)) return;
     if (_onTheirWay.contains(p)) return;
+    _heldQueues.remove(key);
     List<ChatFeed> feeds() => _feeds[key]?.toList() ?? const [];
     if (feeds() case final open when open.isNotEmpty) {
       for (final f in open) {
@@ -1462,6 +1466,8 @@ class HerdrClientService extends ChangeNotifier {
           f.pendingChanged();
         }
       }
+      if (list.every((p) => !p.queued)) _heldQueues.remove(entry.key);
+      if (_heldQueues.contains(entry.key)) continue;
       if (busy || list.any((p) => p.error != null)) continue;
       final next = list.where((p) => p.queued).firstOrNull;
       if (next == null) continue;
@@ -1811,6 +1817,84 @@ exec opencode api "$1" "$2"
   /// The switch of [paneId]'s model on its way. Nothing else may be sent to it meanwhile: a message's Enter
   /// would answer what Claude asks.
   ModelSwitch? modelSwitch(String m, String paneId) => _switches['$m/$paneId'];
+
+  /// Sends the stop key to [paneId] on [m] via `terminal.interrupt`, falling back to `terminal.keys` for older cores.
+  final _stopping = <String, DateTime>{};
+  final _stoppingTimers = <String, Timer>{};
+  final _heldQueues = <String>{};
+  static const _stopGrace = Duration(seconds: 5);
+  static const _stopAlertGrace = Duration(seconds: 15);
+
+  /// Whether a stop request is currently in flight for [paneId] on [m].
+  bool isStopping(String m, String paneId) => _stopping.containsKey('$m/$paneId');
+
+  bool _justStopped(String m, String paneId) {
+    final stoppedAt = _conns[m]?.stoppedAt;
+    final at = stoppedAt?[paneId];
+    if (at == null) return false;
+    if (clock().difference(at) >= _stopAlertGrace) {
+      stoppedAt!.remove(paneId);
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> stopAgent(String m, String paneId) async {
+    final key = '$m/$paneId';
+    if (_stopping.containsKey(key)) return;
+    if (pressKeys == null && !isConnected(m)) return;
+    _switches.remove(key);
+    if (_sending[key]?.any((p) => p.queued) == true) _heldQueues.add(key);
+    final now = clock();
+    _stopping[key] = now;
+    _conns[m]?.stoppedAt[paneId] = now;
+    _stoppingTimers.remove(key)?.cancel();
+    _stoppingTimers[key] = Timer(_stopGrace, () {
+      _stoppingTimers.remove(key);
+      if (!_disposed && _stopping.remove(key) != null) notifyListeners();
+    });
+    notifyListeners();
+    final harness = snapshotOf(m)?.agentOf(paneId)?.name ?? '';
+    final stopKeys = HarnessModels.configFor(harness).stopKeys;
+    try {
+      if (pressKeys != null) {
+        await pressKeys!(stopKeys);
+      } else {
+        final link = linkOf(m);
+        if (link == null) throw '${nameOf(m)} is not connected';
+        if (link.methods.isEmpty || link.methods.contains('terminal.interrupt')) {
+          try {
+            await _terminalCall(m, paneId, 'terminal.interrupt', {'timeout': 5});
+          } on HcError catch (e) {
+            if (e.kind == 'method_not_found' || e.message.toLowerCase().contains('method not found')) {
+              await _press(m, paneId, stopKeys);
+            } else {
+              rethrow;
+            }
+          }
+        } else {
+          await _press(m, paneId, stopKeys);
+        }
+      }
+      if (!_disposed) {
+        for (final f in _feeds[key]?.toList() ?? const <ChatFeed>[]) {
+          f.poll();
+        }
+      }
+    } catch (e) {
+      _stoppingTimers.remove(key)?.cancel();
+      _stopping.remove(key);
+      if (!_disposed) {
+        onError?.call('Could not stop agent: $e');
+        notifyListeners();
+      }
+    } finally {
+      if (!_disposed && snapshotOf(m)?.agentOf(paneId)?.status != 'working') {
+        _stoppingTimers.remove(key)?.cancel();
+        if (_stopping.remove(key) != null) notifyListeners();
+      }
+    }
+  }
 
   /// Stands in for herdr-core in tests: the screen's text, and the keys pressed.
   @visibleForTesting
@@ -4348,6 +4432,22 @@ fi
     // A pane gone mustn't leave its completion count, nor its mute, to a later one.
     c.completions.removeWhere((id, _) => !snapshot.panes.any((p) => p.id == id));
     c.wokeAt.removeWhere((id, _) => !snapshot.panes.any((p) => p.id == id));
+    c.stoppedAt.removeWhere((id, _) => !snapshot.panes.any((p) => p.id == id));
+    for (final k in _stopping.keys.toList()) {
+      final cut = k.lastIndexOf('/');
+      if (cut < 0 || k.substring(0, cut) != m) continue;
+      final id = k.substring(cut + 1);
+      final alive = snapshot.panes.any((p) => p.id == id);
+      final status = snapshot.agentOf(id)?.status ?? snapshot.panes.where((p) => p.id == id).firstOrNull?.agentStatus;
+      if (!alive || status != 'working') {
+        _stopping.remove(k);
+        _stoppingTimers.remove(k)?.cancel();
+      }
+    }
+    _heldQueues.removeWhere((k) {
+      final cut = k.lastIndexOf('/');
+      return cut >= 0 && k.substring(0, cut) == m && !snapshot.panes.any((p) => p.id == k.substring(cut + 1));
+    });
     if (c.connected && !c.restored) _drainQueues(m, before, snapshot);
     // Until the layout is in, tabbed panes without a running agent are missing, not gone.
     if (c.layout == null || c.restored) return notifyListeners();
@@ -4484,6 +4584,7 @@ fi
       final finished = wasAgent != null && seq > seen && agent?.status != 'blocked' && pane.agentStatus != 'blocked';
       if (!blocked && !finished) continue;
       if (_justWoke(m, pane.id)) continue;
+      if (finished && !blocked && _justStopped(m, pane.id)) continue;
       final aloud = canSpeak && isReadAloud(m, pane.id);
       if (!_alerts && !aloud) continue;
       final said = _keepChat(m, pane.id, aloud: aloud)..ignore();
@@ -5908,6 +6009,10 @@ tr '\0' '\n' | head -n 50 | tr '\n' '\0' | xargs -0 -r -n1 sh -c 'git diff --no-
     _disposed = true;
     _stopDiscoveryTimer();
     _hibernateTimer?.cancel();
+    for (final t in _stoppingTimers.values) {
+      t.cancel();
+    }
+    _stoppingTimers.clear();
     _later?.cancel();
     _sleep?.cancel();
     _lifecycle.dispose();

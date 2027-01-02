@@ -91,6 +91,9 @@ class HcLink {
   /// The core's name for itself, from `hello`.
   late final String coreName;
 
+  /// The API methods this core advertised in `hello`.
+  Set<String> methods = const {};
+
   /// Completes when the link drops, with why when known.
   Future<String?> get done => _done.future;
 
@@ -260,6 +263,8 @@ class HcLink {
         })}\n'));
     final hello = await patiently(_calls[0]!.future, const Duration(seconds: 20));
     coreName = hello['core']?['name'] ?? '';
+    final m = hello['methods'];
+    if (m is List) methods = {for (final x in m) '$x'};
   }
 
   bool _framed = false;

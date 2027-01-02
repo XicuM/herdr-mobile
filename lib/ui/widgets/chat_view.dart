@@ -65,6 +65,12 @@ class ChatView extends StatefulWidget {
   final void Function(String text) onRetry;
   final void Function(PendingMessage pending) onSendNow;
 
+  /// Sends the stop key to the running agent.
+  final VoidCallback? onStop;
+
+  /// Whether a stop request is currently in flight for this agent.
+  final bool stopping;
+
   /// Puts a message of the person's back in the message box, from its menu.
   final void Function(String text, List<ChatAttachment> attachments)? onEdit;
 
@@ -99,6 +105,8 @@ class ChatView extends StatefulWidget {
     required this.onTerminal,
     required this.onRetry,
     required this.onSendNow,
+    this.onStop,
+    this.stopping = false,
     this.onEdit,
     this.onCopied,
     this.onAnswerQuestion,
@@ -336,7 +344,8 @@ class _ChatViewState extends State<ChatView> {
         Align(alignment: Alignment.centerRight, child: widget.readAloud!(aloud)),
       if (widget.shells.isNotEmpty) _shells(context),
       // Out of reach, whether it still runs isn't known.
-      if (widget.status == 'working' && !feed.resetting && widget.offline == null) _working(context, 'working', context.l10n.statusWorking),
+      if (widget.status == 'working' && !feed.resetting && widget.offline == null)
+        _working(context, 'working', context.l10n.statusWorking, allowStop: true),
       if (widget.status == 'monitoring' && widget.shells.isEmpty && widget.offline == null) _working(context, 'monitoring', context.l10n.statusMonitoring),
     ];
     // Whole conversation, what waits below included; one message is nowhere to jump.
@@ -537,18 +546,33 @@ class _ChatViewState extends State<ChatView> {
     );
   }
 
-  Widget _working(BuildContext context, String status, String text) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 12),
-        child: Row(children: [
-          StatusGlyph(status, size: 20),
-          const SizedBox(width: 12),
-          Text(text,
-              style: Theme.of(context)
-                  .textTheme
-                  .bodyMedium
-                  ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant)),
-        ]),
-      );
+  Widget _working(BuildContext context, String status, String text, {bool allowStop = false}) {
+    final canStop = allowStop && status == 'working' && widget.onStop != null;
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 12),
+      child: Row(children: [
+        StatusGlyph(status, size: 20),
+        const SizedBox(width: 12),
+        Text(
+          canStop && widget.stopping ? context.l10n.chatStopping : text,
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+        ),
+        if (canStop) ...[
+          const Spacer(),
+          TextButton.icon(
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              foregroundColor: scheme.error,
+            ),
+            onPressed: widget.stopping ? null : widget.onStop,
+            icon: const Icon(Icons.stop_rounded, size: 18),
+            label: Text(context.l10n.commonStop),
+          ),
+        ],
+      ]),
+    );
+  }
 
   Widget _needsYou(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;

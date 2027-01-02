@@ -78,12 +78,14 @@ class HarnessModelConfig {
     required this.pickerCommand,
     required this.supportsDirectSwitch,
     required this.supportsDynamicList,
+    this.stopKeys = const ['esc'],
   });
 
   final String harness;
   final String pickerCommand;
   final bool supportsDirectSwitch;
   final bool supportsDynamicList;
+  final List<String> stopKeys;
 
   String switchCommand(String id) => supportsDirectSwitch ? '/model $id' : pickerCommand;
 }

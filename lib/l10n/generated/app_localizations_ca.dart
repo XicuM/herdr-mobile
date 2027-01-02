@@ -63,6 +63,9 @@ class AppLocalizationsCa extends AppLocalizations {
   String get commonDownload => 'Baixa';
 
   @override
+  String get commonStop => 'Atura';
+
+  @override
   String get commonStopDownload => 'Atura la baixada';
 
   @override
@@ -1361,6 +1364,9 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get chatStopped => 'Aturat';
+
+  @override
+  String get chatStopping => 'S\'està aturant…';
 
   @override
   String get chatWentToBackground => 'Ha passat a segon pla';

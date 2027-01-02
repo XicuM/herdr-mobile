@@ -1965,10 +1965,13 @@ class _TerminalScreenState extends State<TerminalScreen> {
   /// Builds a single [ChatView] for [paneId] on [m] backed by [feed].
   Widget _buildChatView(BuildContext context, String m, String paneId, ChatFeed feed, Color background) {
     final client = widget.client;
+    final status = client.snapshot?.agentOf(paneId)?.status;
     return ChatView(
       key: ValueKey('$m/$paneId'),
       feed: feed,
-      status: client.snapshot?.agentOf(paneId)?.status,
+      status: status,
+      onStop: client.connected && status == 'working' ? () => client.stopAgent(m, paneId) : null,
+      stopping: client.isStopping(m, paneId),
       options: client.chatOptions,
       shells: client.shellsOf(m, paneId),
       offline: (paneId == client.selectedPaneId && _stale) || !client.connected
@@ -4301,6 +4304,34 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                 builder: (context, val, _) {
                                   final files = _attached;
                                   final empty = val.text.isEmpty && files.isEmpty;
+                                  final canStop = chat &&
+                                      pane != null &&
+                                      client.connected &&
+                                      currentAgent?.status == 'working';
+                                  final stopping = pane != null && client.isStopping(client.machine, pane.id);
+                                  if (canStop && empty) {
+                                    return IconButton.filled(
+                                      style: IconButton.styleFrom(
+                                        fixedSize: const Size(40, 40),
+                                        iconSize: 22,
+                                        padding: EdgeInsets.zero,
+                                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                        backgroundColor: scheme.errorContainer,
+                                        foregroundColor: scheme.onErrorContainer,
+                                      ),
+                                      tooltip: stopping ? context.l10n.chatStopping : context.l10n.commonStop,
+                                      icon: stopping
+                                          ? SizedBox.square(
+                                              dimension: 18,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                                color: scheme.onErrorContainer,
+                                              ),
+                                            )
+                                          : const Icon(Icons.stop_rounded),
+                                      onPressed: stopping ? null : () => client.stopAgent(client.machine, pane.id),
+                                    );
+                                  }
                                   final blocked = chat &&
                                       ((val.text.trim().isEmpty && files.isEmpty) ||
                                           (client.connected && currentAgent?.status == 'blocked'));
