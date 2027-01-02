@@ -188,6 +188,10 @@ class _TerminalScreenState extends State<TerminalScreen> {
   String? _chatPagesScope; // `machine/workspaceId` for the current PageView
   int _chatPageCount = 0;
   final _retiredChatPages = <PageController>[];
+  bool _onNewPage = false; // true when the chat PageView is on the trailing New tab page
+  String? _newPageFromPane; // selectedPaneId when _onNewPage was entered
+  bool _creatingNewTab = false;
+  String? _creatingNewTabKey;
   String? _visiting; // the chat (`machine/pane`) whose terminal is open for an answer or a menu, until it's left
   final _termScroll = ScrollController(); // xterm's view of its scrollback
   bool _scrolledBack = false; // that view is above the bottom
@@ -210,6 +214,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
   // One key per chip, never moved between chips: a key hopping to whichever chip is current breaks the
   // semantics tree when the strip changes (a tab closed).
   final _chipKeys = <String, GlobalKey>{};
+  final _newTabChipKey = GlobalKey();
   String? _shownTabId;
 
   // The message bar, which an undo snackbar sits above.
@@ -2044,26 +2049,211 @@ class _TerminalScreenState extends State<TerminalScreen> {
     );
   }
 
+  bool _canShowNewTabPage(WorkspaceModel? workspace) => widget.client.connected && workspace != null;
+
+  void _leaveNewTabPage({bool animate = true}) {
+    setState(() {
+      _onNewPage = false;
+      _newPageFromPane = null;
+    });
+    if (_chatPages != null && _chatPages!.hasClients) {
+      final (chats, index) = _chatPeers();
+      if (index >= 0 && index < chats.length) {
+        if (animate) {
+          _chatPages!.animateToPage(
+            index,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+          );
+        } else {
+          _chatPages!.jumpToPage(index);
+        }
+      }
+    }
+  }
+
+  Future<void> _startNewFromPage(String workspaceId, Map? agent, String key) async {
+    if (_creatingNewTab) return;
+    setState(() {
+      _creatingNewTab = true;
+      _creatingNewTabKey = key;
+    });
+    final client = widget.client;
+    final created = await client.createTab(workspaceId, agent);
+    if (!mounted) return;
+    if (created != null) {
+      client.setLastNew(client.machine, workspaceId, agent);
+      setState(() {
+        _onNewPage = false;
+        _newPageFromPane = null;
+        _creatingNewTab = false;
+        _creatingNewTabKey = null;
+      });
+    } else {
+      setState(() {
+        _creatingNewTab = false;
+        _creatingNewTabKey = null;
+      });
+    }
+  }
+
+  Widget _buildNewTabPage(BuildContext context, WorkspaceModel workspace, Color background) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final client = widget.client;
+    final m = client.machine;
+    final subtitle = client.machines.length > 1
+        ? '${workspace.displayName} · ${client.nameOf(m)}'
+        : workspace.displayName;
+    final agents = client.agentsOn(m);
+    final last = client.lastNew?.agent ?? '';
+    final lastAgent = agents.where((a) => a['key'] == last).firstOrNull;
+
+    final entries = <({String key, Widget leading, String title, Map? agent, bool lastUsed})>[
+      if (lastAgent != null)
+        (
+          key: 'agent:${lastAgent['key']}',
+          leading: AgentIcon(name: '${lastAgent['key']}', size: 24),
+          title: '${lastAgent['name']}',
+          agent: lastAgent,
+          lastUsed: true,
+        ),
+      (
+        key: 'terminal',
+        leading: const SizedBox.square(
+          dimension: 24,
+          child: Center(child: Icon(Icons.terminal, size: 20)),
+        ),
+        title: context.l10n.commonTerminal,
+        agent: null,
+        lastUsed: false,
+      ),
+      for (final a in agents)
+        if (a != lastAgent)
+          (
+            key: 'agent:${a['key']}',
+            leading: AgentIcon(name: '${a['key']}', size: 24),
+            title: '${a['name']}',
+            agent: a,
+            lastUsed: false,
+          ),
+    ];
+
+    return ColoredBox(
+      key: ValueKey('new-tab-page:$m/${workspace.id}'),
+      color: background,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(20, 28, 20, 28),
+            children: [
+              Text(context.l10n.terminalNewTab, style: theme.textTheme.headlineSmall),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  ProjectIcon(
+                    name: workspace.git?.name ?? workspace.displayName,
+                    icon: client.spaceIconOf(m, workspace),
+                    emoji: client.spaceEmoji(m, workspace.id),
+                    cover: client.spaceImage(m, workspace.id) != null,
+                    size: 18,
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 20),
+              Material(
+                color: scheme.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(16),
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final (idx, entry) in entries.indexed) ...[
+                      if (idx > 0)
+                        Divider(
+                          height: 1,
+                          indent: 56,
+                          color: scheme.outlineVariant.withValues(alpha: 0.4),
+                        ),
+                      ListTile(
+                        enabled: !_creatingNewTab,
+                        leading: entry.leading,
+                        title: Text(entry.title),
+                        trailing: _creatingNewTabKey == entry.key
+                            ? const SizedBox.square(
+                                dimension: 18,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : entry.lastUsed
+                                ? Text(
+                                    context.l10n.commonLastUsed,
+                                    style: theme.textTheme.labelMedium
+                                        ?.copyWith(color: scheme.onSurfaceVariant),
+                                  )
+                                : null,
+                        onTap: () => _startNewFromPage(workspace.id, entry.agent, entry.key),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   /// Pager across the current workspace's chats, using Flutter's standard [PageView] physics.
-  Widget _buildChatPager(BuildContext context, Color background) {
+  Widget _buildChatPager(BuildContext context, Color background, WorkspaceModel? workspace) {
     final client = widget.client, pane = client.selectedPane;
     final (chats, index) = _chatPeers();
     if (pane == null || chats.isEmpty || index < 0) {
       return _buildChatView(context, client.machine, pane!.id, _feed!, background);
     }
     if (_chatPages == null) _syncChatPages();
-    _chatPageCount = chats.length;
+    final canCreate = _canShowNewTabPage(workspace);
+    final totalPages = chats.length + (canCreate ? 1 : 0);
+    _chatPageCount = totalPages;
     return PageView.builder(
       key: ValueKey('chat-pages:$_chatPagesScope'),
       controller: _chatPages,
-      itemCount: chats.length,
+      itemCount: totalPages,
       onPageChanged: (i) {
         final (peers, _) = _chatPeers();
-        if (i >= 0 && i < peers.length && peers[i] != client.selectedPaneId) {
-          client.selectPane(peers[i]);
+        if (canCreate && i == peers.length) {
+          setState(() {
+            _onNewPage = true;
+            _newPageFromPane = client.selectedPaneId;
+            _modelsFor = null;
+          });
+          _messageFocus.unfocus();
+        } else if (i >= 0 && i < peers.length) {
+          if (_onNewPage) {
+            setState(() {
+              _onNewPage = false;
+              _newPageFromPane = null;
+            });
+          }
+          if (peers[i] != client.selectedPaneId) {
+            client.selectPane(peers[i]);
+          }
         }
       },
       itemBuilder: (context, i) {
+        if (canCreate && i == chats.length) {
+          return _buildNewTabPage(context, workspace!, background);
+        }
         final paneId = chats[i], m = client.machine, key = '$m/$paneId';
         final feed = _chatFeeds.putIfAbsent(key, () => client.chatFeed(m, paneId));
         return _ChatPageSlot(
@@ -2086,12 +2276,23 @@ class _TerminalScreenState extends State<TerminalScreen> {
 
   /// Keeps [_chatPages] aligned with the active workspace and selected chat.
   void _syncChatPages() {
-    if (!_chat || _feed == null) return;
+    if (!_chat || _feed == null) {
+      _onNewPage = false;
+      _newPageFromPane = null;
+      return;
+    }
     final pane = widget.client.selectedPane;
     final (chats, index) = _chatPeers();
     if (pane == null || chats.isEmpty || index < 0) return;
     final scope = '${widget.client.machine}/${pane.workspaceId}';
-    if (_chatPages == null || _chatPagesScope != scope || (!_chatPages!.hasClients && _chatPages!.initialPage != index)) {
+    final workspace = widget.client.snapshot?.workspaces.where((w) => w.id == pane.workspaceId).firstOrNull;
+    final canCreate = _canShowNewTabPage(workspace);
+    if (_onNewPage && (!canCreate || _chatPagesScope != scope || pane.id != _newPageFromPane)) {
+      _onNewPage = false;
+      _newPageFromPane = null;
+    }
+    final target = _onNewPage ? chats.length : index;
+    if (_chatPages == null || _chatPagesScope != scope || (!_chatPages!.hasClients && _chatPages!.initialPage != target)) {
       if (_chatPages case final old?) {
         if (old.hasClients) {
           _retiredChatPages.add(old);
@@ -2102,18 +2303,19 @@ class _TerminalScreenState extends State<TerminalScreen> {
           old.dispose();
         }
       }
-      _chatPages = PageController(initialPage: index);
+      _chatPages = PageController(initialPage: target);
       _chatPagesScope = scope;
       _chatPageCount = 0;
-    } else if (_chatPages!.hasClients && _chatPages!.page?.round() != index) {
-      if (index < _chatPageCount) {
-        _chatPages!.jumpToPage(index);
+    } else if (_chatPages!.hasClients && _chatPages!.page?.round() != target) {
+      if (target < _chatPageCount) {
+        _chatPages!.jumpToPage(target);
       } else {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
           final (c, i) = _chatPeers();
-          if (_chatPages != null && _chatPages!.hasClients && i >= 0 && i < c.length && _chatPages!.page?.round() != i) {
-            _chatPages!.jumpToPage(i);
+          final t = _onNewPage ? c.length : i;
+          if (_chatPages != null && _chatPages!.hasClients && t >= 0 && t < _chatPageCount && _chatPages!.page?.round() != t) {
+            _chatPages!.jumpToPage(t);
           }
         });
       }
@@ -3414,14 +3616,26 @@ class _TerminalScreenState extends State<TerminalScreen> {
     final unavailable = client.errorOf(client.machine) != null && snapshot == null
         ? (Icons.cloud_off, context.l10n.terminalCantReach(client.nameOf(client.machine)), client.errorOf(client.machine)!)
         : null;
-    if (pane?.tabId != _shownTabId) {
-      _shownTabId = pane?.tabId;
+    final shownStripKey = _onNewPage ? '__new__' : pane?.tabId;
+    if (shownStripKey != _shownTabId) {
+      _shownTabId = shownStripKey;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        // The strip builds lazily: a current tab far off its end isn't there to scroll to.
-        final tab = _chipKeys[pane?.id]?.currentContext;
-        if (tab != null) {
-          Scrollable.ensureVisible(tab,
-              alignment: 0.5, duration: const Duration(milliseconds: 200), curve: Curves.easeInOut);
+        if (_onNewPage) {
+          final tab = _newTabChipKey.currentContext;
+          if (tab != null) {
+            Scrollable.ensureVisible(tab,
+                alignment: 0.5, duration: const Duration(milliseconds: 200), curve: Curves.easeInOut);
+          } else if (_tabScroll.hasClients) {
+            _tabScroll.animateTo(_tabScroll.position.maxScrollExtent,
+                duration: const Duration(milliseconds: 200), curve: Curves.easeInOut);
+          }
+        } else {
+          // The strip builds lazily: a current tab far off its end isn't there to scroll to.
+          final tab = _chipKeys[pane?.id]?.currentContext;
+          if (tab != null) {
+            Scrollable.ensureVisible(tab,
+                alignment: 0.5, duration: const Duration(milliseconds: 200), curve: Curves.easeInOut);
+          }
         }
       });
     }
@@ -3532,7 +3746,14 @@ class _TerminalScreenState extends State<TerminalScreen> {
         _moreMenu(pane: pane, workspace: workspace, chat: chat),
     ];
 
+    final activeFg = ThemeData.estimateBrightnessForColor(background) == scheme.brightness
+        ? scheme.onSurface
+        : scheme.onInverseSurface;
     return PopScope(
+      canPop: !_onNewPage,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _onNewPage) _leaveNewTabPage();
+      },
       child: Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: false,
@@ -3666,13 +3887,20 @@ class _TerminalScreenState extends State<TerminalScreen> {
                       footer: SizedBox(
                         height: 36,
                         child: Center(
-                          child: IconButton(
-                            tooltip: context.l10n.terminalNewTab,
-                            iconSize: 20,
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints.tightFor(width: 36, height: 36),
-                            icon: const Icon(Icons.add),
-                            onPressed: () => startNew(context, client, at: (client.machine, tabs[i].workspaceId)),
+                          child: Material(
+                            key: _newTabChipKey,
+                            color: _onNewPage ? background : Colors.transparent,
+                            borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
+                            child: IconButton(
+                              tooltip: context.l10n.terminalNewTab,
+                              iconSize: 20,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+                              icon: Icon(Icons.add, color: _onNewPage ? activeFg : scheme.onSurfaceVariant),
+                              onPressed: () {
+                                if (!_onNewPage) startNew(context, client, at: (client.machine, tabs[i].workspaceId));
+                              },
+                            ),
                           ),
                         ),
                       ),
@@ -3686,9 +3914,6 @@ class _TerminalScreenState extends State<TerminalScreen> {
                               final panes = snapshot!.panes.where((p) => p.tabId == t.id).toList();
                               final split = panes.length > 1;
                               const top = BorderRadius.vertical(top: Radius.circular(10));
-                              final activeFg = ThemeData.estimateBrightnessForColor(background) == scheme.brightness
-                                  ? scheme.onSurface
-                                  : scheme.onInverseSurface;
                               Widget chipOf(PaneModel? p) {
                                 final agent = p == null ? null : snapshot.agentOf(p.id);
                                 // A name a person gave first: its pane's, or its tab's when it's the tab's only one.
@@ -3699,7 +3924,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                         : p != null && p.terminalTitle.isNotEmpty
                                             ? p.terminalTitle
                                             : agent?.name ?? t.displayName;
-                                final current = p == null ? j == i : p.id == client.selectedPaneId;
+                                final current = !_onNewPage && (p == null ? j == i : p.id == client.selectedPaneId);
                                 final status = AgentStatus.fromString(p?.agentStatus ?? t.agentStatus);
                                 final tabFg = current ? activeFg : scheme.onSurfaceVariant;
                                 // Held and lifted, its menu; held and dragged, its tab moves.
@@ -3719,7 +3944,26 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                         borderRadius: top,
                                         child: InkWell(
                                           borderRadius: top,
-                                          onTap: () => p == null ? client.selectTab(t.id) : client.selectPane(p.id),
+                                          onTap: () {
+                                            if (_onNewPage) {
+                                              final same = p == null
+                                                  ? t.id == client.selectedPane?.tabId
+                                                  : p.id == client.selectedPaneId;
+                                              if (same) {
+                                                _leaveNewTabPage();
+                                                return;
+                                              }
+                                              setState(() {
+                                                _onNewPage = false;
+                                                _newPageFromPane = null;
+                                              });
+                                            }
+                                            if (p == null) {
+                                              client.selectTab(t.id);
+                                            } else {
+                                              client.selectPane(p.id);
+                                            }
+                                          },
                                           child: ConstrainedBox(
                                             constraints: const BoxConstraints(maxWidth: 200, minHeight: 36),
                                             child: Padding(
@@ -4067,37 +4311,38 @@ class _TerminalScreenState extends State<TerminalScreen> {
                     // The conversation covers the terminal, which is attached only when needed ([_needsTerminal]).
                     if (chat && _feed != null)
                       Positioned.fill(
-                        child: _buildChatPager(context, background),
+                        child: _buildChatPager(context, background, workspace),
                       ),
                 ],
               ),
             ),
             // Files with no place in a chat, above the box until dismissed: the newest, and the others
             // behind "N more".
-            ListenableBuilder(
-              listenable: Listenable.merge([if (chat) _feed]),
-              builder: (context, _) {
-                final files = _bannerFiles(pane?.id, chat ? _feed : null).reversed.toList();
-                return Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (final d in _allFiles ? files : files.take(1)) _deliveryCard(d, scheme),
-                    if (files.length > 1)
-                      Container(
-                        color: scheme.surfaceContainerHigh,
-                        alignment: Alignment.centerLeft,
-                        padding: const EdgeInsets.only(left: 4),
-                        child: TextButton.icon(
-                          onPressed: () => setState(() => _allFiles = !_allFiles),
-                          icon: Icon(_allFiles ? Icons.expand_less : Icons.expand_more, size: 18),
-                          label: Text(_allFiles ? context.l10n.terminalShowFewer : context.l10n.terminalMoreCount(files.length - 1)),
+            if (!_onNewPage)
+              ListenableBuilder(
+                listenable: Listenable.merge([if (chat) _feed]),
+                builder: (context, _) {
+                  final files = _bannerFiles(pane?.id, chat ? _feed : null).reversed.toList();
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final d in _allFiles ? files : files.take(1)) _deliveryCard(d, scheme),
+                      if (files.length > 1)
+                        Container(
+                          color: scheme.surfaceContainerHigh,
+                          alignment: Alignment.centerLeft,
+                          padding: const EdgeInsets.only(left: 4),
+                          child: TextButton.icon(
+                            onPressed: () => setState(() => _allFiles = !_allFiles),
+                            icon: Icon(_allFiles ? Icons.expand_less : Icons.expand_more, size: 18),
+                            label: Text(_allFiles ? context.l10n.terminalShowFewer : context.l10n.terminalMoreCount(files.length - 1)),
+                          ),
                         ),
-                      ),
-                  ],
-                );
-              },
-            ),
-            if (chat && _feed != null && currentAgent != null && pane != null)
+                    ],
+                  );
+                },
+              ),
+            if (chat && !_onNewPage && _feed != null && currentAgent != null && pane != null)
               ColoredBox(
                 color: background,
                 child: ListenableBuilder(
@@ -4107,7 +4352,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
               )
             else
               const SizedBox.shrink(),
-            if (chat && _feed != null && currentAgent != null && pane != null)
+            if (chat && !_onNewPage && _feed != null && currentAgent != null && pane != null)
               ColoredBox(
                 color: background,
                 child: ListenableBuilder(
@@ -4115,7 +4360,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                   builder: (_, __) => _taskTray(currentAgent),
                 ),
               ),
-            if (currentAgent != null && pane != null && (chat || showTerminalBar))
+            if (currentAgent != null && pane != null && ((chat && !_onNewPage) || showTerminalBar))
               ColoredBox(
                 color: background,
                 child: ListenableBuilder(
@@ -4245,7 +4490,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                 ),
               ),
             // The chat always has its box: it's the only way to write there.
-            if (chat)
+            if (chat && !_onNewPage)
               CompositedTransformTarget(
                 // The undo snackbar sits above the message bar, as Gmail's sits above its composer.
                 link: _messageBar,
