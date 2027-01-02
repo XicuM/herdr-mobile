@@ -5079,6 +5079,75 @@ void main() {
       expect(client.selectedPaneId, 'p1');
     });
 
+    testWidgets('Swiping past the last chat opens the New tab page and dismisses cleanly', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      Map<String, dynamic> tab(int n) => {'tab_id': 't$n', 'workspace_id': 'w1', 'number': n, 'label': 'tab$n'};
+      Map<String, dynamic> pane(int n) => {'pane_id': 'p$n', 'workspace_id': 'w1', 'tab_id': 't$n', 'agent_status': 'idle'};
+      final client = HerdrClientService()
+        ..setMachines(['m1'], [])
+        ..switchMachine('m1')
+        ..setConnectedForTesting('m1', true)
+        ..setSnapshotForTesting(SessionSnapshot.fromJson({
+          'workspaces': [
+            {'workspace_id': 'w1', 'number': 1, 'label': 'app', 'active_tab_id': 't1'},
+          ],
+          'tabs': [tab(1)],
+          'panes': [pane(1)],
+          'agents': [
+            {'name': 'claude', 'pane_id': 'p1', 'status': 'idle'},
+          ],
+        }))
+        ..selectPane('p1');
+      await tester.pumpWidget(MaterialApp(home: TerminalScreen(client: client)));
+      await tester.pump();
+      Future<void> settlePage() async {
+        for (var i = 0; i < 20; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+      }
+
+      // 1. Swipe left past the last chat opens New tab page.
+      await tester.fling(find.byType(ChatView), const Offset(-300, 0), 1000);
+      await settlePage();
+      expect(find.text('New tab'), findsOneWidget);
+      expect(find.text('Terminal'), findsOneWidget);
+      expect(find.byTooltip('Attach file'), findsNothing);
+      expect(client.selectedPaneId, 'p1');
+
+      // 2. Background notifyListeners keeps the user on the New tab page.
+      client.notifyListeners();
+      await settlePage();
+      expect(find.text('New tab'), findsOneWidget);
+      expect(find.byTooltip('Attach file'), findsNothing);
+
+      // 3. Swiping right returns to the last chat tab.
+      await tester.fling(find.byType(PageView), const Offset(300, 0), 1000);
+      await settlePage();
+      expect(find.byType(ChatView), findsOneWidget);
+      expect(find.byTooltip('Attach file'), findsOneWidget);
+
+      // 4. Swipe left again and tap the last chat's tab chip in the strip.
+      await tester.fling(find.byType(ChatView), const Offset(-300, 0), 1000);
+      await settlePage();
+      expect(find.text('New tab'), findsOneWidget);
+      await tester.tap(find.text('tab1'));
+      await settlePage();
+      expect(find.byType(ChatView), findsOneWidget);
+      expect(find.byTooltip('Attach file'), findsOneWidget);
+
+      // 5. Swipe left again and maybePop returns to the last chat tab without popping TerminalScreen.
+      await tester.fling(find.byType(ChatView), const Offset(-300, 0), 1000);
+      await settlePage();
+      expect(find.text('New tab'), findsOneWidget);
+      final ctx = tester.element(find.byType(TerminalScreen));
+      final popped = await Navigator.of(ctx).maybePop();
+      await settlePage();
+      expect(popped, isFalse);
+      expect(find.byType(TerminalScreen), findsOneWidget);
+      expect(find.byType(ChatView), findsOneWidget);
+      expect(find.byTooltip('Attach file'), findsOneWidget);
+    });
+
     testWidgets('Changes chip hides from AppBar when clean', (tester) async {
       SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
       final client = _CannedChanges([])
@@ -5670,6 +5739,52 @@ void main() {
       await tester.tap(find.text('Select all'));
       await tester.pumpAndSettle();
       expect(find.text('2'), findsOneWidget);
+    });
+
+    testWidgets('Hibernated wake icon right edge aligns with active agent trailing edge', (tester) async {
+      SharedPreferences.setMockInitialValues({'last_seen_changelog': changelog.first.$1});
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final client = _HomeTestClient()
+        ..connectedMachines.add('m1')
+        ..setMachines(['m1'], ['m1=box'])
+        ..switchMachine('m1')
+        ..setSnapshotForTesting(SessionSnapshot(
+          workspaces: [WorkspaceModel(id: 'w1', number: 1, label: 'app', agentStatus: 'idle')],
+          tabs: [TabModel(id: 't1', workspaceId: 'w1', number: 1, label: 'main', agentStatus: 'idle')],
+          panes: [PaneModel(id: 'p1', workspaceId: 'w1', tabId: 't1', focused: true, terminalTitle: 'Live agent', agentStatus: 'idle')],
+          agents: [AgentModel(paneId: 'p1', name: 'claude', status: 'idle')],
+          hibernated: [
+            HibernatedAgent(
+              paneId: 'p2',
+              agentKey: 'claude',
+              agentName: 'Claude',
+              command: 'claude --resume p2',
+              title: 'Sleeping task',
+              placeName: 'app',
+              sleepAt: now - 3600000,
+            ),
+          ],
+        ));
+
+      await tester.pumpWidget(MaterialApp(home: AgentsHomeScreen(client: client)));
+      await tester.pumpAndSettle();
+
+      final wakeIconRight = tester.getTopRight(find.byIcon(Icons.wb_sunny_outlined)).dx;
+      final wakeTileRight = tester.getTopRight(find.ancestor(
+        of: find.byIcon(Icons.wb_sunny_outlined),
+        matching: find.byType(ListTile),
+      )).dx;
+      final activeTile = find.descendant(
+        of: find.byKey(const ValueKey('m1/p1')),
+        matching: find.byType(ListTile),
+      );
+      final activeMarkRight = tester.getTopRight(find.descendant(
+        of: activeTile,
+        matching: find.byType(StatusGlyph),
+      )).dx;
+
+      expect(wakeIconRight, closeTo(activeMarkRight, 0.5));
+      expect(wakeTileRight - wakeIconRight, closeTo(24.0, 0.5));
     });
 
     testWidgets('MachineDialog handles disconnecting bridge without assertion', (tester) async {

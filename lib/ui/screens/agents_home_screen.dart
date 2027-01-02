@@ -1227,6 +1227,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
     final selecting = _selected.isNotEmpty;
     final waking = client.isWaking(h.paneId, m);
     final offline = !client.isConnected(m);
+    final showWake = !waking && !selecting;
     final label = client.agentLabel(m, h.paneId);
     final emoji = client.agentEmoji(m, h.paneId);
     final baseTitle = h.title?.isNotEmpty == true ? h.title! : h.agentName;
@@ -1252,6 +1253,7 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
         opacity: offline ? 0.6 : 1,
         child: ListTile(
           tileColor: selected ? scheme.secondaryContainer : null,
+          contentPadding: EdgeInsetsDirectional.only(start: 16, end: showWake ? 9 : 24),
           leading: GestureDetector(
             onTap: () => _toggle(key),
             child: SizedBox.square(
@@ -1284,13 +1286,15 @@ class _AgentsHomeScreenState extends State<AgentsHomeScreen> {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(color: scheme.outline),
           ),
-          trailing: waking || selecting
-              ? null
-              : IconButton(
+          trailing: showWake
+              ? IconButton(
                   icon: const Icon(Icons.wb_sunny_outlined, size: 18),
                   tooltip: l10n.hibernateWake,
+                  constraints: const BoxConstraints.tightFor(width: 48, height: 48),
+                  padding: EdgeInsets.zero,
                   onPressed: offline ? null : () => client.wakeAgent(h.paneId, m),
-                ),
+                )
+              : null,
           onTap: selecting
               ? () => _toggle(key)
               : () {
