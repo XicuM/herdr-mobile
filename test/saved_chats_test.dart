@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -255,15 +256,15 @@ void main() {
       await tester.pump();
     }
 
-    testWidgets('A finished one can be answered, and quietly takes what the agent said', (tester) async {
+    testWidgets('A finished one can be answered, and sends one alert with what the agent said', (tester) async {
       await finished(tester);
-      expect(native.single.arguments['reply'], isTrue);
-      expect(native.single.arguments['update'], isNull);
+      expect(native, isEmpty);
       await tester.pump(const Duration(seconds: 2));
       await tester.pump();
-      expect(native, hasLength(2));
-      expect(native.last.arguments['text'], 'Done, all green');
-      expect(native.last.arguments['update'], isTrue);
+      expect(native, hasLength(1));
+      expect(native.single.arguments['reply'], isTrue);
+      expect(native.single.arguments['text'], 'Done, all green');
+      expect(native.single.arguments['update'], isNull);
       await written(tester);
     });
 
@@ -284,8 +285,10 @@ void main() {
       c.handleNotificationForTesting(m, event('turn', {'turn': 2}));
       await tester.pump(const Duration(seconds: 2));
       await tester.pump();
-      expect(native.last.arguments['update'], isTrue);
-      expect(native.last.arguments['speak'], 'Done, all green');
+      expect(native, hasLength(1));
+      expect(native.single.arguments['update'], isNull);
+      expect(native.single.arguments['text'], 'Done, all green');
+      expect(native.single.arguments['speak'], 'Done, all green');
 
       native.clear();
       line = said('a2', '```\nrm -rf\n```');
@@ -294,7 +297,54 @@ void main() {
       c.handleNotificationForTesting(m, event('turn', {'turn': 3}));
       await tester.pump(const Duration(seconds: 2));
       await tester.pump();
-      expect(native.last.arguments['speak'], isNull);
+      expect(native, hasLength(1));
+      expect(native.single.arguments['update'], isNull);
+      expect(native.single.arguments['speak'], isNull);
+      await written(tester);
+    });
+
+    testWidgets('A finished pane in terminal view still gets what the agent said', (tester) async {
+      native = [];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(android, (call) async {
+        if (call.method == 'alert' || call.method == 'cancel') native.add(call);
+        return null;
+      });
+      final c = (await client())..setAlerts(true);
+      c.chatExec = (_) async =>
+          (code: 0, out: 'chat s1 1 1 x reset\n${said('a1', '**Done**, all `green`')}\n', err: '', truncated: false);
+      c.setConnectedForTesting(m, true);
+      c.resetForTesting(m, [terminal('t1', state: 'working')], {'spaces': []});
+      c.setChat(m, 't1', false);
+      c.handleNotificationForTesting(m, status('idle'));
+      c.handleNotificationForTesting(m, event('turn', {'turn': 2}));
+      expect(native, isEmpty);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(native, hasLength(1));
+      expect(native.single.arguments['text'], 'Done, all green');
+      expect(native.single.arguments['update'], isNull);
+      await written(tester);
+    });
+
+    testWidgets('A finished alert falls back to the terminal title if reading what it said times out', (tester) async {
+      native = [];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(android, (call) async {
+        if (call.method == 'alert' || call.method == 'cancel') native.add(call);
+        return null;
+      });
+      final c = (await client())..setAlerts(true);
+      final hang = Completer<({int code, String out, String err, bool truncated})>();
+      c.chatExec = (_) => hang.future;
+      c.setConnectedForTesting(m, true);
+      c.resetForTesting(m, [{...terminal('t1', state: 'working'), 'title': 'Check bugs'}], {'spaces': []});
+      c.handleNotificationForTesting(m, status('idle'));
+      c.handleNotificationForTesting(m, event('turn', {'turn': 2}));
+      expect(native, isEmpty);
+      await tester.pump(const Duration(seconds: 8));
+      await tester.pump();
+      expect(native, hasLength(1));
+      expect(native.single.arguments['text'], 'Check bugs');
+      expect(native.single.arguments['update'], isNull);
       await written(tester);
     });
 

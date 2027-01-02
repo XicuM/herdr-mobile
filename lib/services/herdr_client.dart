@@ -1041,10 +1041,14 @@ class HerdrClientService extends ChangeNotifier {
   }
 
   /// Reads what [paneId] on [m] just said, out of sight, so it's there to read without a connection. What
-  /// it read comes back, for the alert. To be read [aloud], one on screen or that isn't kept is read too.
-  Future<List<ChatItem>?> _keepChat(String m, String paneId, {bool aloud = false}) async {
+  /// it read comes back, for the alert. To be read [aloud], one on screen or that isn't kept is read too;
+  /// [forAlert] also reads one shown as a terminal so its finished notification carries what it said.
+  Future<List<ChatItem>?> _keepChat(String m, String paneId, {bool aloud = false, bool forAlert = false}) async {
     if (!canChat(m, paneId)) return null;
-    if (!aloud && (saved == null || !isChat(m, paneId) || (_watching(m) && paneId == selectedPaneId))) return null;
+    if (!aloud) {
+      if (saved == null) return null;
+      if (!forAlert && (!isChat(m, paneId) || (_watching(m) && paneId == selectedPaneId))) return null;
+    }
     // The turn can end a moment before its last lines are written.
     await Future.delayed(const Duration(seconds: 2));
     if (_disposed || !isConnected(m)) return null;
@@ -4587,9 +4591,16 @@ fi
       if (finished && !blocked && _justStopped(m, pane.id)) continue;
       final aloud = canSpeak && isReadAloud(m, pane.id);
       if (!_alerts && !aloud) continue;
-      final said = _keepChat(m, pane.id, aloud: aloud)..ignore();
+      final willAlert = !watching || pane.id != selectedPaneId;
+      final muted = _muted.contains('$m/${pane.id}');
+      final said = _keepChat(
+        m,
+        pane.id,
+        aloud: aloud,
+        forAlert: finished && willAlert && _alerts && _alertFinished && !muted,
+      )..ignore();
       _keep(m, now: true);
-      if (_muted.contains('$m/${pane.id}')) continue;
+      if (muted) continue;
       if (aloud) _readAloud(m, pane.id, said, seq, asking: blocked).ignore();
       if (!_alerts) continue;
       if (blocked && !_alertBlocked) continue;
@@ -4601,7 +4612,39 @@ fi
       final place = [now.placeOf(pane), nameOf(m)].where((s) => s.isNotEmpty).join(' · ');
       final iconName = agentName.isNotEmpty ? agentName : pane.terminalTitle;
       final iconBytes = agentIconBytes(iconName);
-      if (!watching || pane.id != selectedPaneId) {
+
+      void playLinuxSound() {
+        final file = File('${Directory.systemTemp.path}/${blocked ? 'herdr_blocked.mp3' : 'herdr_done.mp3'}');
+        final path = file.existsSync() ? file.path : null;
+        final soundName = blocked ? 'dialog-warning' : 'complete';
+
+        void playFallback() {
+          Process.run('canberra-gtk-play', ['-i', soundName]).then((res) {
+            if (res.exitCode != 0) {
+              Process.run('paplay', ['/usr/share/sounds/freedesktop/stereo/$soundName.oga']).then((res2) {
+                if (res2.exitCode != 0) {
+                  Process.run('pw-play', ['/usr/share/sounds/freedesktop/stereo/$soundName.oga']).ignore();
+                }
+              }).ignore();
+            }
+          }).ignore();
+        }
+
+        if (path != null) {
+          Process.run('pw-play', [path]).then((res) {
+            if (res.exitCode != 0) {
+              Process.run('paplay', [path]).then((res2) {
+                if (res2.exitCode != 0) playFallback();
+              }).ignore();
+            }
+          }).ignore();
+        } else {
+          playFallback();
+          warmAlertSounds().ignore();
+        }
+      }
+
+      if (willAlert) {
         final alert = {
           'key': '$m/${pane.id}',
           'title': title,
@@ -4614,76 +4657,56 @@ fi
           'reply': finished && canChat(m, pane.id),
           if (iconBytes != null) 'icon': iconBytes,
         };
-        _native('alert', alert);
-        // What it said takes the summary's place once it's read, unless the agent has moved on.
-        if (finished) {
-          said.then((items) {
+
+        void postAlert({String? text, String? speech}) {
+          _native('alert', {
+            ...alert,
+            if (text != null) 'text': text,
+            if (speech != null) 'speak': speech,
+          });
+          if (Platform.isLinux && _alertDesktop) {
+            final iconPath = agentIconPath(iconName) ?? 'utilities-terminal';
+            Process.run('notify-send', [
+              '-a',
+              'Herdr',
+              '-u',
+              blocked ? 'critical' : 'normal',
+              '-i',
+              iconPath,
+              title,
+              [text ?? pane.terminalTitle, place].where((s) => s.isNotEmpty).join('\n'),
+            ]).ignore();
+          }
+        }
+
+        final waitForSaid = finished && canChat(m, pane.id) && isConnected(m) && (aloud || saved != null);
+        if (waitForSaid) {
+          _native('awake');
+          said.timeout(const Duration(seconds: 8), onTimeout: () => null).then((items) {
+            final current = snapshotOf(m)?.agentOf(pane.id);
+            if (_disposed || current?.completionSeq != seq || current?.status == 'blocked') return;
+            if (_watching(m) && pane.id == selectedPaneId) return;
+            if (!_alerts || !_alertFinished || _muted.contains('$m/${pane.id}')) return;
             final text = lastSaid(items ?? const []);
             final speech = canSpeak ? toSpeak(items ?? const []) : null;
-            final agent = snapshotOf(m)?.agentOf(pane.id);
-            if ((text == null && speech == null) || _disposed || agent?.completionSeq != seq || agent?.status == 'blocked') return;
-            _native('alert', {
-              ...alert,
-              if (text != null) 'text': text,
-              if (speech != null) 'speak': speech,
-              'update': true,
-            });
+            postAlert(text: text, speech: speech);
+            if (Platform.isLinux && _alertSound) playLinuxSound();
           }).ignore();
-        } else if (blocked && canSpeak) {
-          said.then((items) {
-            final speech = toSpeak(items ?? const [], asking: true);
-            final agent = snapshotOf(m)?.agentOf(pane.id);
-            if (speech == null || _disposed || agent?.status != 'blocked') return;
-            _native('alert', {...alert, 'speak': speech, 'update': true});
-          }).ignore();
-        }
-      } else if (Platform.isAndroid) {
-        _native('sound', {'urgent': blocked});
-      }
-      if (Platform.isLinux) {
-        if (_alertDesktop && (!watching || pane.id != selectedPaneId)) {
-          final iconPath = agentIconPath(iconName) ?? 'utilities-terminal';
-          Process.run('notify-send', [
-            '-a',
-            'Herdr',
-            '-u',
-            blocked ? 'critical' : 'normal',
-            '-i',
-            iconPath,
-            title,
-            [pane.terminalTitle, place].where((s) => s.isNotEmpty).join('\n'),
-          ]).ignore();
-        }
-        if (_alertSound) {
-          final file = File('${Directory.systemTemp.path}/${blocked ? 'herdr_blocked.mp3' : 'herdr_done.mp3'}');
-          final path = file.existsSync() ? file.path : null;
-          final soundName = blocked ? 'dialog-warning' : 'complete';
-
-          void playFallback() {
-            Process.run('canberra-gtk-play', ['-i', soundName]).then((res) {
-              if (res.exitCode != 0) {
-                Process.run('paplay', ['/usr/share/sounds/freedesktop/stereo/$soundName.oga']).then((res2) {
-                  if (res2.exitCode != 0) {
-                    Process.run('pw-play', ['/usr/share/sounds/freedesktop/stereo/$soundName.oga']).ignore();
-                  }
-                }).ignore();
-              }
+        } else {
+          postAlert();
+          if (Platform.isLinux && _alertSound) playLinuxSound();
+          if (blocked && canSpeak) {
+            said.then((items) {
+              final speech = toSpeak(items ?? const [], asking: true);
+              final current = snapshotOf(m)?.agentOf(pane.id);
+              if (speech == null || _disposed || current?.status != 'blocked') return;
+              _native('alert', {...alert, 'speak': speech, 'update': true});
             }).ignore();
           }
-
-          if (path != null) {
-            Process.run('pw-play', [path]).then((res) {
-              if (res.exitCode != 0) {
-                Process.run('paplay', [path]).then((res2) {
-                  if (res2.exitCode != 0) playFallback();
-                }).ignore();
-              }
-            }).ignore();
-          } else {
-            playFallback();
-            warmAlertSounds().ignore();
-          }
         }
+      } else {
+        if (Platform.isAndroid) _native('sound', {'urgent': blocked});
+        if (Platform.isLinux && _alertSound) playLinuxSound();
       }
     }
   }
