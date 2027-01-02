@@ -3,6 +3,18 @@ import 'package:flutter/material.dart';
 /// Newest first. Shown once after an update; add an entry when bumping the version in pubspec.yaml.
 const changelog = <(String, List<String>)>[
   (
+    '3.6.0',
+    [
+      'Stop working agents directly from the chat composer.',
+      'Swipe past the last chat to open a new tab page.',
+      'Send a free-text message to cancel an active agent question and reply directly.',
+      'Render peer-to-peer messages as compact cards in chats, and show the machine name in the top bar subtitle when using multiple machines.',
+      'Group hibernated agents inside their space sections with aligned wake buttons, and suppress notifications when waking an agent.',
+      'Send one unified finished notification with the agent\'s last response.',
+      'Serialize outbox uploads, add execution timeouts, and cap send retries for more reliable offline delivery.',
+    ]
+  ),
+  (
     '3.5.0',
     [
       'Write messages offline: they wait on the phone and send in order once connected, with resumable chunked file uploads and better handling of slow links.',

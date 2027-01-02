@@ -5142,7 +5142,8 @@ void main() {
       final ctx = tester.element(find.byType(TerminalScreen));
       final popped = await Navigator.of(ctx).maybePop();
       await settlePage();
-      expect(popped, isFalse);
+      // PopScope(canPop: false) intercepts the pop, so maybePop reports true while leaving TerminalScreen mounted.
+      expect(popped, isTrue);
       expect(find.byType(TerminalScreen), findsOneWidget);
       expect(find.byType(ChatView), findsOneWidget);
       expect(find.byTooltip('Attach file'), findsOneWidget);
